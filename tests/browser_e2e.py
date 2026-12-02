@@ -586,6 +586,44 @@ class E2E(unittest.TestCase):
                 self.assertAlmostEqual(tile["areaRatio"], 1 / 19, delta=0.004)
                 self.assertTrue(tile["hit"])
 
+    def test_treemap_squares_a_small_child_within_its_parent(self):
+        b = self.browser
+        b.call("Emulation.setDeviceMetricsOverride", width=1024, height=700, deviceScaleFactor=1, mobile=False)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        template = json.loads((md / "alpha.annot.json").read_text())[0]
+        specs = [("robot", "robot", None, 0), ("ur5", "UR5", "robot", 7),
+                 ("gripper", "two-finger gripper", "ur5", 1), ("camera", "camera", "robot", 20),
+                 ("notebook", "notebook", "robot", 10), ("ports", "ports", "robot", 5)]
+        specs += [(f"peer{i}", f"Peer {i}", None, 100) for i in range(4)]
+        codes = [{"id": code, "name": name, "parentId": parent, "order": i, "color": "#a6cee3"}
+                 for i, (code, name, parent, _) in enumerate(specs)]
+        annotations = [dict(template, id=f"ann-{code}-{i}", codeId=code)
+                       for code, _, _, count in specs for i in range(count)]
+        (md / "codes.json").write_text(json.dumps(codes), encoding="utf-8")
+        (md / "alpha.annot.json").write_text(json.dumps(annotations), encoding="utf-8")
+
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("Boolean(document.querySelector('.map-tile[data-code-id=\"gripper\"]'))")
+        result = b.js("""(() => {
+            const tile = document.querySelector('.map-tile[data-code-id="gripper"]');
+            const {width, height, left, top} = tile.getBoundingClientRect();
+            const background = [...document.querySelectorAll('.map-direct')];
+            const directArea = background.reduce((area, element) => {
+                const r = element.getBoundingClientRect();
+                return area + r.width * r.height;
+            }, 0);
+            return {width, height, directParts: background.length, areaRatio: width * height / directArea,
+                hit: tile.contains(document.elementFromPoint(left + width / 2, top + height / 2))};
+        })()""")
+        self.assertGreaterEqual(min(result["width"], result["height"]), 16)
+        self.assertLessEqual(abs(result["width"] - result["height"]), 1)
+        self.assertEqual(result["directParts"], 2)
+        self.assertAlmostEqual(result["areaRatio"], 1 / 7, delta=0.012)
+        self.assertTrue(result["hit"])
+
     def test_treemap_labels_fit(self):
         """In a crowded treemap names get the available space, including when
         they need to turn sideways. Actions that don't fit are still usable."""

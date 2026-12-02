@@ -34,6 +34,9 @@ const LABEL_INSET = 2;    // horizontal room between a tile border and its label
 const LABEL_BLOCK_INSET = 1;
 const LABEL_GAP = 4;      // between the name and its accessories
 const NAME_MIN = 28;      // below this width, a shortened name would only be a stub
+const HOVER_SIDE = 16;    // aim for at least this much room on both sides of a tile
+const DIRECT_LABEL_WIDTH = 70;
+const DIRECT_LABEL_HEIGHT = 18;
 const UNUSED_WEIGHT = 0.4;   // so a code with no passages still shows, as a sliver
 const GROUP_PAD = 4;      // between a color group's frame and its tiles
 const ACTION_HOVER_DELAY = 350;
@@ -540,6 +543,76 @@ function squarify(entries, x, y, w, h) {
   return out;
 }
 
+// Split consecutive entries near half the weight, cutting the longer side.
+// This can use the space better when a squarified row leaves a skinny remainder.
+function splitByWeight(entries, x, y, w, h) {
+  const prefix = [0];
+  for (const {weight} of entries) prefix.push(prefix.at(-1) + weight);
+  const cells = [];
+  const lay = (start, end, x, y, w, h) => {
+    if (end - start === 1) {
+      cells.push({entry: entries[start], x, y, w, h});
+      return;
+    }
+    const weight = prefix[end] - prefix[start];
+    const middle = prefix[start] + weight / 2;
+    let split = start + 1;
+    while (split + 1 < end && Math.abs(prefix[split + 1] - middle) < Math.abs(prefix[split] - middle)) split++;
+    const fraction = (prefix[split] - prefix[start]) / weight;
+    if (w >= h) {
+      const width = w * fraction;
+      lay(start, split, x, y, width, h);
+      lay(split, end, x + width, y, w - width, h);
+    } else {
+      const height = h * fraction;
+      lay(start, split, x, y, w, height);
+      lay(split, end, x, y + height, w, h - height);
+    }
+  };
+  lay(0, entries.length, x, y, w, h);
+  return cells;
+}
+
+function hoverShortfall(cells) {
+  return cells.reduce((sum, {entry, w, h}) => {
+    if (!entry.node && !entry.members) return sum; // direct passages are background, not a code target
+    const target = Math.min(HOVER_SIDE, Math.sqrt(w * h));
+    return sum + Math.max(0, target - Math.min(w, h)) ** 2;
+  }, 0);
+}
+
+function packTiles(entries, x, y, w, h, direct) {
+  let cells = squarify(entries, x, y, w, h);
+  let shortfall = hoverShortfall(cells);
+  if (shortfall === 0) return cells;
+  if (entries.length > 2) {
+    const split = splitByWeight(entries, x, y, w, h);
+    const splitShortfall = hoverShortfall(split);
+    if (splitShortfall < shortfall) {
+      cells = split;
+      shortfall = splitShortfall;
+    }
+  }
+  if (!direct || shortfall === 0 || entries.length === 1) return cells;
+
+  // Keep the children's area proportional while letting the parent's own
+  // passages fill the space around them. A single child can then be a square.
+  const children = entries.filter(entry => entry !== direct);
+  const childWeight = children.reduce((sum, entry) => sum + entry.weight, 0);
+  const area = w * h * (childWeight / (childWeight + direct.weight));
+  const width = Math.min(w, Math.max(area / h, Math.sqrt(area)));
+  const height = Math.min(h, area / width);
+  const compact = packTiles(children, x, y, width, height);
+  if (hoverShortfall(compact) >= shortfall) return cells;
+
+  const background = [
+    {x: x + width, y, w: w - width, h},
+    {x, y: y + height, w: width, h: h - height},
+  ].filter(part => part.w > 0 && part.h > 0);
+  const label = background.find(part => part.w >= DIRECT_LABEL_WIDTH && part.h >= DIRECT_LABEL_HEIGHT);
+  return [...compact, ...background.map(part => ({...part, entry: direct, showDirectLabel: part === label}))];
+}
+
 function weightOf(id, model, byCodes) {
   if (byCodes) return 1 + model.size.get(id);
   return Math.max(model.total.get(id), UNUSED_WEIGHT);
@@ -573,20 +646,21 @@ function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
     const groups = byColor ? colorGroups(entries) : [];
     if (groups.length > 1 && directEntry) groups.push(directEntry);
     const ordered = groups.length > 1 ? groups : entries;
-    for (const cell of squarify(ordered, x, y, w, h)) {
+    for (const cell of packTiles(ordered, x, y, w, h, directEntry)) {
       if (cell.entry.members) {
         const {color, members} = cell.entry;
         tiles.push({group: color, ids: members.map(entry => entry.node.id),
           x: cell.x, y: cell.y, w: cell.w, h: cell.h});
         // The members keep their share of the area inside the frame.
-        for (const inner of squarify(members, cell.x + GROUP_PAD, cell.y + GROUP_PAD,
+        for (const inner of packTiles(members, cell.x + GROUP_PAD, cell.y + GROUP_PAD,
           cell.w - 2 * GROUP_PAD, cell.h - 2 * GROUP_PAD)) {
           placeCode(inner, level);
         }
         continue;
       }
       if (!cell.entry.node) {
-        tiles.push({direct: direct, parentId, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h});
+        tiles.push({direct, parentId, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h,
+          showDirectLabel: cell.showDirectLabel});
         continue;
       }
       placeCode(cell, level);
@@ -875,7 +949,9 @@ function directTile(tile) {
   const element = h('div', {class: 'map-direct', 'aria-hidden': 'true'});
   element.style.setProperty('--code-color', getOverviewEffectiveColor(tile.parentId));
   const {width, height} = place(element, tile);
-  if (width >= 70 && height >= 18) element.textContent = `${tile.direct} direct`;
+  if (tile.showDirectLabel !== false && width >= DIRECT_LABEL_WIDTH && height >= DIRECT_LABEL_HEIGHT) {
+    element.textContent = `${tile.direct} direct`;
+  }
   const parent = state.overviewById.get(tile.parentId);
   element.title = `${plural(tile.direct, 'passage')} coded with ${parent?.name ?? 'this code'} itself`;
   return element;

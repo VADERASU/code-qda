@@ -89,6 +89,7 @@ and accepts requests from this computer only.
   - **Treemap** draws every code as a tile nested in its parent's. Set **Tile
     size** to **Coded passages** or **Number of codes**.
     Labels can wrap or turn sideways to fit. Hover a tile for its full name.
+    The map tries alternate layouts when tiles get too thin to hover.
     Hatched tiles are unused, and **N direct** is the share coded with a
     parent itself rather than one of its children. Tiles go **Largest first**,
     or **By color**: the categories of each color share a framed block, the
