@@ -150,21 +150,21 @@ against audio**. The view highlights spoken words and flags likely errors.
 
 1. **Listen** by clicking **▶** beside a row. Click a word to
    start there, or press **Space** to pause or resume.
-2. **Correct text** by double-clicking it or clicking **edit**. Press **Enter** to
-   save or **Esc** to cancel. Click a speaker name to change that segment's speaker.
-   If two people speak in one row, pause where the second one starts and click
-   **split**. The editor opens with a line break at that word; move it or add
-   more with **Split here**, then press **Enter**. Each line is saved as its
-   own row, and then you can give each one its speaker.
-3. **Confirm** with **Enter** or **✓** to mark the segment correct and play the
-   next one in the selected group. If someone else said it, press that
-   speaker's number instead (shown under **Said by**). That fixes the speaker
-   and moves on in one step.
+2. **Correct text** by double-clicking it or choosing **Edit**. Choose **Save**
+   or press **Enter** to save. Choose **Cancel** or press **Esc** to discard the
+   draft. You can replay the audio while the editor is open. Click a speaker name
+   to change that row's speaker. If two people speak in one row, pause at the
+   change of speaker and choose **Split**. Adjust the break with **Split here**,
+   then choose **Save split**. Each new row stays in **Needs review** until you
+   confirm or change its speaker.
+3. Choose **Confirm**, or press **Enter** with the transcript focused, to mark
+   the row correct and play the next row in the selected group. To change the
+   speaker and move on in one step, press their number under **Said by**.
 
 **Next goes to** (**Needs review**, **Edited**, or **Every row**) chooses where
 confirming, **Previous**, and **Next** take you. The full transcript stays
 visible, and the choice is remembered for each transcript. **Needs review (0)**
-means there are no flagged segments awaiting review. Choose **Every row** to
+means there are no rows awaiting review in the queue. Choose **Every row** to
 hear the whole interview, for example when its speaker labels are unreliable.
 **↑** / **↓** always move to the adjacent transcript row.
 Click **Back to coding** to return to the transcript.

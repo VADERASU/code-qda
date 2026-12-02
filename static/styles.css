@@ -1181,7 +1181,14 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .file-audio-badge { flex-shrink: 0; color: #888; }
 .file-audio-badge.file-audio-available { color: #174ea6; }
 
-#verify-view { max-width: 860px; margin: 0; }
+#verify-view { max-width: 920px; margin: 0; container-type: inline-size; }
+#verify-view :is(button, input, textarea, select, summary, .vf-row):focus-visible {
+  outline: 2px solid #14508f;
+  outline-offset: 2px;
+}
+.vf-row, .vf-row :is(button, textarea, select) {
+  scroll-margin-top: calc(var(--vf-header-height, 140px) + 8px);
+}
 
 /* Keep playback controls and the review timeline together while scrolling.
    One sticky wrapper also handles controls wrapping onto multiple lines. */
@@ -1204,7 +1211,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   flex-wrap: wrap;
 }
 .vf-bar button {
-  border: 1px solid #d4d4d4;
+  min-height: 30px;
+  border: 1px solid #c6cbd1;
   background: #fff;
   border-radius: 4px;
   padding: 4px 9px;
@@ -1212,45 +1220,49 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   cursor: pointer;
   color: #444;
 }
-.vf-bar button:hover { background: #f0f0f0; }
-.vf-bar button.vf-on { background: #1a73e8; border-color: #1a73e8; color: #fff; }
-#vf-playpause { min-width: 34px; font-size: 13px; }
-.vf-clock { font-variant-numeric: tabular-nums; color: #666; font-size: 12px; min-width: 96px; }
-.vf-jump { display: flex; gap: 2px; margin-left: 4px; }
-.vf-jump button { padding: 4px 8px; font-size: 13px; line-height: 1; }
-.vf-tabs { display: flex; gap: 4px; margin-left: 6px; }
-.vf-tab-on { background: #e8f0fe !important; border-color: #1a73e8 !important; color: #1a73e8 !important; }
-/* One line, always: a message long enough to wrap makes the bar taller and
-   shoves the list down under whatever you were just looking at — and every ✓
-   posts one. The full text is on the element's title. */
+.vf-bar button:hover:not(:disabled) { background: #edf2f7; }
+.vf-bar button[aria-pressed="true"] { background: #e8f0fe; border-color: #246bcc; color: #14508f; }
+.vf-transport, .vf-jump, .vf-scope, .vf-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#vf-playpause { min-width: 36px; font-size: 13px; background: #14508f; border-color: #14508f; color: #fff; }
+#vf-playpause:hover:not(:disabled) { background: #103f72; }
+.vf-clock { font-variant-numeric: tabular-nums; color: #555; font-size: 12px; white-space: nowrap; }
 .vf-flash {
-  flex: 1;
-  text-align: right;
-  color: #888;
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  position: absolute;
+  top: 100%;
+  right: 1rem;
+  max-width: min(480px, calc(100% - 2rem));
+  background: #fff;
+  color: #334155;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
 }
-.vf-flash-warn { color: #c5221f; font-weight: 500; }
-#vf-exit { margin-left: auto; }
+.vf-flash:not(:empty) {
+  padding: 8px 12px;
+  border: 1px solid #c6cbd1;
+  box-shadow: 0 2px 8px #1e293322;
+}
+.vf-flash-warn { color: #a52222; }
+.vf-session { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 /* Second line: how you move through the review, who you can file a row under,
    and how far along you are. Kept off the transport line so neither wraps. */
-.vf-bar-review { padding: 6px 1rem; gap: 6px; }
-.vf-bar-review .vf-tabs { margin-left: 0; }
-.vf-label { color: #777; font-size: 12px; }
-.vf-speakers { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: 10px; }
+.vf-bar-review { padding: 6px 1rem; gap: 8px 12px; }
+.vf-label { color: #555; font-size: 12px; }
+.vf-speakers { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .vf-bar button.vf-said {
   color: var(--spk, #444); font-weight: 600;
   border-left: 3px solid var(--spk, #d4d4d4);
   display: inline-flex; align-items: center; gap: 5px;
+  max-width: 100%; overflow-wrap: anywhere;
 }
 .vf-said kbd {
   font: inherit; font-size: 10.5px; font-weight: 600; color: #555;
   border: 1px solid #ccc; border-radius: 3px; padding: 0 4px; background: #f6f6f6;
 }
-.vf-progress { margin-left: auto; color: #777; font-size: 12px; font-variant-numeric: tabular-nums; }
+.vf-progress { color: #555; font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* One colour per speaker. Distinct from the review colours around them: blue
    is "you are here", amber "flagged", green "done", red "models disagree". */
@@ -1260,40 +1272,47 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-sc3 { --spk: #9a5b13; }
 .vf-sc4 { --spk: #4d7c0f; }
 .vf-sc5 { --spk: #0e7490; }
-.vf-sc-unknown { --spk: #777; }
+.vf-sc-unknown { --spk: #595959; }
 
 /* The whole interview as one strip: where the flags are, where you are. This
    is the global context that a worst-first list throws away. */
 .vf-track {
   position: relative;
-  height: 22px;
-  margin: 8px 0 2px;
-  background: #f0f0f0;
-  border-radius: 3px;
-  cursor: pointer;
-  overflow: hidden;
+  height: 28px;
+  margin: 5px 0 0;
 }
-.vf-track:hover { background: #ebebeb; }
+.vf-track::before {
+  content: '';
+  position: absolute;
+  inset: 7px 0;
+  background: #e5e9ef;
+  border-radius: 4px;
+}
+.vf-track-marks { position: absolute; inset: 0 7px; pointer-events: none; }
 .vf-tick {
   position: absolute;
-  top: 4px; bottom: 4px;
+  top: 8px; bottom: 8px;
   width: 2px;
   margin-left: -1px;
-  background: #e8a33d;
+  background: #9d610f;
   border-radius: 1px;
 }
-.vf-tick-done { background: #c9c9c9; }
-.vf-head {
-  position: absolute;
-  top: 0; bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: #1a73e8;
-  pointer-events: none;
+.vf-tick-done { background: #858d99; }
+#vf-scrub {
+  appearance: none;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
 }
+#vf-scrub::-webkit-slider-thumb { appearance: none; width: 14px; height: 22px; background: #14508f; border-radius: 4px; }
+#vf-scrub::-moz-range-thumb { width: 14px; height: 22px; background: #14508f; border: 0; border-radius: 4px; }
+#vf-scrub:disabled { opacity: .45; cursor: default; }
 
 .vf-hint { color: #555; font-size: 13px; margin: 12px 0; line-height: 1.6; }
-.vf-hint ol { margin: 0 0 6px; padding-left: 22px; }
+.vf-hint ol { margin: 8px 0 6px; padding-left: 22px; }
 .vf-hint li + li { margin-top: 3px; }
 .vf-hint summary, .vf-noaudio summary { cursor: pointer; font-weight: 600; }
 .vf-hint p, .vf-noaudio p { margin: 8px 0; }
@@ -1312,13 +1331,13 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-noaudio ul { margin: 8px 0; padding-left: 20px; }
 .vf-noaudio li + li { margin-top: 8px; }
 .vf-noaudio code { overflow-wrap: anywhere; }
-.vf-empty { color: #bbb; text-align: center; padding: 3rem 0; font-size: 14px; }
+.vf-empty { color: #595959; text-align: center; padding: 3rem 0; font-size: 14px; }
 
 /* Rows */
 .vf-list { padding-bottom: 40vh; }   /* last row can still reach mid-screen */
 .vf-row {
   display: grid;
-  grid-template-columns: 30px 84px 1fr auto;
+  grid-template-columns: 34px 90px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: start;
   padding: 9px 8px;
@@ -1327,57 +1346,46 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   cursor: default;
 }
 .vf-row:hover { background: #fff; }
-/* Context rows are the majority now. They must stay legible — you read them to
-   judge the flagged one — but not compete with it for attention. */
-.vf-row .vf-play { opacity: 0.35; }
-.vf-row:hover .vf-play, .vf-row.vf-flag .vf-play, .vf-row.vf-active .vf-play { opacity: 1; }
-.vf-row .vf-actions { visibility: hidden; }
-.vf-row:hover .vf-actions, .vf-row.vf-flag .vf-actions, .vf-row.vf-active .vf-actions { visibility: visible; }
+.vf-row.vf-editing .vf-actions { display: none; }
 .vf-row.vf-flag { background: #fffcf5; border-left-color: #e8a33d; }
 .vf-row.vf-active { background: #fff; border-left-color: #1a73e8; }
 /* Selecting a flagged row must not erase the flag: keep a cream fill under the
    blue border, deeper than the unselected tint so "here" still reads. */
 .vf-row.vf-flag.vf-active { background: #fff6e3; }
-.vf-row.vf-done { opacity: 0.55; }
 .vf-play {
-  border: 1px solid #d4d4d4;
+  border: 1px solid #c6cbd1;
   background: #fff;
   border-radius: 4px;
-  width: 26px; height: 24px;
+  width: 34px; height: 32px;
   cursor: pointer;
-  color: #1a73e8;
-  font-size: 11px;
+  color: #14508f;
+  font-size: 12px;
   padding: 0;
 }
-.vf-play:hover { background: #e8f0fe; border-color: #1a73e8; }
-/* Sounding right now. Kept solid so it reads at a glance from across the row,
-   and never dimmed by the context-row rule below. */
+.vf-play:hover:not(:disabled) { background: #e8f0fe; border-color: #246bcc; }
+.vf-play:disabled, .vf-bar button:disabled { opacity: .55; cursor: default; }
 .vf-play-on {
-  background: #1a73e8; border-color: #1a73e8; color: #fff; opacity: 1 !important;
+  background: #14508f; border-color: #14508f; color: #fff;
 }
-.vf-play-on:hover { background: #1257b0; border-color: #1257b0; }
+.vf-play-on:hover:not(:disabled) { background: #103f72; border-color: #103f72; }
 .vf-meta { display: flex; flex-direction: column; gap: 2px; padding-top: 2px; }
-.vf-time { font-variant-numeric: tabular-nums; color: #999; font-size: 11.5px; }
+.vf-time { font-variant-numeric: tabular-nums; color: #595959; font-size: 12px; }
 .vf-spk {
-  color: var(--spk, #666); font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
-  cursor: pointer; border-radius: 3px; padding: 0 3px; margin-left: -3px;
-  border-bottom: 1px dotted transparent;
+  align-self: flex-start;
+  max-width: 100%;
+  color: var(--spk, #555); font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+  cursor: pointer; border-radius: 4px; padding: 4px; margin-left: -4px;
+  border: 0; background: transparent; text-align: left; overflow-wrap: anywhere;
 }
-.vf-spk:hover, .vf-spk:focus {
-  background: #e8f0fe; color: #1a73e8; outline: none;
-  border-bottom-color: #1a73e8;
-}
-/* The speaker column is 84px; "PARTICIPANT" in a select is wider than that.
-   Let it overflow its cell and draw over the text rather than truncating the
-   names you are choosing between. */
+.vf-spk:hover { background: #e8f0fe; }
 .vf-spk-pick {
   font: inherit; font-size: 11px; font-weight: 600;
-  border: 1px solid #1a73e8; border-radius: 3px;
-  background: #fff; color: #1a73e8;
-  position: relative; z-index: 5; min-width: 110px;
+  border: 1px solid #246bcc; border-radius: 4px;
+  background: #fff; color: #14508f;
+  position: relative; z-index: 5; width: max-content; min-width: 115px; max-width: min(240px, 60vw);
 }
 .vf-body { font-family: var(--reading-font); line-height: var(--reading-spacing); font-size: var(--reading-size); overflow-wrap: anywhere; }
-.vf-alt { color: #999; font-size: 12px; margin-top: 3px; font-style: italic; }
+.vf-alt { color: #595959; font-size: 13px; margin-top: 3px; font-style: italic; overflow-wrap: anywhere; }
 .vf-speaker-review { margin-top: 8px; padding: 8px; background: #fff0d6; color: #684600; border-radius: 4px; }
 .vf-speaker-review span { display: block; font-size: 12px; margin-bottom: 5px; }
 .vf-speaker-review button { margin: 2px 5px 2px 0; cursor: pointer; }
@@ -1393,15 +1401,15 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
-.vf-faint { color: #9a9a9a; }   /* low alignment score: dimmed, never flagged */
+.vf-faint { color: #595959; }
 
 .vf-chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }
 .vf-chip { font-size: 10.5px; padding: 1px 6px; border-radius: 9px; letter-spacing: 0.02em; }
 .vf-chip-dis { background: #fde7e6; color: #c5221f; }
-.vf-chip-rep { background: #fff0d6; color: #9a6400; }
+.vf-chip-rep { background: #fff0d6; color: #755007; }
 .vf-chip-sus { background: #eee8fd; color: #6a3d9a; }
-.vf-chip-ok  { background: #e3f4e6; color: #1e7b34; }
-.vf-chip-rank { background: #eee; color: #888; font-variant-numeric: tabular-nums; }
+.vf-chip-ok  { background: #e3f4e6; color: #185e29; }
+.vf-chip-rank { background: #eee; color: #595959; font-variant-numeric: tabular-nums; }
 .vf-chip-time {
   background: #e6f0ff; color: #14508f; border: 0; cursor: pointer;
   font: inherit; font-size: 10.5px; padding: 1px 6px; border-radius: 9px;
@@ -1409,41 +1417,38 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 .vf-chip-time:hover { background: #1a73e8; color: #fff; }
 
-.vf-actions { display: flex; gap: 4px; }
-.vf-actions button {
-  border: 1px solid #d4d4d4;
+.vf-actions, .vf-edit-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.vf-actions button, .vf-edit-tools button {
+  min-height: 32px;
+  border: 1px solid #c6cbd1;
   background: #fff;
   border-radius: 4px;
-  padding: 3px 8px;
-  font-size: 11.5px;
+  padding: 4px 10px;
+  font-size: 12px;
   cursor: pointer;
-  color: #666;
+  color: #374151;
 }
-.vf-actions button:hover { background: #f0f0f0; }
-.vf-ok-btn:hover { background: #e3f4e6; border-color: #1e7b34; color: #1e7b34; }
+.vf-actions button:hover, .vf-edit-tools button:hover:not(:disabled) { background: #edf2f7; }
+.vf-active .vf-actions .vf-ok-btn, .vf-edit-tools .vf-edit-save { background: #14508f; border-color: #14508f; color: #fff; }
+.vf-active .vf-actions .vf-ok-btn:hover, .vf-edit-tools .vf-edit-save:hover:not(:disabled) { background: #103f72; }
+.vf-edit-tools button:disabled { opacity: .55; cursor: default; }
 
 .vf-edit {
+  display: block;
   width: 100%;
   font: inherit;
-  font-size: 14.5px;
-  line-height: 1.7;
+  font-size: max(16px, var(--reading-size));
+  line-height: var(--reading-spacing);
   padding: 6px 8px;
   border: 1px solid #1a73e8;
   border-radius: 4px;
   resize: vertical;
   background: #fff;
 }
-.vf-edit-tools {
-  display: flex; align-items: baseline; gap: 8px; margin-top: 4px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-}
-.vf-split-here {
-  flex: none;
-  border: 1px solid #1a73e8; background: #fff; color: #14508f;
-  border-radius: 4px; padding: 2px 8px; font-size: 12px; cursor: pointer;
-}
-.vf-split-here:hover { background: #e6f0ff; }
-.vf-edit-hint { color: #777; font-size: 12px; }
+.vf-edit-tools { margin-top: 8px; }
+.vf-edit-hint, .vf-edit-error { margin-top: 5px; color: #595959; font: 13px/1.45 system-ui, sans-serif; }
+.vf-edit-error { color: #a52222; }
+.vf-edit-error:empty { margin: 0; }
 .vf-overwrite {
   max-width: 460px;
   padding: 24px;
@@ -1455,6 +1460,34 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-overwrite p { line-height: 1.5; }
 .vf-overwrite form > div { display: flex; justify-content: flex-end; gap: 12px; }
 .vf-overwrite button { padding: 8px 12px; cursor: pointer; }
+
+@media (max-width: 920px) {
+  body:has(#verify-view:not([hidden])) { height: 100dvh; }
+  body:has(#verify-view:not([hidden])) > :is(#sidebar, #resize-handle) { display: none; }
+}
+@media (max-width: 600px) {
+  #sidebar { max-width: 36vw; min-width: 0; }
+  #resize-handle { display: none; }
+}
+@container (max-width: 570px) {
+  .vf-bar { padding-block: 8px; }
+  .vf-bar button, .vf-actions button, .vf-edit-tools button { min-height: 38px; }
+  .vf-bar-review { column-gap: 8px; }
+  .vf-speakers { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; padding: 3px; }
+  .vf-speakers > * { flex: 0 0 auto; }
+  .vf-scope { gap: 4px; }
+  .vf-row {
+    grid-template-columns: 38px minmax(0, 1fr);
+    grid-template-areas: 'play meta' '. content' '. actions';
+    gap: 5px 8px;
+  }
+  .vf-row.vf-editing { grid-template-areas: 'play meta' '. content'; }
+  .vf-play { grid-area: play; width: 38px; height: 38px; }
+  .vf-meta { grid-area: meta; flex-direction: row; align-items: center; gap: 10px; padding: 0; min-height: 38px; }
+  .vf-spk { align-self: center; min-width: 0; min-height: 38px; }
+  .vf-content { grid-area: content; }
+  .vf-actions { grid-area: actions; }
+}
 
 /* signed-in bar (hosted mode only) */
 #session-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px; }

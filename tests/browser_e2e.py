@@ -1255,7 +1255,7 @@ class E2E(unittest.TestCase):
         active = "document.querySelector('.vf-row.vf-active')?.dataset.id"
 
         def key(k):
-            b.js(f"document.body.dispatchEvent(new KeyboardEvent('keydown', {{key: {json.dumps(k)}, bubbles: true}}))")
+            b.js(f"document.querySelector('#verify-view').dispatchEvent(new KeyboardEvent('keydown', {{key: {json.dumps(k)}, bubbles: true}}))")
 
         def play_to_end(sid):
             b.js(f"document.querySelector('.vf-row[data-id=\"{sid}\"] .vf-play').click()")
@@ -1337,26 +1337,82 @@ class E2E(unittest.TestCase):
             b.call("Input.dispatchMouseEvent", type=kind, button="left", clickCount=1, **point)
         b.drain(0.1)
 
+    def send_key(self, key, code, virtual_key):
+        """Drive native keyboard behavior on the focused element."""
+        event = dict(key=key, code=code, windowsVirtualKeyCode=virtual_key)
+        typed = {"Enter": "\r", " ": " "}.get(key)
+        if typed:
+            self.browser.call("Input.dispatchKeyEvent", type="keyDown", text=typed, **event)
+        else:
+            self.browser.call("Input.dispatchKeyEvent", type="rawKeyDown", **event)
+        self.browser.call("Input.dispatchKeyEvent", type="keyUp", **event)
+
+    def test_verify_focused_controls_and_narrow_layout(self):
+        b = self.browser
+        v = self.open_verify_demo()
+        b.js("document.querySelector('#vf-next').focus()")
+        self.send_key("Enter", "Enter", 13)
+        b.wait_for(f"{v.active} === 's0003'")
+        self.assertEqual(v.saved()["s0001"]["status"], "unreviewed")
+        self.assertEqual(b.js("document.activeElement.id"), "vf-next")
+
+        b.js("document.querySelector('[data-id=s0003] .vf-split-btn').focus()")
+        self.send_key("Enter", "Enter", 13)
+        b.wait_for("document.activeElement.matches('.vf-edit')")
+        self.assertEqual(v.saved()["s0003"]["status"], "unreviewed")
+        self.send_key("Tab", "Tab", 9)
+        b.wait_for("document.activeElement.matches('.vf-split-here')")
+        self.send_key("Escape", "Escape", 27)
+        b.wait_for("!document.querySelector('.vf-edit')")
+
+        b.js("document.querySelector('[data-scope=all]').focus()")
+        self.send_key(" ", "Space", 32)
+        b.wait_for("document.activeElement.matches('[data-scope=all][aria-pressed=true]')")
+        b.wait_for("document.querySelector('#vf-playpause').getAttribute('aria-label') === 'Play audio'")
+        b.js("document.querySelector('#vf-scrub').focus()")
+        self.send_key("Home", "Home", 36)
+        b.wait_for(f"{v.active} === 's0001'")
+        self.send_key("ArrowRight", "ArrowRight", 39)
+        b.wait_for(f"{v.active} === 's0005'")
+        b.drain(0.2)
+        self.assertEqual(b.js("document.querySelector('#vf-scrub').valueAsNumber"), 5)
+        self.assertEqual(b.js("document.querySelector('#vf-playpause').getAttribute('aria-label')"), "Play audio")
+
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        try:
+            b.wait_for("innerWidth === 390 && getComputedStyle(document.querySelector('#sidebar')).display === 'none'")
+            self.assertTrue(b.js("document.querySelector('.vf-body').clientWidth > 250"))
+            self.assertTrue(b.js("document.querySelector('#main').scrollWidth === document.querySelector('#main').clientWidth"))
+            self.assertTrue(b.js("document.querySelector('.vf-actions').getBoundingClientRect().top >= "
+                                 "document.querySelector('.vf-body').getBoundingClientRect().bottom"))
+            self.press("#vf-exit")
+            b.wait_for("document.activeElement.id === 'verify-btn'")
+            self.assertTrue(b.js("document.querySelector('#verify-btn').getBoundingClientRect().right <= innerWidth"))
+        finally:
+            b.call("Emulation.clearDeviceMetricsOverride")
+
     def test_verify_split_row(self):
         """The editor's Split here button splits a row that holds two people;
         each piece is then a row of its own, for its own speaker."""
         b = self.browser
         v = self.open_verify_demo()
-        b.js("[...document.querySelectorAll('.vf-tab')].find(x => x.textContent === 'Every row').click()")
         b.js("document.querySelector('.vf-row[data-id=\"s0003\"] .vf-time').click()")
         v.key("e")
         b.wait_for("!!document.querySelector('.vf-edit')")
-        self.assertIn("Split here", b.js("document.querySelector('.vf-edit-hint').textContent"))
+        self.assertTrue(b.js("!!document.querySelector('.vf-split-here')"))
         # The cursor inside "copy": the break goes before the word, not into it.
         b.js("document.querySelector('.vf-edit').setSelectionRange(9, 9)")
         self.press(".vf-split-here")
-        # Pressing the button left the text focused, so nothing saved yet.
         self.assertEqual(b.js("document.activeElement?.className"), "vf-edit")
         self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I\ncopy them over.")
         self.assertIn("2 rows", b.js("document.querySelector('.vf-edit-hint').textContent"))
+        self.send_key("Tab", "Tab", 9)
+        b.wait_for("document.activeElement.matches('.vf-split-here')")
+        self.press('.vf-row[data-id="s0003"] .vf-play')
+        b.wait_for("!!document.querySelector('.vf-play-on')")
+        self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I\ncopy them over.")
         self.assertEqual(v.saved()["s0003"]["text"], "Then I copy them over.")
-        b.js("document.querySelector('.vf-edit').dispatchEvent("
-             "new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
+        self.press(".vf-edit-save")
         b.wait_for("document.querySelectorAll('.vf-row').length === 6")
         self.assertEqual(b.js("[...document.querySelectorAll('.vf-row')].map(r => r.dataset.id)"),
                          ["s0001", "s0002", "s0003", "s0003-2", "s0004", "s0005"])
@@ -1371,21 +1427,29 @@ class E2E(unittest.TestCase):
         saved = v.saved()
         self.assertEqual([saved["s0003"]["text"], saved["s0003-2"]["text"]], ["Then I", "copy them over."])
         self.assertEqual(saved["s0003-2"]["start"], saved["s0003-2"]["words"][0]["t0"])
+        self.assertTrue(saved["s0003"]["speaker_review_pending"])
+        self.assertTrue(saved["s0003-2"]["speaker_review_pending"])
+        self.assertEqual(b.js("document.querySelector('[data-scope=queue]').textContent"), "Needs review (4)")
+        self.assertEqual(b.js("document.querySelector('#vf-progress').textContent"), "0 of 6 rows checked")
 
         # Enter keeps the first piece's speaker; 1 files the second under the
         # interviewer — the person diarization heard there.
         self.assertEqual(b.js(v.active), "s0003")
+        self.assertEqual(b.js("document.activeElement.dataset.id"), "s0003")
         v.key("Enter")
         b.wait_for(f"{v.active} === 's0003-2'")
+        self.assertFalse(v.saved()["s0003"].get("speaker_review_pending"))
+        self.assertEqual(v.saved()["s0003"]["status"], "edited")
         v.key("1")
         v.wait_saved(lambda s: s["s0003-2"]["speaker"] == v.A)
-        b.wait_for(f"{v.active} === 's0004'")
-        self.assertEqual(saved["s0003"]["speaker"], v.B)
+        b.wait_for(f"{v.active} === 's0005'")
+        self.assertFalse(v.saved()["s0003-2"].get("speaker_review_pending"))
+        self.assertEqual(v.saved()["s0003"]["speaker"], v.B)
 
     def test_verify_split_button_starts_at_the_audio(self):
         """The row's split button puts the break before the word playing; with
-        the audio elsewhere it asks where. Pressed again in the open editor, it
-        splits at the cursor there."""
+        the audio elsewhere it asks where. The draft can be split again at the
+        cursor before it is saved."""
         b = self.browser
         v = self.open_verify_demo()
         row = '.vf-row[data-id="s0003"]'
@@ -1398,7 +1462,7 @@ class E2E(unittest.TestCase):
         self.press(f"{row} .vf-split-btn")
         b.wait_for("!!document.querySelector('.vf-edit')")
         self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I copy them over.")
-        self.assertIn("Click where", b.js("document.querySelector('.vf-edit-hint').textContent"))
+        self.assertIn("Place the cursor", b.js("document.querySelector('.vf-edit-hint').textContent"))
         b.js("document.querySelector('.vf-edit').dispatchEvent("
              "new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
         b.wait_for("!document.querySelector('.vf-edit')")
@@ -1413,10 +1477,9 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I\ncopy them over.")
         self.assertIn("“copy”", b.js("document.querySelector('.vf-edit-hint').textContent"))
 
-        # The same button, with the editor open, splits again at the cursor —
-        # and leaves the editor open, rather than saving on the way.
+        # Split here adds another break without saving the draft.
         b.js("(() => { const a = document.querySelector('.vf-edit'); a.setSelectionRange(a.value.length - 2, a.value.length - 2); })()")
-        self.press(f"{row} .vf-split-btn")
+        self.press(".vf-split-here")
         self.assertEqual(b.js("document.activeElement?.className"), "vf-edit")
         self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I\ncopy them\nover.")
         self.assertIn("3 rows", b.js("document.querySelector('.vf-edit-hint').textContent"))

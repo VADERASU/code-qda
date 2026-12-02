@@ -93,6 +93,7 @@ initReading();
 let placeToRestore = null;
 
 initVerify(verifyView, async (dirty, span) => {
+  const reviewedFile = state.currentFile;
   textDisplay.hidden = false;
   fileBar.hidden = !state.currentFile;
   placeToRestore = span;
@@ -104,6 +105,9 @@ initVerify(verifyView, async (dirty, span) => {
     loadFiles().catch(() => {});
   } else {
     restorePlace();
+  }
+  if (state.currentFile === reviewedFile && !verifyButton.disabled && !verifyButton.hidden && !isVerifying()) {
+    verifyButton.focus({preventScroll: true});
   }
 });
 
@@ -280,7 +284,7 @@ async function loadFile(name, {resume = true, updateUrl = true} = {}) {
   if (request !== fileLoad) return;
   // Stop playback and invalidate pending verification requests immediately.
   // This navigation owns the next render; an exit callback would reload again.
-  closeVerify({keepPlace: false, notify: false});
+  if (!closeVerify({keepPlace: false, notify: false, discardDraft: !updateUrl})) return;
   loadingFile = true;
   verifyButton.disabled = true;
   let fileData, codesData, offline;
@@ -396,7 +400,7 @@ function setOpenStatus(message, retry) {
 function closeTranscript() {
   cancelAnnotationResize();
   ++fileLoad; // Ignore any transcript request still in flight.
-  closeVerify({keepPlace: false, notify: false});
+  closeVerify({keepPlace: false, notify: false, discardDraft: true});
   placeToRestore = null;
   state.currentFile = null;
   state.currentOverviewCode = null;

@@ -1237,6 +1237,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
                                     "status": seg["status"],
                                     "speaker": seg.get("speaker"),
                                     "speakerSuggestion": seg.get('speaker_suggestion'),
+                                    "speakerReviewPending": bool(seg.get('speaker_review_pending')),
                                     "flags": seg.get('flags', []),
                                     "wordsStale": bool(seg.get("words_stale"))},
                         "speakers": tx.get("speakers") or {},

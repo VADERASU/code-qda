@@ -150,12 +150,34 @@ class SplitEndpoint(unittest.TestCase):
         # A second speaker on the middle piece now renders as its own turn.
         resp = self.client.post("/api/tx-edit?name=demo.md", {"seg": "s00002-2", "speaker": A})
         self.assertEqual(resp.status, 200, resp.body)
+        self.assertFalse(resp.json()["segment"]["speakerReviewPending"])
         md = (self.md / "demo.md").read_text()
         self.assertIn("INTERVIEWER:** is that a rosbag", md)
         annotations = {a["id"]: a for a in json.loads((self.md / "demo.annot.json").read_text())}
         self.assertTrue(annotations["inside"].get("stale"))
         self.assertFalse(annotations["after"].get("stale"))
         self.assertEqual(md[annotations["after"]["start"]:annotations["after"]["end"]], "Okay.")
+
+    def test_unflagged_split_pieces_stay_queued_until_their_speakers_are_checked(self):
+        path = self.md / "demo.tx.json"
+        tx = txfmt.load(path)
+        txfmt.find_segment(tx, "s00002")["flags"] = []
+        txfmt.save(path, tx)
+        response = self.post({"split": ["we log everything", ANSWER[len("we log everything "):]]})
+        self.assertEqual(response.status, 200, response.body)
+        self.assertTrue(all(piece["speaker_review_pending"] for piece in response.json()["pieces"]))
+
+        response = self.post({"text": "We log everything."})
+        self.assertEqual(response.status, 200, response.body)
+        self.assertTrue(response.json()["segment"]["speakerReviewPending"])
+        self.assertTrue({"s00002", "s00002-2"} <= {piece["id"] for piece in txfmt.queue(txfmt.load(path))})
+
+        response = self.post({"status": "ok"})
+        self.assertEqual(response.status, 200, response.body)
+        self.assertEqual(response.json()["segment"]["status"], "edited")
+        self.assertFalse(response.json()["segment"]["speakerReviewPending"])
+        self.assertEqual([piece["id"] for piece in txfmt.queue(txfmt.load(path)) if piece.get("source_id")],
+                         ["s00002-2"])
 
     def test_bad_splits_are_refused_and_change_nothing(self):
         before = (self.md / "demo.tx.json").read_text()

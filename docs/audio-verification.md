@@ -28,17 +28,17 @@ appear.
 | | |
 |---|---|
 | **Next ⟩** / **n**, **⟨ Previous** / **p** | next / previous segment in the selected group (Needs review, Edited, or Every row) |
-| the timeline strip | click to seek; ticks are flags, grey once handled |
+| the timeline slider | seek by clicking or dragging, or use the arrow keys for five-second steps. Orange marks show rows in the review queue. Grey marks show reviewed flags. |
 | click a word | seek there and play |
 | ▶ on a row | replay that segment |
-| **loop** | repeat the current segment until you turn it off |
+| **Loop** | repeat the current segment until you turn it off |
 | double-click a word | select that word for retyping, and play from it |
 | double-click elsewhere in the text, or **E** | correct it in place |
 | click the speaker name, or **S** | reassign that segment to another speaker |
 | **1**–**9**, or a name under **Said by** | confirm the segment as said by that speaker, reassigning it if needed, and play the next segment in the selected group |
-| **✓**, or Enter outside the editor | confirm as correct, and play the next segment in the selected group |
-| Enter / Esc in the text editor | save / cancel the correction |
-| **split** beside a row | open the editor with a new row starting at the word playing (or paused on); each line is saved as a row of its own |
+| **Confirm**, or Enter with the transcript focused | confirm as correct and play the next segment in the selected group |
+| **Save** / **Cancel**, or Enter / Esc in the text editor | save or discard the draft. Playback controls are available while you edit. |
+| **Split** beside a row | open a draft with a break at the playhead. **Save split** makes a row from each line. |
 | **Split here**, or Shift+Enter, in the text editor | start a new row at the cursor |
 | ↑ ↓ | previous / next segment (adjacent, not next flag) |
 | space | play / pause |
@@ -118,8 +118,8 @@ restores the machine's wording too.
 
 ### The second opinion line
 
-The `2nd:` line under a segment is the other model's words *for that segment's
-words*, taken from the same alignment. It used to be a ±3 s time slice, which
+The **Second model** line under a segment is the other model's words *for that
+segment's words*, taken from the same alignment. It used to be a ±3 s time slice, which
 is wider than most segments (median duration ~2 s): the median alt line ran
 **2.6× the length of its own segment and 40% ran over 3×**, so it routinely
 showed the neighbours' speech and read as an offset. Now the median is 1.0×
@@ -149,7 +149,7 @@ evidence, even when a human changes the segment's speaker.
 When a suggestion is available, the row shows **Check speaker** with **Use
 suggested speaker** and **Keep current speaker**. Listen before choosing. Accepting
 uses the normal speaker-edit log and annotation remapping. Keeping records a
-`"field": "speaker-review"` decision; confirming the row with ✓ also keeps its
+`"field": "speaker-review"` decision; **Confirm** also keeps the row's
 current speaker. These decisions and previous speaker corrections are protected
 from future suggestions. Pending suggestions appear in **Needs review**, including
 on previously reviewed rows, without changing their saved review status.
@@ -161,12 +161,10 @@ Older transcripts without saved intervals still work but cannot produce these
 suggestions. Do not rebuild reviewed transcripts to obtain the missing evidence.
 
 Confirming and correcting update the row where it stands: nothing is removed
-from the list and nothing is re-sorted. ✓ then advances to the next segment
-in the selected group, so the review loop is listen, judge, ✓ — the only movement
-is that deliberate one, and it stops at the last matching segment rather than
-wrapping back to the top. The **Next goes to** buttons (`Needs review` /
-`Edited` / `Every row`) choose what ✓ and ⟨ ⟩ step to, and carry the remaining
-counts; they do not hide anything. `Every row` steps to the row immediately
+from the list and nothing is re-sorted. **Confirm** advances to the next segment
+in the selected group and stops at the last matching segment. The **Next goes
+to** buttons (`Needs review` / `Edited` / `Every row`) show the counts and
+control where **Confirm**, **Previous**, and **Next** take you. `Every row` steps to the row immediately
 after, flagged or not. It is for recordings whose diarization you cannot
 trust, where a row whose words are right can still have the wrong speaker, so
 you listen to all of it. The choice is remembered per transcript. A speaker's
@@ -187,11 +185,11 @@ reassigning it as a whole: split it.
 
 A Whisper segment ends at a pause, not at a change of speaker, so one row can
 hold two people. The usual case is an interjection in the middle of an answer.
-Pause where the second voice starts and click **split** beside the row: the
-editor opens with a line break before the word that was playing. Move it if
-you paused late, or add more with **Split here** (or Shift+Enter) at the
-cursor. With the audio somewhere else, the editor opens without a break and
-waits for you to place one. Saving makes each line a row of its own
+Pause where the second voice starts and choose **Split** beside the row. The
+editor starts a new line before the word at the playhead. You can move the break
+or add more with **Split here** or Shift+Enter. If the playhead is elsewhere,
+place the cursor where the next speaker starts and choose **Split here**.
+Choose **Save split** to make each line a row of its own
 (`txfmt.split_segment`). The break is placed by aligning the typed
 words to the row's ASR words by word order, the same way the second opinion is
 aligned. It lands on the right word even when the text around it has been
@@ -201,9 +199,9 @@ place in the audio, and is refused.
 
 The first piece keeps the row's id, and the others get `<id>-2`, `<id>-3`, and
 so on. Every piece keeps the row's speaker, because diarization's word labels
-are what was unreliable. You set each piece's speaker afterwards with its
-number key; in **Every row** they come up one after another. Splitting itself
-leaves the `.md` unchanged until a piece's speaker changes.
+are what was unreliable. After saving, the first piece plays and each piece is
+marked **Check speaker** in **Needs review**. Use **Confirm** to keep its speaker
+or choose the correct speaker. Each piece counts as checked after that decision.
 
 The edit log gets a `"field": "split"` entry naming the pieces (`into`) and
 where they start (`at`). If the words changed too, an ordinary text edit over

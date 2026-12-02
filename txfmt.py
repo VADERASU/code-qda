@@ -21,7 +21,8 @@ makes click-a-word-to-hear-it possible.
          "logprob": -0.13,                    # Whisper's own segment confidence
          "alt": "I see, okay.",               # second-opinion ASR over this span
          "risk": 0.42, "flags": ["disagree"], # computed by flag()
-         "status": "unreviewed" | "ok" | "edited"}
+         "status": "unreviewed" | "ok" | "edited",
+         "speaker_review_pending": true}     # optional, after splitting a row
       ],
       "edits": [                              # append-only; the audit trail AND
         {"ts": "...", "seg": "s0001",         # the corrections corpus
@@ -347,11 +348,12 @@ def flag(tx, budget=REVIEW_BUDGET):
 
 
 def queue(tx):
-    """Flagged segments, worst first — segments already reviewed drop out."""
+    """Segments that still need review, worst first."""
     return sorted(
         (s for s in tx.get("segments", [])
-         if "queue" in s.get("flags", []) and
-         (s.get("status") == "unreviewed" or s.get("speaker_suggestion"))),
+         if s.get("speaker_review_pending") or
+         ("queue" in s.get("flags", []) and
+          (s.get("status") == "unreviewed" or s.get("speaker_suggestion")))),
         key=lambda s: -s.get("risk", 0.0))
 
 
@@ -494,6 +496,7 @@ def set_speaker(tx, seg_id, cluster_id, author="", method="human"):
         return None
     seg["speaker"] = cluster_id
     seg["status"] = "edited"
+    seg.pop("speaker_review_pending", None)
     clear_speaker_suggestion(seg)
     edit = {
         "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -602,6 +605,7 @@ def split_segment(tx, seg_id, pieces, author="", method="human"):
         piece.update({
             "id": ids[i], "speaker": seg["speaker"], "start": starts[i], "end": ends[i],
             "text": text, "orig": orig, "words": words[a:b], "status": "edited",
+            "speaker_review_pending": True,
             "source_id": source, "notes": suspect_notes(text),
             "flags": [f for f in seg.get("flags", []) if f == "queue"],
             "risk": seg.get("risk", 0.0),
@@ -644,6 +648,8 @@ def mark_reviewed(tx, seg_id, status="ok", author=""):
         return False
     if status == 'ok' and seg.get('speaker_suggestion'):
         review_speaker(tx, seg_id, 'keep', seg['speaker_suggestion'], author=author)
+    if status == 'ok' and seg.pop('speaker_review_pending', False) and seg.get('status') == 'edited':
+        return True  # Confirm the inherited speaker and keep the split's edited status.
     seg["status"] = status
     return True
 

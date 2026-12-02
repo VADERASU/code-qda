@@ -25,7 +25,8 @@ const SEG_PAD = 0.15;
 // even if its words are fine, and stepping only between flags then skips the
 // very rows you meant to hear.
 const SCOPES = [
-  {id: 'queue', label: 'Needs review', match: s => (s.flags || []).includes('queue') && (s.status === 'unreviewed' || s.speaker_suggestion)},
+  {id: 'queue', label: 'Needs review', match: s => s.speaker_review_pending
+    || (isFlagged(s) && (s.status === 'unreviewed' || s.speaker_suggestion))},
   {id: 'edited', label: 'Edited', match: s => s.status === 'edited'},
   {id: 'all', label: 'Every row', match: () => true}
 ];
@@ -45,8 +46,8 @@ const view = {
   activeId: null,     // segment the playhead is inside
   playingId: null,    // segment whose ▶ is currently showing as pause
   boundedId: null,    // segment playback is confined to, when looping
-  editingId: null,
-  splitHere: null,
+  editor: null,
+  confirming: false,
   speakerId: null,    // segment whose speaker picker is open
   rows: new Map(),    // segment id -> row element
   ticks: new Map(),   // segment id -> tick element on the timeline
@@ -106,7 +107,7 @@ function resetAudio() {
   highlightWord(null, 0);
   markPlaying();
   clockSecond = -1;
-  root.querySelector('#vf-playpause').textContent = '▶';
+  markTransport(false);
   updateClock();
 }
 
@@ -114,11 +115,15 @@ function updatePlaybackControls() {
   for (const button of root.querySelectorAll('#vf-playpause, #vf-loop, #vf-speed, .vf-play')) {
     button.disabled = !canPlay();
   }
-  root.querySelector('#vf-track').setAttribute('aria-disabled', String(!canPlay()));
+  root.querySelector('#vf-scrub').disabled = !canPlay() || !duration();
 }
 
 function isFlagged(segment) {
   return (segment.flags || []).includes('queue');
+}
+
+function isChecked(segment) {
+  return segment.status !== 'unreviewed' && !segment.speaker_review_pending && !segment.speaker_suggestion;
 }
 
 // Segments the jump controls step between, in time order.
@@ -199,6 +204,9 @@ function play(segment, {bound = true, scroll = true} = {}) {
     return;
   }
   setActive(segment.id, scroll ? 'center' : false);
+  if (document.activeElement === root || document.activeElement?.matches('.vf-row')) {
+    view.rows.get(segment.id)?.focus({preventScroll: true});
+  }
   if (!canPlay()) {
     return;
   }
@@ -216,6 +224,15 @@ function seekTo(time, segment) {
   audio.play().catch(() => {});
 }
 
+function scrubTo(time) {
+  if (!canPlay()) return;
+  view.boundedId = null;
+  audio.currentTime = Math.min(duration(), Math.max(0, time));
+  const segment = segmentAt(audio.currentTime);
+  if (segment) setActive(segment.id, 'follow');
+  tick();
+}
+
 function togglePlay() {
   if (!canPlay()) {
     return;
@@ -223,8 +240,13 @@ function togglePlay() {
   if (audio.paused) {
     audio.play().catch(() => {});
   } else {
-    audio.pause();
+    pauseAudio();
   }
+}
+
+function pauseAudio() {
+  audio.pause();
+  tick();
 }
 
 function segmentAt(time) {
@@ -310,6 +332,7 @@ function tickOnce() {
   }
   highlightWord(current, time);
   markPlaying();
+  markTransport(!audio.paused);
   updateClock();
 }
 
@@ -325,7 +348,9 @@ function needsScroll(row) {
 // mode: false (never scroll) | 'follow' (only if off screen) | 'center'.
 function setActive(segmentId, mode) {
   if (view.activeId && view.rows.has(view.activeId)) {
-    view.rows.get(view.activeId).classList.remove('vf-active');
+    const previous = view.rows.get(view.activeId);
+    previous.classList.remove('vf-active');
+    previous.removeAttribute('aria-current');
   }
   view.activeId = segmentId;
   const row = view.rows.get(segmentId);
@@ -333,14 +358,14 @@ function setActive(segmentId, mode) {
     return;
   }
   row.classList.add('vf-active');
+  row.setAttribute('aria-current', 'true');
   // Never move the page out from under someone who is typing a correction.
-  if (!mode || view.editingId || view.speakerId) {
+  if (!mode || view.editor || view.speakerId) {
     return;
   }
-  if (mode === 'center') {
-    row.scrollIntoView({block: 'center', behavior: 'smooth'});
-  } else if (needsScroll(row)) {
-    row.scrollIntoView({block: 'center', behavior: 'smooth'});
+  if (mode === 'center' || needsScroll(row)) {
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    row.scrollIntoView({block: 'center', behavior});
   }
 }
 
@@ -377,10 +402,18 @@ function markPlaying() {
     if (button) {
       button.textContent = glyph;
       button.classList.toggle('vf-play-on', on);
-      button.title = on ? 'Pause' : `Play this segment (loop is ${view.loop ? 'on' : 'off'})`;
+      button.setAttribute('aria-label', `${on ? 'Pause' : 'Play'} row at ${button.dataset.time}`);
     }
   }
   view.playingId = id;
+}
+
+function markTransport(playing) {
+  const button = root.querySelector('#vf-playpause');
+  const icon = playing ? '❚❚' : '▶';
+  if (button.textContent === icon) return;
+  button.textContent = icon;
+  button.setAttribute('aria-label', playing ? 'Pause audio' : 'Play audio');
 }
 
 function highlightWord(segment, time) {
@@ -413,6 +446,7 @@ function setSpeed(index) {
   const button = root.querySelector('#vf-speed');
   if (button) {
     button.textContent = `${SPEEDS[view.speedIndex]}×`;
+    button.setAttribute('aria-label', `Playback speed ${SPEEDS[view.speedIndex]} times. Change speed`);
   }
 }
 
@@ -422,15 +456,14 @@ function updateClock() {
   const total = duration();
   const now = canPlay() ? audio.currentTime : 0;
   const clock = root.querySelector('#vf-clock');
+  const scrub = root.querySelector('#vf-scrub');
   // Runs 60 times a second now, and this text changes once a second.
   if (clock && Math.floor(now) !== clockSecond) {
     clockSecond = Math.floor(now);
     clock.textContent = `${hms(now)} / ${hms(total)}`;
+    scrub.setAttribute('aria-valuetext', `${hms(now)} of ${hms(total)}`);
   }
-  const head = root.querySelector('#vf-head');
-  if (head) {
-    head.style.left = `${total ? Math.min(100, (now / total) * 100) : 0}%`;
-  }
+  scrub.value = now;
 }
 
 // --- keeping your place -----------------------------------------------------
@@ -501,6 +534,7 @@ function openAt(segment) {
     return;
   }
   setActive(segment.id, false);
+  if (document.activeElement === root) row.focus({preventScroll: true});
   placeAt(row.getBoundingClientRect().top, readingLineHere(), root.querySelector('#vf-list'));
   // Measured after the scroll: the mark is drawn in content coordinates, but
   // the row has to be where it ends up before those are read off it.
@@ -509,19 +543,18 @@ function openAt(segment) {
 
 // --- navigation -------------------------------------------------------------
 
-// Jump to the next/previous segment in the current scope, by time. Anchored on
-// the playhead rather than the list index so it stays sensible after the scope
-// changes under you.
+// Anchor on the current row's place in the full transcript, even after it
+// leaves the selected group. Adjacent rows can share a timestamp.
 function jump(delta) {
   const list = scopeList();
   if (!list.length) {
     flash(`No segments in “${SCOPES.find(s => s.id === view.scope).label}”. Choose another group to continue.`);
     return;
   }
-  const here = view.activeId ? view.byId.get(view.activeId)?.start ?? -1 : -1;
+  const here = view.order.get(view.activeId) ?? -1;
   const target = delta > 0
-    ? list.find(s => s.start > here)
-    : [...list].reverse().find(s => s.start < here);
+    ? list.find(s => view.order.get(s.id) > here)
+    : list.findLast(s => view.order.get(s.id) < here);
   if (!target) {
     const label = SCOPES.find(s => s.id === view.scope).label;
     flash(`${delta > 0 ? 'Last' : 'First'} segment in “${label}”`);
@@ -565,35 +598,43 @@ function confirmOverwrite(message) {
   });
 }
 
-async function postEdit(segmentId, body, editSession = session) {
+async function postEdit(segmentId, body, editSession = session, showError = message => flash(message, true)) {
   if (editSession !== session) return null;
-  const response = await apiPost(
-    `/api/tx-edit?name=${encodeURIComponent(view.file)}`,
-    {seg: segmentId, ...body}
-  );
+  let response;
+  try {
+    response = await apiPost(`/api/tx-edit?name=${encodeURIComponent(view.file)}`, {seg: segmentId, ...body});
+  } catch {
+    if (editSession === session) showError('Could not reach the server. Try again.');
+    return null;
+  }
   if (editSession !== session) return null;
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     if (editSession !== session) return null;
     if (response.status === 409 && error.overwriteToken) {
       if (await confirmOverwrite(error.error)) {
-        return postEdit(segmentId, {...body, overwriteToken: error.overwriteToken}, editSession);
+        return postEdit(segmentId, {...body, overwriteToken: error.overwriteToken}, editSession, showError);
       }
       if (editSession !== session) return null;
-      flash('Cancelled — no files were changed. Save a copy before trying again.', true);
+      showError('Save cancelled. Save a copy of the Markdown before trying again.');
       return null;
     }
-    flash(error.error || 'Save failed', true);
+    showError(error.error || 'Save failed. Try again.');
     return null;
   }
-  const result = await response.json();
+  const result = await response.json().catch(() => null);
   if (editSession !== session) return null;
+  if (!result?.segment) {
+    showError('The server returned an invalid save response. Reload the transcript to check the saved rows.');
+    return null;
+  }
   const segment = view.byId.get(segmentId);
   if (segment && result.segment) {
     segment.text = result.segment.text;
     segment.status = result.segment.status;
     segment.speaker = result.segment.speaker;
     segment.speaker_suggestion = result.segment.speakerSuggestion;
+    segment.speaker_review_pending = result.segment.speakerReviewPending;
     segment.flags = result.segment.flags || segment.flags;
     segment.words_stale = result.segment.wordsStale;
   }
@@ -653,42 +694,60 @@ function selectedRange(body, segment) {
 function startEdit(segment, select, {split = false} = {}) {
   const editSession = session;
   const row = view.rows.get(segment.id);
-  if (!row || view.editingId === segment.id) {
+  if (!row || view.confirming || view.speakerId) return;
+  if (view.editor) {
+    focusEditor();
     return;
   }
-  view.editingId = segment.id;
+  if (split) pauseAudio();
+  setActive(segment.id, false);
+  row.classList.add('vf-editing');
   const body = row.querySelector('.vf-body');
   const area = document.createElement('textarea');
   area.className = 'vf-edit';
+  area.setAttribute('aria-label', `Transcript text at ${hms(segment.start)}`);
+  area.setAttribute('aria-describedby', 'vf-edit-hint');
   area.value = segment.text;
   area.rows = Math.max(2, Math.ceil(segment.text.length / 90));
-  // A line break splits the row: each line becomes a row of its own, with the
-  // words under it. That is how one row holding two people is fixed.
   const tools = document.createElement('div');
   tools.className = 'vf-edit-tools';
+  tools.innerHTML = `<button type="button" class="vf-edit-save">Save</button>
+    <button type="button" class="vf-edit-cancel">Cancel</button>`;
+  const saveButton = tools.querySelector('.vf-edit-save');
+  const cancelButton = tools.querySelector('.vf-edit-cancel');
   const splitButton = document.createElement('button');
   splitButton.type = 'button';
   splitButton.className = 'vf-split-here';
   splitButton.textContent = 'Split here';
-  splitButton.title = 'Start a new row at the cursor, for when someone else speaks partway through (Shift+Enter)';
-  const hint = document.createElement('span');
+  splitButton.title = 'Start a new row at the cursor (Shift+Enter)';
+  const canSplit = splittable(segment);
+  if (canSplit) tools.prepend(splitButton);
+  const hint = document.createElement('p');
+  hint.id = 'vf-edit-hint';
   hint.className = 'vf-edit-hint';
-  tools.append(splitButton, hint);
+  hint.setAttribute('role', 'status');
+  const error = document.createElement('p');
+  error.className = 'vf-edit-error';
+  error.setAttribute('role', 'alert');
   const lines = () => area.value.split('\n').map(line => line.trim()).filter(Boolean);
+  const editor = {area, changed: () => area.value !== segment.text, saving: false};
+  view.editor = editor;
   let note = '';
   const describe = () => {
     const n = lines().length;
+    saveButton.textContent = n > 1 ? 'Save split' : 'Save';
     hint.textContent = note + (n > 1
-      ? `Enter saves this as ${n} rows, one per line; then give each its speaker. Esc cancels.`
+      ? `Saving creates ${n} rows. Review each speaker afterward.`
       : split
-        ? 'Click where the other person starts speaking, then press Split here.'
-        : 'Someone else speaking partway through? Put the cursor where they start and press Split here.');
+        ? 'Place the cursor where the next speaker starts, then choose Split here.'
+        : 'Enter saves. Esc cancels.');
   };
   area.addEventListener('input', () => {
     note = '';
+    error.textContent = '';
     describe();
   });
-  body.replaceChildren(area, tools);
+  body.replaceChildren(area, tools, hint, error);
   area.focus();
   const end = area.value.length;
   area.setSelectionRange(
@@ -711,80 +770,89 @@ function startEdit(segment, select, {split = false} = {}) {
     while (to < text.length && text[to] === ' ') {
       to += 1;
     }
-    if (!text.slice(0, from).trim() || !text.slice(to).trim()) {
-      note = '';
-      hint.textContent = 'Put the cursor between two words first: the new row starts there.';
+    if (!text.slice(0, from).trim() || !text.slice(to).trim() || text[from - 1] === '\n' || text[to] === '\n') {
+      hint.textContent = 'Place the cursor between two words in the same line.';
       return false;
     }
     area.setRangeText('\n', from, to, 'end');
     area.rows = Math.max(area.rows, area.value.split('\n').length + 1);
     return true;
   };
-  // Pressing it must not take focus from the text: the blur would save.
-  splitButton.addEventListener('mousedown', event => event.preventDefault());
   splitButton.addEventListener('click', event => {
     event.stopPropagation();
     note = '';
+    error.textContent = '';
     if (splitHere()) {
       describe();
     }
     area.focus();
   });
-  // The row's own split button, while this editor is open, means "here".
-  view.splitHere = {id: segment.id, run: () => splitButton.click()};
 
   if (split && select && splitHere()) {
     const word = area.value.slice(area.selectionStart).split(/\s/)[0];
-    note = `New row starts at “${word}”, where the audio was. Move the break if they started elsewhere. `;
+    note = `New row starts at “${word}” based on the playhead. `;
   }
   describe();
 
   const finish = async (commit) => {
-    if (editSession !== session || view.editingId !== segment.id) {
-      return;
-    }
-    view.editingId = null;
+    if (editSession !== session || view.editor !== editor || editor.saving) return;
     const parts = lines();
-    if (commit && parts.length > 1) {
-      const result = await postEdit(segment.id, {split: parts});
-      if (editSession !== session) return;
-      if (!result?.pieces) {
-        // A server started before splitting existed accepts the request and
-        // changes nothing; say so rather than drop the lines on the floor.
-        if (result) {
-          flash('Restart the app to split rows: the server is older than this page. Nothing was changed.', true);
-        }
-        view.editingId = segment.id;
-        area.focus();
-        return;
-      }
-      insertPieces(segment, result.pieces);
+    const showError = message => { error.textContent = message; };
+    if (commit && (!parts.length || (parts.length > 1 && !canSplit))) {
+      showError(parts.length ? 'This row has too few timed words to split.' : 'Enter transcript text before saving.');
       return;
     }
-    const next = parts.join(' ');
-    if (commit && next && next !== segment.text) {
-      const result = await postEdit(segment.id, {text: next});
+    const splitDraft = parts.length > 1;
+    let pieces;
+    if (commit && (splitDraft || parts[0] !== segment.text)) {
+      editor.saving = true;
+      area.readOnly = true;
+      for (const button of tools.children) button.disabled = true;
+      hint.textContent = 'Saving…';
+      showError('');
+      const data = splitDraft ? {split: parts} : {text: parts[0]};
+      const result = await postEdit(segment.id, data, editSession, showError);
       if (editSession !== session) return;
-      if (!result) {
-        view.editingId = segment.id;
+      if (!result || (splitDraft && !result.pieces)) {
+        if (result) showError('Restart the app to save splits. The server is older than this page.');
+        editor.saving = false;
+        area.readOnly = false;
+        for (const button of tools.children) button.disabled = false;
+        describe();
         area.focus();
         return;
       }
+      pieces = result.pieces;
     }
-    renderRow(segment);
+    view.editor = null;
+    setActive(segment.id, false);
+    if (pieces) {
+      insertPieces(segment, pieces);
+    } else {
+      renderRow(segment);
+      row.focus({preventScroll: true});
+    }
   };
 
-  area.addEventListener('keydown', event => {
+  tools.addEventListener('click', event => event.stopPropagation());
+  saveButton.onclick = () => finish(true);
+  editor.cancel = cancelButton.onclick = () => finish(false);
+  body.addEventListener('keydown', function onEditKey(event) {
+    if (view.editor !== editor || event.isComposing) return;
     event.stopPropagation();
     if (event.key === 'Escape') {
       event.preventDefault();
       finish(false);
-    } else if (event.key === 'Enter' && !event.shiftKey) {
+    } else if (event.target === area && event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       finish(true);
     }
   });
-  area.addEventListener('blur', () => finish(true));
+}
+
+function focusEditor() {
+  flash(view.editor.saving ? 'Saving this edit…' : 'Save or cancel the open edit first.', true);
+  view.editor.area.focus();
 }
 
 // After a split: the first piece is this row, updated where it stands, and the
@@ -807,6 +875,7 @@ function insertPieces(segment, pieces) {
     const row = document.createElement('div');
     row.dataset.id = piece.id;
     row.className = rowClass(piece);
+    row.tabIndex = -1;
     row.innerHTML = rowHtml(piece);
     anchor.after(row);
     view.rows.set(piece.id, row);
@@ -814,9 +883,10 @@ function insertPieces(segment, pieces) {
   }
   renderRow(segment);
   renderTrack();
-  updateClock();      // the rebuilt timeline starts its playhead at zero
-  setActive(segment.id, false);
-  flash(`Split into ${pieces.length} rows — now give each one its speaker`);
+  const firstRow = view.rows.get(segment.id);
+  firstRow.focus({preventScroll: true});
+  play(segment, {scroll: needsScroll(firstRow)});
+  flash(`Split into ${pieces.length} rows. Review each speaker.`);
 }
 
 // Diarization assigns a segment to a voice cluster; when it puts one utterance
@@ -828,13 +898,17 @@ const NEW_SPEAKER = '\u0000new';
 function startSpeakerEdit(segment) {
   const editSession = session;
   const row = view.rows.get(segment.id);
-  if (!row || view.speakerId === segment.id) {
+  if (!row || view.confirming || view.speakerId) return;
+  if (view.editor) {
+    focusEditor();
     return;
   }
   view.speakerId = segment.id;
+  setActive(segment.id, false);
   const cell = row.querySelector('.vf-spk');
   const select = document.createElement('select');
   select.className = 'vf-spk-pick';
+  select.setAttribute('aria-label', `Speaker at ${hms(segment.start)}`);
   for (const [key, name] of Object.entries(view.tx?.speakers || {})) {
     const option = document.createElement('option');
     option.value = key;
@@ -846,7 +920,7 @@ function startSpeakerEdit(segment) {
   add.value = NEW_SPEAKER;
   add.textContent = 'someone else…';
   select.appendChild(add);
-  cell.replaceChildren(select);
+  cell.replaceWith(select);
   select.focus();
 
   const finish = async (commit) => {
@@ -855,17 +929,22 @@ function startSpeakerEdit(segment) {
     }
     view.speakerId = null;
     const picked = select.value;
+    let edit;
     if (commit && picked === NEW_SPEAKER) {
       // Someone pyannote never gave a cluster to. Rare, but it happens to
       // people who speak twice in ninety minutes.
       const name = (window.prompt('Name of the speaker:') || '').trim();
-      if (name) {
-        await postEdit(segment.id, {newSpeaker: name});
-      }
+      if (name) edit = {newSpeaker: name};
     } else if (commit && picked && picked !== segment.speaker) {
-      await postEdit(segment.id, {speaker: picked});
+      edit = {speaker: picked};
     }
-    if (editSession === session) renderRow(segment);
+    if (edit) {
+      view.confirming = true;
+      await postEdit(segment.id, edit, editSession);
+      if (editSession !== session) return;
+      view.confirming = false;
+    }
+    renderRow(segment);
   };
 
   select.addEventListener('keydown', event => {
@@ -890,10 +969,15 @@ function startSpeakerEdit(segment) {
 // speaker's number says "right, and said by this person", correcting the
 // speaker if it was wrong. Either way the next row plays.
 async function confirmSegment(segment, speaker = null) {
+  if (view.confirming || view.speakerId) return;
+  if (view.editor) {
+    focusEditor();
+    return;
+  }
   let body = null;
   if (speaker && speaker !== segment.speaker) {
     body = {speaker};
-  } else if (segment.status === 'unreviewed') {
+  } else if (segment.status === 'unreviewed' || segment.speaker_review_pending) {
     body = {status: 'ok'};
   } else if (segment.speaker_suggestion) {
     body = {speakerDecision: {...segment.speaker_suggestion, action: 'keep'}};
@@ -901,14 +985,21 @@ async function confirmSegment(segment, speaker = null) {
   // A row already corrected or confirmed has nothing left to record: posting
   // {status: 'ok'} again would turn "edited" into "confirmed" and drop the row
   // out of the Edited group, though its correction is still in the log.
-  if (body && !await postEdit(segment.id, body)) return;
+  if (body) {
+    const editSession = session;
+    view.confirming = true;
+    const result = await postEdit(segment.id, body, editSession);
+    if (editSession !== session) return;
+    view.confirming = false;
+    if (!result) return;
+  }
   renderRow(segment);
   // Anchor the jump on what was just confirmed, not on wherever the playhead
   // drifted to — ✓ on a row you clicked should advance from that row.
   setActive(segment.id, false);
   const remaining = counts()[view.scope];
   if (view.scope === 'queue' && !remaining) {
-    flash('Queue empty — nothing left flagged on this interview');
+    flash('Review queue complete.');
     return;
   }
   jump(1);
@@ -920,9 +1011,9 @@ function flash(message, sticky = false) {
     return;
   }
   element.textContent = message;
-  element.title = message;      // the bar keeps it to one line; this is the rest
   element.classList.toggle('vf-flash-warn', sticky);
   clearTimeout(element._timer);
+  if (!message) return;
   element._timer = setTimeout(() => {
     element.textContent = '';
     element.classList.remove('vf-flash-warn');
@@ -992,7 +1083,9 @@ function flagsHtml(segment) {
   for (const note of segment.notes || []) {
     chips.push(`<span class="vf-chip vf-chip-sus" title="Known mishearing pattern">${esc(note)}</span>`);
   }
-  if (segment.status === 'edited') {
+  if (segment.speaker_review_pending) {
+    chips.push('<span class="vf-chip vf-chip-rep">Check speaker</span>');
+  } else if (segment.status === 'edited') {
     chips.push('<span class="vf-chip vf-chip-ok">edited</span>');
   } else if (segment.status === 'ok') {
     chips.push('<span class="vf-chip vf-chip-ok">confirmed</span>');
@@ -1002,7 +1095,7 @@ function flagsHtml(segment) {
 
 // Each piece of a split needs a word with a time, to have a place in the audio.
 function splittable(segment) {
-  return (segment.words || []).filter(w => typeof w.t0 === 'number').length > 1;
+  return (segment.words || []).filter(w => Number.isFinite(w.t0) && Number.isFinite(w.t1)).length > 1;
 }
 
 // Where in segment.text the audio is: the start of the word being spoken, or
@@ -1012,7 +1105,7 @@ function splittable(segment) {
 // in the text the editor will hold.
 function playheadOffset(segment) {
   const body = view.rows.get(segment.id)?.querySelector('.vf-body');
-  if (!audio || !body || body.textContent !== segment.text) {
+  if (!canPlay() || !body || body.textContent !== segment.text) {
     return null;
   }
   const time = audio.currentTime;
@@ -1031,17 +1124,14 @@ function playheadOffset(segment) {
 }
 
 function startSplit(segment) {
-  if (view.editingId === segment.id && view.splitHere?.id === segment.id) {
-    view.splitHere.run();
-    return;
-  }
   const at = playheadOffset(segment);
   startEdit(segment, at === null ? null : {from: at, to: at}, {split: true});
 }
 
 function rowHtml(segment) {
+  const time = hms(segment.start);
   const alt = segment.alt && segment.alt !== segment.text
-    ? `<div class="vf-alt" title="What the second ASR model heard">2nd: ${esc(segment.alt)}</div>`
+    ? `<div class="vf-alt">Second model: ${esc(segment.alt)}</div>`
     : '';
   const chips = flagsHtml(segment);
   const suggested = segment.speaker_suggestion;
@@ -1051,10 +1141,10 @@ function rowHtml(segment) {
     <button data-speaker-decision="keep">Keep current speaker</button>
   </div>` : '';
   return `
-    <button class="vf-play" ${canPlay() ? '' : 'disabled'} title="Play this segment (loop is ${view.loop ? 'on' : 'off'})">▶</button>
+    <button class="vf-play" data-time="${time}" aria-label="Play row at ${time}" ${canPlay() ? '' : 'disabled'}>▶</button>
     <div class="vf-meta">
-      <span class="vf-time">${hms(segment.start)}</span>
-      <span class="vf-spk ${speakerClass(segment.speaker)}" title="Wrong speaker? Press the right speaker's number, or click to choose (S)" tabindex="0">${esc(speakerName(segment.speaker))}</span>
+      <span class="vf-time">${time}</span>
+      <button class="vf-spk ${speakerClass(segment.speaker)}" aria-label="Change speaker, currently ${esc(speakerName(segment.speaker))}" title="Change speaker (S)">${esc(speakerName(segment.speaker))}</button>
     </div>
     <div class="vf-content">
       <div class="vf-body">${wordsHtml(segment)}</div>
@@ -1063,19 +1153,16 @@ function rowHtml(segment) {
       ${chips ? `<div class="vf-chips">${chips}</div>` : ''}
     </div>
     <div class="vf-actions">
-      <button class="vf-edit-btn" title="Edit this text (E)">edit</button>
-      ${splittable(segment) ? '<button class="vf-split-btn" title="Someone else speaks partway through? Split this row where they start: at the word playing or paused on, or wherever you click in the text.">split</button>' : ''}
-      <button class="vf-ok-btn" title="Confirm as correct (Enter)">✓</button>
+      <button class="vf-edit-btn" title="Edit this text (E)">Edit</button>
+      ${splittable(segment) ? '<button class="vf-split-btn" title="Split this row at the playhead or at a word you choose">Split</button>' : ''}
+      <button class="vf-ok-btn" title="Confirm and play the next row (Enter)">Confirm</button>
     </div>`;
 }
 
 function rowClass(segment) {
   const classes = ['vf-row'];
-  if (isFlagged(segment)) {
+  if (isFlagged(segment) || segment.speaker_review_pending) {
     classes.push('vf-flag');
-  }
-  if (segment.status !== 'unreviewed') {
-    classes.push('vf-done');
   }
   if (segment.id === view.activeId) {
     classes.push('vf-active');
@@ -1088,8 +1175,10 @@ function renderRow(segment) {
   if (!row) {
     return;
   }
+  const hadFocus = row.contains(document.activeElement);
   row.innerHTML = rowHtml(segment);
   row.className = rowClass(segment);
+  if (hadFocus) row.focus({preventScroll: true});
   view.words.delete(segment.id);
   lit = null;
   if (view.playingId === segment.id) {
@@ -1098,7 +1187,12 @@ function renderRow(segment) {
   }
   const tick = view.ticks.get(segment.id);
   if (tick) {
-    tick.classList.toggle('vf-tick-done', segment.status !== 'unreviewed');
+    if (!isFlagged(segment) && !segment.speaker_review_pending) {
+      tick.remove();
+      view.ticks.delete(segment.id);
+    } else {
+      tick.classList.toggle('vf-tick-done', isChecked(segment));
+    }
   }
   // The row stays put — yanking it out from under the cursor mid-correction is
   // hostile — but the counts must tell the truth about what is left.
@@ -1116,8 +1210,8 @@ function renderList() {
   // separate elements is measurably slower and buys nothing, since every
   // handler below is delegated on the container.
   list.innerHTML = segments().map(segment =>
-    `<div class="${rowClass(segment)}" data-id="${esc(segment.id)}">${rowHtml(segment)}</div>`
-  ).join('');
+    `<div class="${rowClass(segment)}" data-id="${esc(segment.id)}" tabindex="-1">${rowHtml(segment)}</div>`
+  ).join('') || '<p class="vf-empty">This transcript has no rows to verify.</p>';
   for (const row of list.querySelectorAll('.vf-row')) {
     view.rows.set(row.dataset.id, row);
   }
@@ -1129,18 +1223,19 @@ function renderList() {
 // segments as ticks across the whole duration, with the playhead on top.
 function renderTrack() {
   const track = root.querySelector('#vf-track');
+  const marks = track.querySelector('.vf-track-marks');
   const total = duration();
   view.ticks.clear();
+  track.hidden = !total;
+  track.querySelector('#vf-scrub').max = total;
   if (!total) {
-    track.hidden = true;
+    marks.replaceChildren();
     return;
   }
-  track.hidden = false;
-  track.innerHTML =
-    segments().filter(isFlagged).map(s =>
-      `<i class="vf-tick${s.status !== 'unreviewed' ? ' vf-tick-done' : ''}" data-id="${esc(s.id)}" style="left:${(s.start / total) * 100}%" title="${hms(s.start)}"></i>`
-    ).join('') + '<i id="vf-head" class="vf-head" style="left:0%"></i>';
-  for (const tick of track.querySelectorAll('.vf-tick')) {
+  marks.innerHTML = segments().filter(s => isFlagged(s) || s.speaker_review_pending).map(s =>
+    `<i class="vf-tick${isChecked(s) ? ' vf-tick-done' : ''}" data-id="${esc(s.id)}" style="left:${(s.start / total) * 100}%"></i>`
+  ).join('');
+  for (const tick of marks.children) {
     view.ticks.set(tick.dataset.id, tick);
   }
 }
@@ -1148,10 +1243,19 @@ function renderTrack() {
 function renderScopes() {
   const tabs = root.querySelector('#vf-tabs');
   const n = counts();
-  tabs.replaceChildren();
   for (const scope of SCOPES) {
-    const button = document.createElement('button');
-    button.className = 'vf-tab';
+    let button = tabs.querySelector(`[data-scope="${scope.id}"]`);
+    if (!button) {
+      button = document.createElement('button');
+      button.className = 'vf-tab';
+      button.dataset.scope = scope.id;
+      button.onclick = () => {
+        view.scope = scope.id;
+        storeScope(scope.id);
+        renderScopes();
+      };
+      tabs.appendChild(button);
+    }
     button.classList.toggle('vf-tab-on', view.scope === scope.id);
     button.title = scope.id === 'all'
       ? 'Confirming a row plays the row right after it, flagged or not. For listening to the whole interview.'
@@ -1159,15 +1263,9 @@ function renderScopes() {
     button.setAttribute('aria-pressed', String(view.scope === scope.id));
     // Every row is every row; its count would only repeat the total below.
     button.textContent = scope.id === 'all' ? scope.label : `${scope.label} (${n[scope.id]})`;
-    button.onclick = () => {
-      view.scope = scope.id;
-      storeScope(scope.id);
-      renderScopes();
-    };
-    tabs.appendChild(button);
   }
   const all = segments();
-  const checked = all.filter(s => s.status !== 'unreviewed').length;
+  const checked = all.filter(isChecked).length;
   root.querySelector('#vf-progress').textContent = all.length ? `${checked} of ${all.length} rows checked` : '';
 }
 
@@ -1208,63 +1306,64 @@ function chrome() {
   return `
     <div class="vf-header">
     <div class="vf-bar">
-      <button id="vf-playpause" title="Play / pause (space)">▶</button>
-      <span id="vf-clock" class="vf-clock">0:00 / 0:00</span>
-      <button id="vf-loop" title="Repeat the current segment until you turn this off (L)">loop</button>
-      <button id="vf-speed" title="Playback speed ( [ and ] )">1×</button>
+      <div class="vf-transport" role="group" aria-label="Playback">
+        <button id="vf-playpause" aria-label="Play audio" title="Play / pause (Space)">▶</button>
+        <span id="vf-clock" class="vf-clock">0:00 / 0:00</span>
+        <button id="vf-loop" aria-pressed="false" title="Repeat the current row (L)">Loop</button>
+        <button id="vf-speed" aria-label="Playback speed 1 times. Change speed" title="Change playback speed ([ and ])">1×</button>
+      </div>
       <span class="vf-jump">
         <button id="vf-prev" title="Previous segment in the selected group (P)">⟨ Previous</button>
         <button id="vf-next" title="Next segment in the selected group (N)">Next ⟩</button>
       </span>
-      <span id="vf-flash" class="vf-flash"></span>
-      <button id="vf-exit" title="Return to coding; saved changes are kept">Back to coding</button>
+      <div class="vf-session">
+        <span id="vf-progress" class="vf-progress"></span>
+        <button id="vf-exit">Back to coding</button>
+      </div>
     </div>
     <div class="vf-bar vf-bar-review">
-      <span class="vf-label">Next goes to:</span>
-      <div id="vf-tabs" class="vf-tabs"></div>
+      <div class="vf-scope">
+        <span class="vf-label" id="vf-scope-label">Next goes to</span>
+        <div id="vf-tabs" class="vf-tabs" role="group" aria-labelledby="vf-scope-label"></div>
+      </div>
       <div id="vf-speakers" class="vf-speakers"></div>
-      <span id="vf-progress" class="vf-progress"></span>
     </div>
-    <div id="vf-track" class="vf-track" title="The whole interview. Ticks are flagged segments; click to seek."></div>
+    <div id="vf-track" class="vf-track">
+      <div class="vf-track-marks" aria-hidden="true"></div>
+      <input id="vf-scrub" type="range" aria-label="Seek in recording" min="0" max="0" step="any" value="0">
     </div>
-    <section class="vf-hint" aria-label="How to review this transcript">
+    <div id="vf-flash" class="vf-flash" role="status"></div>
+    </div>
+    <details class="vf-hint">
+      <summary>Review controls and shortcuts</summary>
       <ol>
         <li><strong>Listen:</strong> click ▶ beside a row to play that segment, or click a word to play from there.</li>
-        <li><strong>Correct:</strong> double-click the text or click <b>edit</b>. Press <kbd>Enter</kbd> to save or <kbd>Esc</kbd> to cancel. Click a speaker name to change it. Two people in one row? Pause where the second one starts and click <b>split</b>.</li>
-        <li><strong>Confirm:</strong> press <kbd>Enter</kbd> (or click <b>✓</b>) if the row is right, or the number of the person who actually said it.
-          Either one saves the row and plays the next one.</li>
+        <li><strong>Correct:</strong> choose <b>Edit</b> for text or click the speaker name to change it. If two people speak in a row, pause at the change of speaker and choose <b>Split</b>.</li>
+        <li><strong>Confirm:</strong> choose <b>Confirm</b> if the row is correct, or choose the speaker under <b>Said by</b> to confirm the row with that speaker. The next row in the selected group plays.</li>
       </ol>
-      <details>
-        <summary>Navigation and keyboard shortcuts</summary>
-        <p><b>Next goes to</b> chooses where confirming takes you. <b>Needs review</b> skips to the next flagged segment;
-          <b>Edited</b> to the next corrected one; <b>Every row</b> to the row right after, for hearing the whole interview.
-          The full transcript stays visible in time order, and the choice is remembered for this transcript.
-          A count of <b>0</b> means there are no segments in that group.</p>
-        <p><kbd>1</kbd>–<kbd>9</kbd>: said by that speaker (see <b>Said by</b>). Fix the words first if they are wrong too.
-          A dotted underline in a speaker's colour marks words diarization heard from that speaker instead.</p>
-        <p><kbd>N</kbd> / <kbd>P</kbd>: next / previous in the selected group.
-          <kbd>↓</kbd> / <kbd>↑</kbd>: next / previous transcript row.
-          <kbd>Space</kbd>: play / pause. <b>loop</b> repeats the current segment; click it again to stop repeating.
-          <b>1×</b> changes playback speed.</p>
-        <p>Saved edits and confirmations are kept automatically. <b>Back to coding</b> returns to the coding view.</p>
-      </details>
-    </section>
+      <p><b>Needs review</b> steps through flagged rows and split rows with a speaker to check.
+        <b>Edited</b> steps through corrections. <b>Every row</b> steps through the whole recording.</p>
+      <p>With the transcript focused, <kbd>Enter</kbd> confirms, <kbd>1</kbd>–<kbd>9</kbd> confirm with a speaker,
+        <kbd>E</kbd> edits, and <kbd>S</kbd> changes the speaker. Dotted underlines show where the automatic speaker labels differ.</p>
+      <p><kbd>N</kbd> / <kbd>P</kbd> move within the selected group, and <kbd>↓</kbd> / <kbd>↑</kbd> move by one row.
+        <kbd>Space</kbd> plays or pauses, <kbd>R</kbd> replays, <kbd>L</kbd> toggles Loop, and <kbd>[</kbd> / <kbd>]</kbd> change speed.
+        Use the timeline to seek. With the timeline focused, the arrow keys seek by five seconds.</p>
+    </details>
     <div id="vf-noaudio" class="vf-noaudio" hidden></div>
     <div id="vf-list" class="vf-list"></div>`;
 }
 
 function onKeyDown(event) {
-  if (!root || root.hidden || !view.tx || view.editingId || view.speakerId) {
+  if (!view.tx || view.speakerId || event.defaultPrevented || event.isComposing
+      || event.ctrlKey || event.metaKey || event.altKey) {
     return;
   }
-  const tag = (event.target.tagName || '').toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+  if (view.editor) {
+    if (event.key === 'Escape') view.editor.cancel();
     return;
   }
-  if (tag === 'summary' && (event.key === 'Enter' || event.key === ' ')) {
-    return; // Let the help disclosure open without confirming or playing a row.
-  }
-  if (event.target.closest('[data-speaker-decision]')) return;
+  if (event.target.closest('input, textarea, select, [contenteditable]')) return;
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.closest('button, a, summary')) return;
   const active = view.activeId ? view.byId.get(view.activeId) : null;
   switch (event.key) {
     case ' ':
@@ -1322,16 +1421,14 @@ function onKeyDown(event) {
     case 'Enter':
       if (active) {
         event.preventDefault();
-        confirmSegment(active);
+        if (!event.repeat) confirmSegment(active);
       }
       break;
     default: {
-      // 1–9: said by that speaker. Leave Ctrl/Cmd/Alt+digit to the browser.
-      const speaker = /^[1-9]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey
-        ? speakerKeys()[Number(event.key) - 1] : null;
+      const speaker = /^[1-9]$/.test(event.key) ? speakerKeys()[Number(event.key) - 1] : null;
       if (active && speaker) {
         event.preventDefault();
-        confirmSegment(active, speaker);
+        if (!event.repeat) confirmSegment(active, speaker);
       }
       break;
     }
@@ -1339,8 +1436,9 @@ function onKeyDown(event) {
 }
 
 function toggleLoop() {
+  if (!canPlay()) return;
   view.loop = !view.loop;
-  root.querySelector('#vf-loop').classList.toggle('vf-on', view.loop);
+  root.querySelector('#vf-loop').setAttribute('aria-pressed', String(view.loop));
 }
 
 // --- entry points -----------------------------------------------------------
@@ -1350,6 +1448,8 @@ export function initVerify(container, exitHandler) {
   onExit = exitHandler;
   root.innerHTML = chrome();
   root.hidden = true;
+  const header = root.querySelector('.vf-header');
+  new ResizeObserver(() => root.style.setProperty('--vf-header-height', `${header.offsetHeight}px`)).observe(header);
 
   audio = new Audio();
   audio.preload = 'metadata';
@@ -1362,7 +1462,9 @@ export function initVerify(container, exitHandler) {
   // sign-in rather than leave the player silently dead.
   audio.addEventListener('error', async () => {
     if (!audio.getAttribute('src')) return;
+    const audioSession = session;
     const me = await sessionInfo();
+    if (audioSession !== session) return;
     if (me.signedOut) toSignIn();
     else flash('Audio could not be loaded.', true);
   });
@@ -1373,17 +1475,18 @@ export function initVerify(container, exitHandler) {
     if (view.tx) {
       renderTrack();
     }
+    updatePlaybackControls();
     clockSecond = -1;
     updateClock();
   });
   audio.addEventListener('play', () => {
     if (!canPlay() || audio.paused) return;
-    root.querySelector('#vf-playpause').textContent = '❚❚';
+    markTransport(true);
     startPump();
     markPlaying();
   });
   audio.addEventListener('pause', () => {
-    root.querySelector('#vf-playpause').textContent = '▶';
+    markTransport(false);
     tick();      // land the highlight on where the audio actually stopped
     markPlaying();
   });
@@ -1396,20 +1499,14 @@ export function initVerify(container, exitHandler) {
   root.querySelector('#vf-next').onclick = () => jump(1);
   root.querySelector('#vf-exit').onclick = () => closeVerify();
 
-  const track = root.querySelector('#vf-track');
-  track.onclick = event => {
-    if (!canPlay()) return;
-    const total = duration();
-    if (!total) {
-      return;
-    }
-    const box = track.getBoundingClientRect();
-    const time = ((event.clientX - box.left) / box.width) * total;
-    seekTo(time, null);
-    const segment = segmentAt(time);
-    if (segment) {
-      setActive(segment.id, 'center');
-    }
+  const scrub = root.querySelector('#vf-scrub');
+  scrub.oninput = () => scrubTo(scrub.valueAsNumber);
+  scrub.onkeydown = event => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -5 : 5;
+    scrubTo(audio.currentTime + delta);
   };
 
   const list = root.querySelector('#vf-list');
@@ -1421,18 +1518,25 @@ export function initVerify(container, exitHandler) {
     }
     const speakerDecision = event.target.closest('[data-speaker-decision]');
     if (speakerDecision && segment.speaker_suggestion) {
+      if (view.confirming || view.speakerId) return;
+      if (view.editor) {
+        focusEditor();
+        return;
+      }
       const editSession = session;
+      view.confirming = true;
       row.querySelectorAll('[data-speaker-decision]').forEach(button => button.disabled = true);
       postEdit(segment.id, {speakerDecision: {
         ...segment.speaker_suggestion, action: speakerDecision.dataset.speakerDecision
-      }}, editSession).catch(() => {
-        if (editSession === session) flash('Could not save speaker decision. Please retry.', true);
-      }).finally(() => {
-        if (editSession === session) renderRow(segment);
+      }}, editSession).finally(() => {
+        if (editSession === session) {
+          view.confirming = false;
+          renderRow(segment);
+        }
       });
     } else if (event.target.closest('.vf-play')) {
       if (segment.id === view.playingId) {
-        audio.pause();
+        pauseAudio();
       } else {
         play(segment, {scroll: false});
       }
@@ -1456,18 +1560,10 @@ export function initVerify(container, exitHandler) {
       setActive(segment.id, false);
     }
   };
-  // The split button of the row being edited acts in that editor, so it must
-  // not take focus from the text: the blur would save and close it.
-  list.onmousedown = event => {
-    const row = event.target.closest('.vf-row');
-    if (row && row.dataset.id === view.editingId && event.target.closest('.vf-split-btn')) {
-      event.preventDefault();
-    }
-  };
   list.ondblclick = event => {
     const row = event.target.closest('.vf-row');
     const segment = row && view.byId.get(row.dataset.id);
-    if (!segment || !event.target.closest('.vf-body')) {
+    if (!segment || view.editor || !event.target.closest('.vf-body')) {
       return;
     }
     // Double-clicking a word does here what it does in any text: selects that
@@ -1481,7 +1577,7 @@ export function initVerify(container, exitHandler) {
     startEdit(segment, selectedRange(row.querySelector('.vf-body'), segment));
   };
 
-  document.addEventListener('keydown', onKeyDown);
+  root.addEventListener('keydown', onKeyDown);
 }
 
 export async function openVerify(fileName, atOffset = null) {
@@ -1490,6 +1586,9 @@ export async function openVerify(fileName, atOffset = null) {
   resetAudio();
   view.file = fileName;
   root.hidden = false;
+  root.setAttribute('aria-label', `Audio verification for ${fileName}`);
+  root.focus({preventScroll: true});
+  flash('');
   root.querySelector('#vf-list').textContent = 'Loading transcript…';
   root.querySelector('#vf-tabs').replaceChildren();
   root.querySelector('#vf-speakers').replaceChildren();
@@ -1515,7 +1614,8 @@ export async function openVerify(fileName, atOffset = null) {
   view.ticks.clear();
   view.activeId = null;
   view.boundedId = null;
-  view.editingId = null;
+  view.editor = null;
+  view.confirming = false;
   view.speakerId = null;
   view.playingId = null;
   view.dirty = false;
@@ -1579,33 +1679,39 @@ export async function openVerify(fileName, atOffset = null) {
   updatePlaybackControls();
   clockSecond = -1;
   updateClock();
-  const left = counts().queue;
-  const queue = view.scope === 'all'
-    ? 'Every row — confirming a row plays the one right after it'
-    : left ? `${left} flagged — press ⟩ or n for the next one`
-      : 'Nothing flagged for review';
   // The timestamp is the one label both views print, so it is what ties the
   // marked row back to the paragraph you just left.
   const landing = atOffset == null ? null : segmentAtOffset(atOffset);
-  flash(landing ? `picked up at ${hms(landing.start)} · ${queue}` : queue);
-  // Last, and after the message: the flash can wrap the bar onto a second line
-  // and push the whole list down under whatever was just anchored to it.
+  if (landing && landing.start > 0) flash(`Picked up at ${hms(landing.start)}`);
   openAt(landing);
 }
 
 // `keepPlace` is false when the coding view is about to show a different file:
 // there is no place to hand back, and the offsets belong to the old transcript.
-export function closeVerify({keepPlace = true, notify = true} = {}) {
+export function closeVerify({keepPlace = true, notify = true, discardDraft = false} = {}) {
+  if (root.hidden) return true;
+  if (!discardDraft && (view.editor?.saving || view.editor?.changed())) {
+    focusEditor();
+    return false;
+  }
+  if (!discardDraft && view.confirming) {
+    flash('Saving this review…', true);
+    return false;
+  }
   session += 1;
   // Measured before hiding, while the rows still have boxes.
   const at = keepPlace ? readingSpanHere() : null;
   root.hidden = true;
   view.tx = null;
+  view.editor = null;
+  view.confirming = false;
+  view.speakerId = null;
   resetAudio();
   updatePlaybackControls();
   const wasDirty = view.dirty;
   view.dirty = false;
   if (notify) onExit(wasDirty, at);
+  return true;
 }
 
 export function isVerifying() {
