@@ -546,6 +546,46 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js("""(() => { const header = document.querySelector('.map-header');
             return header.scrollWidth <= header.clientWidth; })()"""))
 
+    def test_treemap_keeps_small_codes_hoverable_beside_direct_passages(self):
+        b = self.browser
+        b.call("Emulation.setDeviceMetricsOverride", width=1024, height=700, deviceScaleFactor=1, mobile=False)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        template = json.loads((md / "alpha.annot.json").read_text())[0]
+        children = [("storage", "storage space", 12), ("money", "money", 3),
+                    ("load", "cognitive load", 3), ("turnover", "turnover", 2), ("rate", "rate limits", 1)]
+        roots = [("pain", "Pain Points", 19)] + [(f"other{i}", f"Other {i}", 40) for i in range(5)]
+        codes = [{"id": code, "name": name, "parentId": None, "order": i, "color": "#b15928"}
+                 for i, (code, name, _) in enumerate(roots)]
+        codes += [{"id": code, "name": name, "parentId": "pain", "order": i}
+                  for i, (code, name, _) in enumerate(children)]
+        annotations = [dict(template, id=f"ann-{code}-{i}", codeId=code)
+                       for code, _, count in roots + children for i in range(count)]
+        (md / "codes.json").write_text(json.dumps(codes), encoding="utf-8")
+        (md / "alpha.annot.json").write_text(json.dumps(annotations), encoding="utf-8")
+
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("Boolean(document.querySelector('.map-tile[data-code-id=\"rate\"]'))")
+        for order in ("size", "color"):
+            with self.subTest(order=order):
+                b.js(f"""(() => {{ const select = document.querySelector('.map-setting select[name="arrange"]');
+                    select.value = {json.dumps(order)};
+                    select.dispatchEvent(new Event('change', {{bubbles: true}})); }})()""")
+                tile = b.js("""(() => {
+                    const small = document.querySelector('.map-tile[data-code-id="rate"]');
+                    const r = small.getBoundingClientRect();
+                    const direct = document.querySelector('.map-direct').getBoundingClientRect();
+                    return {width: r.width, height: r.height, areaRatio: r.width * r.height / (direct.width * direct.height),
+                        hit: small.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))};
+                })()""")
+                shorter = min(tile["width"], tile["height"])
+                self.assertGreaterEqual(shorter, 18, "a one-passage code has a usable hover target")
+                self.assertLessEqual(max(tile["width"], tile["height"]) / shorter, 2, "a compact tile")
+                self.assertAlmostEqual(tile["areaRatio"], 1 / 19, delta=0.004)
+                self.assertTrue(tile["hit"])
+
     def test_treemap_labels_fit(self):
         """In a crowded treemap names get the available space, including when
         they need to turn sideways. Actions that don't fit are still usable."""

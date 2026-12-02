@@ -490,7 +490,7 @@ function edgeZone(chip, event) {
 // --- treemap -------------------------------------------------------------------
 // Squarified (Bruls, Huizing & van Wijk): siblings heaviest first, laid in rows
 // along the shorter side, each row grown while it makes its tiles squarer.
-// A parent's own passages keep their share of its area, after its children.
+// A parent's own passages are included by weight, alongside its children.
 // Arranged by color, siblings of one color share a framed block, the blocks in
 // the palette's order (ColorBrewer's Paired: light then dark of each hue), and
 // the tiles in each block heaviest first.
@@ -549,6 +549,7 @@ function weightOf(id, model, byCodes) {
 function colorGroups(entries) {
   const groups = new Map();
   for (const entry of entries) {
+    if (!entry.node) continue;
     const color = getOverviewEffectiveColor(entry.node.id);
     if (!groups.has(color)) groups.set(color, []);
     groups.get(color).push(entry);
@@ -563,15 +564,16 @@ function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
   const tiles = [];
   const lay = (parentId, x, y, w, h, level) => {
     const children = model.kids.get(parentId);
-    let entries = children
-      .map(node => ({node, weight: weightOf(node.id, model, byCodes)}))
-      .sort((a, b) => b.weight - a.weight);
+    const entries = children.map(node => ({node, weight: weightOf(node.id, model, byCodes)}));
     // Passages coded on the parent itself, not refined into a child.
     const direct = parentId !== ALL && !byCodes ? model.own.get(parentId) : 0;
+    const directEntry = direct > 0 ? {node: null, weight: direct} : null;
+    if (directEntry) entries.push(directEntry);
+    entries.sort((a, b) => b.weight - a.weight);
     const groups = byColor ? colorGroups(entries) : [];
-    if (groups.length > 1) entries = groups;
-    if (direct > 0) entries.push({node: null, weight: direct});
-    for (const cell of squarify(entries, x, y, w, h)) {
+    if (groups.length > 1 && directEntry) groups.push(directEntry);
+    const ordered = groups.length > 1 ? groups : entries;
+    for (const cell of squarify(ordered, x, y, w, h)) {
       if (cell.entry.members) {
         const {color, members} = cell.entry;
         tiles.push({group: color, ids: members.map(entry => entry.node.id),
