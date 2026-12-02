@@ -510,6 +510,134 @@ def set_speaker(tx, seg_id, cluster_id, author="", method="human"):
     return edit
 
 
+def _split_cuts(words, pieces):
+    """Word index at which each piece after the first begins.
+
+    The pieces' words are aligned to the row's ASR words by word order, the
+    same way the second opinion is aligned (see build_tx.align_segments), so a
+    break lands on the right word even when the text around it has been
+    corrected: a token a person typed maps to its neighbourhood in the audio.
+    """
+    tokens, owner = [], []
+    for i, word in enumerate(words):
+        for token in _norm_words(word.get("w")):
+            tokens.append(token)
+            owner.append(i)
+    typed, starts = [], []
+    for piece in pieces:
+        starts.append(len(typed))
+        typed.extend(_norm_words(piece))
+    where = [len(tokens)] * (len(typed) + 1)
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+            a=typed, b=tokens, autojunk=False).get_opcodes():
+        for k in range(i2 - i1):
+            where[i1 + k] = j1 + (k if tag == "equal" else (j2 - j1) * k // (i2 - i1))
+    return [owner[where[s]] if where[s] < len(tokens) else len(words) for s in starts[1:]]
+
+
+def split_segment(tx, seg_id, pieces, author="", method="human"):
+    """Split one row into several at a person's line breaks.
+
+    A Whisper segment ends at a pause, not at a change of speaker, so one row
+    can hold two people — an interjection inside an answer is the usual case,
+    and reassigning the whole row cannot make that right. Each piece takes the
+    ASR words under it, so its playback, word clicks and timings stay exact.
+
+    The first piece keeps the row's id, so the edit log and every earlier
+    reference to it still point at the start of the same speech; the others
+    get new ids. All of them keep the row's speaker: diarization's word labels
+    are exactly what was unreliable, and you set each piece's speaker while
+    listening. A change to the words is logged first as an ordinary text edit
+    over the whole row, so the (hypothesis, truth) corpus is unaffected.
+
+    Returns (edit entries, pieces). Raises ValueError, changing nothing, when
+    a piece would have no recorded words to give it a place in the audio.
+    """
+    seg = find_segment(tx, seg_id)
+    if seg is None:
+        raise ValueError("No such segment.")
+    pieces = [p.strip() for p in pieces if isinstance(p, str) and p.strip()]
+    if len(pieces) < 2 or any("\n" in p for p in pieces):
+        raise ValueError("A split needs at least two lines of text.")
+    words = seg.get("words") or []
+    cuts = _split_cuts(words, pieces)
+    bounds = [0] + cuts + [len(words)]
+    if any(a >= b for a, b in zip(bounds, bounds[1:])):
+        raise ValueError("Each new row needs at least one word that is in the recording's "
+                         "transcript, so it has a place in the audio. Move the line break.")
+    timed = [[w for w in words[a:b] if isinstance(w.get("t0"), (int, float))
+              and isinstance(w.get("t1"), (int, float))]
+             for a, b in zip(bounds, bounds[1:])]
+    if any(not t for t in timed):
+        raise ValueError("Some of these words have no timings to split them by.")
+
+    edits = []
+    text_edit = apply_edit(tx, seg_id, " ".join(pieces), author=author, method=method)
+    if text_edit:
+        edits.append(text_edit)
+
+    taken = {s["id"] for s in tx.get("segments", [])}
+    source = seg.get("source_id", seg["id"])
+    ids, n = [seg_id], 2
+    while len(ids) < len(pieces):
+        if f"{source}-{n}" not in taken:
+            ids.append(f"{source}-{n}")
+        n += 1
+
+    # Inner edges come from the words; the outer two stay where they were, so
+    # the lead-in and tail a person already listened to do not change.
+    starts = [seg["start"]] + [t[0]["t0"] for t in timed[1:]]
+    ends = [t[-1]["t1"] for t in timed[:-1]] + [seg["end"]]
+
+    made = []
+    for i, (text, a, b) in enumerate(zip(pieces, bounds, bounds[1:])):
+        piece = seg if i == 0 else {}
+        if i == 0:
+            # Whole-row facts that would mislead on part of it: the second
+            # model's words and timing for the entire row, and its rank.
+            # pipeline/remap_alt.py recomputes them per row.
+            for key in ("alt", "align", "odd", "drift", "speaker_suggestion"):
+                seg.pop(key, None)
+        orig = " ".join(w.get("w", "") for w in words[a:b])
+        piece.update({
+            "id": ids[i], "speaker": seg["speaker"], "start": starts[i], "end": ends[i],
+            "text": text, "orig": orig, "words": words[a:b], "status": "edited",
+            "source_id": source, "notes": suspect_notes(text),
+            "flags": [f for f in seg.get("flags", []) if f == "queue"],
+            "risk": seg.get("risk", 0.0),
+        })
+        for key in ("logprob", "speaker_basis"):
+            if key in seg and i:
+                piece[key] = dict(seg[key]) if isinstance(seg[key], dict) else seg[key]
+        if text != orig:
+            piece["words_stale"] = True
+        else:
+            piece.pop("words_stale", None)
+        made.append(piece)
+
+    segments = tx["segments"]
+    at = next(i for i, s in enumerate(segments) if s is seg)
+    segments[at + 1:at + 1] = made[1:]
+    edit = {
+        "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "seg": seg_id,
+        # Read as edit.get("field", "text"): this is not a (hypothesis, truth)
+        # pair, and carries the pieces rather than a before/after string.
+        "field": "split",
+        "t0": made[0]["start"],
+        "t1": made[-1]["end"],
+        "before": " ".join(pieces),
+        "pieces": pieces,
+        "into": ids,
+        "at": [p["start"] for p in made[1:]],
+        "by": author,
+        "method": method,
+    }
+    tx.setdefault("edits", []).append(edit)
+    edits.append(edit)
+    return edits, made
+
+
 def mark_reviewed(tx, seg_id, status="ok", author=""):
     seg = find_segment(tx, seg_id)
     if seg is None:

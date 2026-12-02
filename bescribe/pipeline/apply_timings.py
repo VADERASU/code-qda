@@ -87,9 +87,12 @@ def matched_streams(tx, raw_segments):
     """New captures have stable IDs; do not pair re-sorted segments by position."""
     if raw_segments and all(s.get('source_id') for s in raw_segments):
         by_id = {s['source_id']: s for s in raw_segments}
-        if len(by_id) != len(raw_segments) or any(s['id'] not in by_id for s in tx['segments']):
+        # A row split by hand (txfmt.split_segment) is several rows sharing one
+        # source, and their words in order are that one segment's words.
+        sources = [s.get('source_id', s['id']) for s in tx['segments']]
+        if len(by_id) != len(raw_segments) or any(src not in by_id for src in sources):
             raise ValueError('segment identities do not match')
-        raw_segments = [by_id[s['id']] for s in tx['segments']]
+        raw_segments = [by_id[src] for src in dict.fromkeys(sources)]
     mine = stream(tx['segments'], 't0')
     theirs = stream(raw_segments, 'start')
     if len(mine) != len(theirs) or any(

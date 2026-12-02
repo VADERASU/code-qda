@@ -56,6 +56,8 @@ def map_clusters(turns, raw):
 
 def analyze(raw, tx, captured, min_shift=0.5, edge_guard=20):
     edits = {e['seg'] for e in tx.get('edits', []) if e.get('field') == 'speaker'}
+    split = {i for e in tx.get('edits', []) if e.get('field') == 'split'
+             for i in [e['seg'], *(e.get('into') or [])]}
     mapping = map_clusters(captured['regular'], raw)
     names = tx['speakers']
     window = captured.get('window')
@@ -64,6 +66,8 @@ def analyze(raw, tx, captured, min_shift=0.5, edge_guard=20):
         turns = [dict(t, speaker=mapping[t['speaker']]) for t in captured[mode]]
         counts = Counter()
         for seg in tx['segments']:
+            if seg['id'] in split:
+                continue   # divided by ear: no single machine assignment to compare
             original = raw['segments'][int(seg['id'][1:]) - 1]
             if seg['orig'].strip() != original['text'].strip():
                 raise ValueError(f"segment identity mismatch: {seg['id']}")

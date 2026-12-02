@@ -45,9 +45,23 @@ def remember_basis(segments):
         })
 
 
+def decided(tx):
+    """Segments whose speaker is a person's call, never the machine's again.
+
+    A speaker correction or a kept suggestion settles one segment. A split
+    settles every piece: a person divided that speech by ear, and the machine
+    evidence they all inherit describes the whole original row, not any piece.
+    """
+    out = set()
+    for e in tx.get('edits', []):
+        if e.get('field') in ('speaker', 'speaker-review', 'split'):
+            out.add(e.get('seg'))
+            out.update(e.get('into') or [])
+    return out
+
+
 def refresh_suggestions(tx):
-    protected = {e['seg'] for e in tx.get('edits', [])
-                 if e.get('field') in ('speaker', 'speaker-review')}
+    protected = decided(tx)
     turns = (tx.get('diarization') or {}).get('turns', [])
     count = 0
     for seg in tx.get('segments', []):

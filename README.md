@@ -152,6 +152,9 @@ against audio**. The view highlights spoken words and flags likely errors.
    start there, or press **Space** to pause or resume.
 2. **Correct text** by double-clicking it or clicking **edit**. Press **Enter** to
    save or **Esc** to cancel. Click a speaker name to change that segment's speaker.
+   If two people speak in one row, press **Shift+Enter** where the second one
+   starts: each line is saved as its own row, and then you can give each one
+   its speaker.
 3. **Confirm** with **Enter** or **✓** to mark the segment correct and play the
    next one in the selected group. If someone else said it, press that
    speaker's number instead (shown under **Said by**). That fixes the speaker

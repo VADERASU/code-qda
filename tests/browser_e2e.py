@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 import urllib.parse
 import urllib.request
@@ -1194,11 +1195,11 @@ class E2E(unittest.TestCase):
         b.wait_for("location.pathname === '/p/pilot-study/'")
         b.wait_for("document.getElementById('upload-btn')?.innerText === 'Upload recording or transcript'")
 
+    def open_verify_demo(self):
+        """A five-row interview with real audio, open in the verify view.
 
-    def test_verify_listen_through(self):
-        """Listening to every row: the row you heard stays the one you judge,
-        Enter and the speaker keys move to the row right after, and a row
-        already corrected keeps its "edited" status."""
+        The gaps between rows are inside the 150 ms tail a bounded segment
+        plays past its end; s0003's words carry two machine speakers."""
         import math
         import wave
         b = self.browser
@@ -1215,8 +1216,6 @@ class E2E(unittest.TestCase):
                      "p": 0.9, "speaker": spk} for i, (w, spk) in enumerate(spec)]
 
         A, B = "SPEAKER_00", "SPEAKER_01"
-        # The gaps are inside the 150 ms tail a bounded segment plays past its
-        # end, which is where the current row used to slide onto the next one.
         rows = [("s0001", A, 0.0, 1.0, [("How", A), ("do", A), ("you", A), ("log", A), ("runs?", A)], True),
                 ("s0002", B, 1.05, 2.0, [("We", B), ("use", B), ("rosbags.", B)], False),
                 ("s0003", B, 2.05, 3.5, [("Then", B), ("I", B), ("copy", A), ("them", A), ("over.", A)], True),
@@ -1269,6 +1268,17 @@ class E2E(unittest.TestCase):
         b.js("document.getElementById('verify-btn').click()")
         b.wait_for("document.querySelectorAll('.vf-row').length === 5")
         b.wait_for("!document.querySelector('.vf-play').disabled")
+        return types.SimpleNamespace(saved=saved, wait_saved=wait_saved, key=key,
+                                     play_to_end=play_to_end, active=active, A=A, B=B)
+
+    def test_verify_listen_through(self):
+        """Listening to every row: the row you heard stays the one you judge,
+        Enter and the speaker keys move to the row right after, and a row
+        already corrected keeps its "edited" status."""
+        b = self.browser
+        v = self.open_verify_demo()
+        saved, wait_saved, key, active, B = v.saved, v.wait_saved, v.key, v.active, v.B
+        play_to_end = v.play_to_end
         self.assertEqual(b.js("[...document.querySelectorAll('.vf-said')].map(x => x.textContent)"),
                          ["1INTERVIEWER", "2PARTICIPANT"])
         # The words diarization gave to the other voice, and only those.
@@ -1294,6 +1304,9 @@ class E2E(unittest.TestCase):
         wait_saved(lambda s: s["s0004"]["speaker"] == B and s["s0004"]["status"] == "edited")
         b.wait_for(f"{active} === 's0005'")
         self.assertIn("PARTICIPANT", b.js("document.querySelector('.vf-row[data-id=\"s0004\"] .vf-spk').textContent"))
+        # Its words still carry the machine's INTERVIEWER label, but a person
+        # has now overruled that: no underline repeating it.
+        self.assertEqual(b.js("document.querySelectorAll('.vf-row[data-id=\"s0004\"] .vf-heard-other').length"), 0)
 
         # Back up and confirm the corrected row: it moves on, and stays edited.
         key("ArrowUp")
@@ -1310,6 +1323,47 @@ class E2E(unittest.TestCase):
         b.js("document.getElementById('verify-btn').click()")
         b.wait_for("document.querySelectorAll('.vf-row').length === 5")
         self.assertEqual(b.js("document.querySelector('.vf-tab-on').textContent"), "Every row")
+
+    def test_verify_split_row(self):
+        """A line break in the editor splits a row that holds two people; each
+        piece is then a row of its own, for its own speaker."""
+        b = self.browser
+        v = self.open_verify_demo()
+        b.js("[...document.querySelectorAll('.vf-tab')].find(x => x.textContent === 'Every row').click()")
+        b.js("document.querySelector('.vf-row[data-id=\"s0003\"] .vf-time').click()")
+        v.key("e")
+        b.wait_for("!!document.querySelector('.vf-edit')")
+        self.assertIn("Shift+Enter", b.js("document.querySelector('.vf-edit-hint').textContent"))
+        b.js("""(() => { const area = document.querySelector('.vf-edit');
+            area.value = 'Then I\\ncopy them over.';
+            area.dispatchEvent(new Event('input')); })()""")
+        self.assertIn("2 rows", b.js("document.querySelector('.vf-edit-hint').textContent"))
+        b.js("document.querySelector('.vf-edit').dispatchEvent("
+             "new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
+        b.wait_for("document.querySelectorAll('.vf-row').length === 6")
+        self.assertEqual(b.js("[...document.querySelectorAll('.vf-row')].map(r => r.dataset.id)"),
+                         ["s0001", "s0002", "s0003", "s0003-2", "s0004", "s0005"])
+        self.assertEqual(b.js("document.querySelector('.vf-row[data-id=\"s0003-2\"] .vf-body').textContent"),
+                         "copy them over.")
+        # Both pieces keep the words under them, so both still seek by word.
+        self.assertEqual(b.js("document.querySelectorAll('.vf-row[data-id=\"s0003-2\"] .vf-word').length"), 3)
+        # The second piece inherited PARTICIPANT; diarization heard the
+        # interviewer say all of it, and the underline says so.
+        self.assertEqual(b.js("document.querySelectorAll('.vf-row[data-id=\"s0003-2\"] .vf-heard-other').length"), 3)
+        self.assertEqual(b.js("document.querySelectorAll('.vf-row[data-id=\"s0003\"] .vf-heard-other').length"), 0)
+        saved = v.saved()
+        self.assertEqual([saved["s0003"]["text"], saved["s0003-2"]["text"]], ["Then I", "copy them over."])
+        self.assertEqual(saved["s0003-2"]["start"], saved["s0003-2"]["words"][0]["t0"])
+
+        # Enter keeps the first piece's speaker; 1 files the second under the
+        # interviewer — the person diarization heard there.
+        self.assertEqual(b.js(v.active), "s0003")
+        v.key("Enter")
+        b.wait_for(f"{v.active} === 's0003-2'")
+        v.key("1")
+        v.wait_saved(lambda s: s["s0003-2"]["speaker"] == v.A)
+        b.wait_for(f"{v.active} === 's0004'")
+        self.assertEqual(saved["s0003"]["speaker"], v.B)
 
     def test_recording_to_verified_transcript(self):
         from unittest import mock

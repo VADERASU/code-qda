@@ -1177,6 +1177,23 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
             method = str(payload.get("method") or "human")
 
             edit = None
+            pieces = None
+            if "split" in payload:
+                # Its own request: the pieces carry the text, and each piece's
+                # speaker is set afterwards, one at a time, while listening.
+                split = payload["split"]
+                if (not isinstance(split, list) or not all(isinstance(p, str) for p in split)
+                        or any(k in payload for k in
+                               ('text', 'speaker', 'newSpeaker', 'status', 'speakerDecision'))):
+                    self._json({'error': 'Invalid split'}, status=400)
+                    return
+                try:
+                    edits, pieces = txfmt.split_segment(tx, seg_id, split,
+                                                        author=author, method=method)
+                except ValueError as error:
+                    self._json({'error': str(error)}, status=409)
+                    return
+                edit = edits[-1]
             decision = payload.get('speakerDecision')
             if decision is not None:
                 if (not isinstance(decision, dict) or
@@ -1223,6 +1240,9 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
                                     "flags": seg.get('flags', []),
                                     "wordsStale": bool(seg.get("words_stale"))},
                         "speakers": tx.get("speakers") or {},
+                        # A split's rows, whole: the view inserts the new ones.
+                        "pieces": [dict(p, span=new_spans.get(p["id"])) for p in pieces]
+                                  if pieces else None,
                         "span": new_spans.get(seg_id),
                         # Every offset after the edit has moved, and the
                         # verification view hands one back to the coding view

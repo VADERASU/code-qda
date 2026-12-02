@@ -38,6 +38,7 @@ appear.
 | **1**–**9**, or a name under **Said by** | confirm the segment as said by that speaker, reassigning it if needed, and play the next segment in the selected group |
 | **✓**, or Enter outside the editor | confirm as correct, and play the next segment in the selected group |
 | Enter / Esc in the text editor | save / cancel the correction |
+| Shift+Enter in the text editor | start a new row at the caret: each line is saved as a row of its own |
 | ↑ ↓ | previous / next segment (adjacent, not next flag) |
 | space | play / pause |
 | `[` `]` | slower / faster (0.5×–1.5×) |
@@ -174,10 +175,39 @@ Confirming a row that is already corrected moves on without changing it. It
 used to turn `edited` into `ok`, which dropped the row out of `Edited`.
 
 Diarization labels each word as well as each row, and a Whisper segment can
-span a change of speaker. When the machine's own word labels disagree inside a
-row, the words given to the other voice get a dotted underline in that
-speaker's colour. A row like that cannot be made right by reassigning it as a
-whole. Otherwise the page only
+span a change of speaker. Words the machine gave to someone other than the
+row's speaker get a dotted underline in that speaker's colour. The underline
+is left off once a person has set the row's speaker, because every word still
+carries the machine label they overruled, unless the labels disagree within
+the row itself. A row whose words belong to two people cannot be made right by
+reassigning it as a whole: split it.
+
+### Splitting a row
+
+A Whisper segment ends at a pause, not at a change of speaker, so one row can
+hold two people. The usual case is an interjection in the middle of an answer.
+In the editor, Shift+Enter starts a new line, and saving makes each line a row
+of its own (`txfmt.split_segment`). The break is placed by aligning the typed
+words to the row's ASR words by word order, the same way the second opinion is
+aligned. It lands on the right word even when the text around it has been
+corrected, and each piece keeps the recorded words under it, so word clicks
+and playback stay exact. A piece with no recorded words of its own has no
+place in the audio, and is refused.
+
+The first piece keeps the row's id, and the others get `<id>-2`, `<id>-3`, and
+so on. Every piece keeps the row's speaker, because diarization's word labels
+are what was unreliable. You set each piece's speaker afterwards with its
+number key; in **Every row** they come up one after another. Splitting itself
+leaves the `.md` unchanged until a piece's speaker changes.
+
+The edit log gets a `"field": "split"` entry naming the pieces (`into`) and
+where they start (`at`). If the words changed too, an ordinary text edit over
+the whole row is logged first, so the (hypothesis, truth) corpus is unaffected.
+Pieces carry `source_id`, the WhisperX segment they came from, which is how
+`apply_timings.py` still matches their words to the raw transcript.
+`trial_speakers.py` skips them, and speaker suggestions never fire on them. The
+second model's line is dropped from the pieces, because it described the whole
+row; `pipeline/remap_alt.py` recomputes it per row. Otherwise the page only
 scrolls when playback carries the transcript off screen — and never while you
 are typing a correction or picking a speaker.
 

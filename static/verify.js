@@ -51,6 +51,7 @@ const view = {
   ticks: new Map(),   // segment id -> tick element on the timeline
   byId: new Map(),
   rank: new Map(),    // segment id -> 1-based rank by risk, for flagged only
+  decided: new Set(), // segment ids whose speaker a person has set or kept
   order: new Map(),   // segment id -> position, for neighbour lookups
   words: new Map(),   // segment id -> [{el, t0, t1}], rebuilt per render
   dirty: false        // an edit landed, so the .md needs reloading on exit
@@ -609,6 +610,9 @@ async function postEdit(segmentId, body, editSession = session) {
       seg.span = result.spans[seg.id] || null;
     }
   }
+  if (['speaker', 'speaker-review'].includes(result.edit?.field)) {
+    view.decided.add(segmentId);
+  }
   view.dirty = true;
   if (result.stale) {
     flash(`Saved — ${result.stale} code annotation${result.stale > 1 ? 's' : ''} on this text need re-checking`, true);
@@ -655,7 +659,20 @@ function startEdit(segment, select) {
   area.className = 'vf-edit';
   area.value = segment.text;
   area.rows = Math.max(2, Math.ceil(segment.text.length / 90));
-  body.replaceChildren(area);
+  // A line break splits the row: each line becomes a row of its own, with the
+  // words under it. That is how one row holding two people is fixed.
+  const hint = document.createElement('div');
+  hint.className = 'vf-edit-hint';
+  const lines = () => area.value.split('\n').map(line => line.trim()).filter(Boolean);
+  const describe = () => {
+    const n = lines().length;
+    hint.textContent = n > 1
+      ? `Saving splits this into ${n} rows, one per line. Then give each one its speaker.`
+      : 'Shift+Enter starts a new row here, for when someone else speaks partway through.';
+  };
+  describe();
+  area.addEventListener('input', describe);
+  body.replaceChildren(area, hint);
   area.focus();
   const end = area.value.length;
   area.setSelectionRange(
@@ -668,7 +685,24 @@ function startEdit(segment, select) {
       return;
     }
     view.editingId = null;
-    const next = area.value.trim();
+    const parts = lines();
+    if (commit && parts.length > 1) {
+      const result = await postEdit(segment.id, {split: parts});
+      if (editSession !== session) return;
+      if (!result?.pieces) {
+        // A server started before splitting existed accepts the request and
+        // changes nothing; say so rather than drop the lines on the floor.
+        if (result) {
+          flash('Restart the app to split rows: the server is older than this page. Nothing was changed.', true);
+        }
+        view.editingId = segment.id;
+        area.focus();
+        return;
+      }
+      insertPieces(segment, result.pieces);
+      return;
+    }
+    const next = parts.join(' ');
     if (commit && next && next !== segment.text) {
       const result = await postEdit(segment.id, {text: next});
       if (editSession !== session) return;
@@ -692,6 +726,38 @@ function startEdit(segment, select) {
     }
   });
   area.addEventListener('blur', () => finish(true));
+}
+
+// After a split: the first piece is this row, updated where it stands, and the
+// rest are new rows right after it. The current row stays on the first piece,
+// so Enter and the speaker keys walk through the pieces in order.
+function insertPieces(segment, pieces) {
+  const [first, ...rest] = pieces;
+  for (const key of Object.keys(segment)) {
+    if (!(key in first)) {
+      delete segment[key];   // whole-row facts (the second model's line) are gone
+    }
+  }
+  Object.assign(segment, first);
+  const list = segments();
+  list.splice(list.indexOf(segment) + 1, 0, ...rest);
+  view.order = new Map(list.map((s, i) => [s.id, i]));
+  let anchor = view.rows.get(segment.id);
+  for (const piece of rest) {
+    view.byId.set(piece.id, piece);
+    const row = document.createElement('div');
+    row.dataset.id = piece.id;
+    row.className = rowClass(piece);
+    row.innerHTML = rowHtml(piece);
+    anchor.after(row);
+    view.rows.set(piece.id, row);
+    anchor = row;
+  }
+  renderRow(segment);
+  renderTrack();
+  updateClock();      // the rebuilt timeline starts its playhead at zero
+  setActive(segment.id, false);
+  flash(`Split into ${pieces.length} rows — now give each one its speaker`);
 }
 
 // Diarization assigns a segment to a voice cluster; when it puts one utterance
@@ -817,10 +883,12 @@ function wordsHtml(segment) {
   // A Whisper segment is one row with one speaker, but diarization labels each
   // word, and in fast exchanges it sometimes hears the voice change inside the
   // row. Underline those words in the other speaker's colour: that is where to
-  // listen for a second person. Only when the machine's own word labels
-  // disagree — after a human reassigns a whole row, every word still carries
-  // the old machine label, and marking all of them would say nothing.
-  const voices = new Set(words.map(w => w.speaker).filter(Boolean));
+  // listen for a second person. Not once a person has set this row's speaker:
+  // every word still carries the old machine label then, and marking all of
+  // them would only repeat what they already overruled. A piece of a split row
+  // inherits its speaker, so there the words' own labels are still news.
+  const mixed = new Set(words.map(w => w.speaker).filter(Boolean)).size > 1;
+  const evidence = mixed || !view.decided.has(segment.id);
   return words.map(w => {
     if (typeof w.t0 !== 'number') {
       return esc(w.w);
@@ -828,7 +896,7 @@ function wordsHtml(segment) {
     // Word confidence is shown, never used to flag: it is an alignment
     // posterior, and function words score near zero while being correct.
     const faint = typeof w.p === 'number' && w.p < 0.25 ? ' vf-faint' : '';
-    const other = voices.size > 1 && w.speaker && w.speaker !== segment.speaker
+    const other = evidence && w.speaker && w.speaker !== segment.speaker
       ? ` vf-heard-other ${speakerClass(w.speaker)}` : '';
     const title = other ? ` title="Diarization heard ${esc(speakerName(w.speaker))} say this"` : '';
     return `<span class="vf-word${faint}${other}"${title} data-t0="${w.t0}" data-t1="${w.t1}">${esc(w.w)}</span>`;
@@ -1346,6 +1414,9 @@ export async function openVerify(fileName, atOffset = null) {
 
   // Risk still ranks the flagged segments — it just labels them instead of
   // ordering them, so the triage signal survives a chronological layout.
+  view.decided = new Set((view.tx.edits || [])
+    .filter(e => e.field === 'speaker' || e.field === 'speaker-review')
+    .map(e => e.seg));
   view.rank = new Map(
     (view.tx.segments || [])
       .filter(isFlagged)
