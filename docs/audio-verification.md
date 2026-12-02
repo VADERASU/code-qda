@@ -27,7 +27,7 @@ appear.
 
 | | |
 |---|---|
-| **Next ⟩** / **n**, **⟨ Previous** / **p** | next / previous segment in the selected group (Needs review, Edited, or All) |
+| **Next ⟩** / **n**, **⟨ Previous** / **p** | next / previous segment in the selected group (Needs review, Edited, or Every row) |
 | the timeline strip | click to seek; ticks are flags, grey once handled |
 | click a word | seek there and play |
 | ▶ on a row | replay that segment |
@@ -35,6 +35,7 @@ appear.
 | double-click a word | select that word for retyping, and play from it |
 | double-click elsewhere in the text, or **E** | correct it in place |
 | click the speaker name, or **S** | reassign that segment to another speaker |
+| **1**–**9**, or a name under **Said by** | confirm the segment as said by that speaker, reassigning it if needed, and play the next segment in the selected group |
 | **✓**, or Enter outside the editor | confirm as correct, and play the next segment in the selected group |
 | Enter / Esc in the text editor | save / cancel the correction |
 | ↑ ↓ | previous / next segment (adjacent, not next flag) |
@@ -51,6 +52,13 @@ that pad is clamped to the actual silence before it rather than being a fixed
 (10th-percentile gap: 40 ms), so a constant pad reaches back into the previous
 speaker and you hear their tail before your text starts. Same clamp on the way
 out, against the next segment's first word.
+
+Only playing audio moves the current row. A segment's playback runs up to
+150 ms past its last word, and on EtcheverryHall 47% of segments start inside
+that tail, so the playhead comes to rest inside the *next* segment. The view
+used to follow it there, and Enter, the speaker keys, **E**, **R** and ↓ all
+went to a row that had not been heard yet; ✓ then stepped on from that row and
+skipped one. Once playback stops, the row you were hearing stays current.
 
 The playhead is read on every animation frame, not on the media element's
 `timeupdate` event. Measured in Chrome with audio playing, `timeupdate` fires
@@ -154,9 +162,22 @@ Confirming and correcting update the row where it stands: nothing is removed
 from the list and nothing is re-sorted. ✓ then advances to the next segment
 in the selected group, so the review loop is listen, judge, ✓ — the only movement
 is that deliberate one, and it stops at the last matching segment rather than
-wrapping back to the top. The scope
-buttons (`Needs review` / `Edited` / `All`) choose what ⟨ ⟩ steps between and
-carry the remaining counts; they do not hide anything. Otherwise the page only
+wrapping back to the top. The **Next goes to** buttons (`Needs review` /
+`Edited` / `Every row`) choose what ✓ and ⟨ ⟩ step to, and carry the remaining
+counts; they do not hide anything. `Every row` steps to the row immediately
+after, flagged or not. It is for recordings whose diarization you cannot
+trust, where a row whose words are right can still have the wrong speaker, so
+you listen to all of it. The choice is remembered per transcript. A speaker's
+number key confirms with a speaker attached, so in that loop every row costs
+one keystroke: Enter if it is right, a number if someone else said it.
+Confirming a row that is already corrected moves on without changing it. It
+used to turn `edited` into `ok`, which dropped the row out of `Edited`.
+
+Diarization labels each word as well as each row, and a Whisper segment can
+span a change of speaker. When the machine's own word labels disagree inside a
+row, the words given to the other voice get a dotted underline in that
+speaker's colour. A row like that cannot be made right by reassigning it as a
+whole. Otherwise the page only
 scrolls when playback carries the transcript off screen — and never while you
 are typing a correction or picking a speaker.
 

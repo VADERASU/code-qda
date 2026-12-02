@@ -1235,6 +1235,33 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-flash-warn { color: #c5221f; font-weight: 500; }
 #vf-exit { margin-left: auto; }
 
+/* Second line: how you move through the review, who you can file a row under,
+   and how far along you are. Kept off the transport line so neither wraps. */
+.vf-bar-review { padding: 6px 1rem; gap: 6px; }
+.vf-bar-review .vf-tabs { margin-left: 0; }
+.vf-label { color: #777; font-size: 12px; }
+.vf-speakers { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: 10px; }
+.vf-bar button.vf-said {
+  color: var(--spk, #444); font-weight: 600;
+  border-left: 3px solid var(--spk, #d4d4d4);
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.vf-said kbd {
+  font: inherit; font-size: 10.5px; font-weight: 600; color: #555;
+  border: 1px solid #ccc; border-radius: 3px; padding: 0 4px; background: #f6f6f6;
+}
+.vf-progress { margin-left: auto; color: #777; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* One colour per speaker. Distinct from the review colours around them: blue
+   is "you are here", amber "flagged", green "done", red "models disagree". */
+.vf-sc0 { --spk: #0f766e; }
+.vf-sc1 { --spk: #7c3aed; }
+.vf-sc2 { --spk: #be185d; }
+.vf-sc3 { --spk: #9a5b13; }
+.vf-sc4 { --spk: #4d7c0f; }
+.vf-sc5 { --spk: #0e7490; }
+.vf-sc-unknown { --spk: #777; }
+
 /* The whole interview as one strip: where the flags are, where you are. This
    is the global context that a worst-first list throws away. */
 .vf-track {
@@ -1332,7 +1359,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-meta { display: flex; flex-direction: column; gap: 2px; padding-top: 2px; }
 .vf-time { font-variant-numeric: tabular-nums; color: #999; font-size: 11.5px; }
 .vf-spk {
-  color: #666; font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--spk, #666); font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
   cursor: pointer; border-radius: 3px; padding: 0 3px; margin-left: -3px;
   border-bottom: 1px dotted transparent;
 }
@@ -1360,6 +1387,12 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-word { cursor: pointer; border-radius: 2px; padding: 0 1px; }
 .vf-word:hover { background: #e8f0fe; }
 .vf-word.vf-now { background: #ffe9a8; }
+/* Diarization heard someone else say these words (see wordsHtml). */
+.vf-heard-other {
+  text-decoration: underline dotted var(--spk, #777);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
 .vf-faint { color: #9a9a9a; }   /* low alignment score: dimmed, never flagged */
 
 .vf-chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 5px; }

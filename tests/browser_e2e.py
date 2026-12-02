@@ -125,8 +125,11 @@ class Browser:
             # (The headless shell already uses an in-memory one, and stalls
             # loading pages when handed a profile directory.)
             args += ["--headless=new", f"--user-data-dir={self.profile}"]
+        # Autoplay: the verify view's playback is driven by synthetic clicks,
+        # which do not count as a user gesture.
         self.proc = subprocess.Popen(
-            args + ["--no-first-run", "--no-sandbox", "about:blank"],
+            args + ["--no-first-run", "--no-sandbox",
+                    "--autoplay-policy=no-user-gesture-required", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
             try:
@@ -1191,6 +1194,122 @@ class E2E(unittest.TestCase):
         b.wait_for("location.pathname === '/p/pilot-study/'")
         b.wait_for("document.getElementById('upload-btn')?.innerText === 'Upload recording or transcript'")
 
+
+    def test_verify_listen_through(self):
+        """Listening to every row: the row you heard stays the one you judge,
+        Enter and the speaker keys move to the row right after, and a row
+        already corrected keeps its "edited" status."""
+        import math
+        import wave
+        b = self.browser
+        base = support.temp_dir(self)
+        md, audio = base / "demo" / "md", base / "demo" / "audio"
+        md.mkdir(parents=True)
+        audio.mkdir(parents=True)
+        support.guard(md, audio)
+
+        def words(spec, t0, t1):
+            # spec: [(word, speaker)], spread evenly over [t0, t1).
+            step = (t1 - t0) / len(spec)
+            return [{"w": w, "t0": round(t0 + i * step, 3), "t1": round(t0 + (i + 1) * step - 0.01, 3),
+                     "p": 0.9, "speaker": spk} for i, (w, spk) in enumerate(spec)]
+
+        A, B = "SPEAKER_00", "SPEAKER_01"
+        # The gaps are inside the 150 ms tail a bounded segment plays past its
+        # end, which is where the current row used to slide onto the next one.
+        rows = [("s0001", A, 0.0, 1.0, [("How", A), ("do", A), ("you", A), ("log", A), ("runs?", A)], True),
+                ("s0002", B, 1.05, 2.0, [("We", B), ("use", B), ("rosbags.", B)], False),
+                ("s0003", B, 2.05, 3.5, [("Then", B), ("I", B), ("copy", A), ("them", A), ("over.", A)], True),
+                ("s0004", A, 3.55, 4.5, [("Okay.", A)], False),
+                ("s0005", B, 4.6, 6.0, [("Every", B), ("night.", B)], True)]
+        segments = []
+        for sid, spk, t0, t1, spec, flagged in rows:
+            text = " ".join(w for w, _ in spec)
+            segments.append({"id": sid, "speaker": spk, "start": t0, "end": t1, "text": text, "orig": text,
+                             "words": words(spec, t0, t1), "status": "unreviewed",
+                             "flags": ["queue"] if flagged else [], "risk": 0.5 if flagged else 0})
+        tx = {"version": 1, "title": "demo", "audio": "demo.wav", "duration": 7.0,
+              "speakers": {A: "INTERVIEWER", B: "PARTICIPANT"}, "segments": segments, "edits": []}
+        txfmt_path = md / "demo.tx.json"
+        support.txfmt.save(txfmt_path, tx)
+        (md / "demo.md").write_text(support.txfmt.render_md(tx)[0], encoding="utf-8")
+        rate = 16000
+        with wave.open(str(audio / "demo.wav"), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(rate)
+            out.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 220 * i / rate)))
+                                     for i in range(7 * rate)))
+        server = support.local_server(self, support.Project("demo", "Demo", md, audio))
+
+        def saved():
+            return {s["id"]: s for s in json.loads(txfmt_path.read_text())["segments"]}
+
+        def wait_saved(check, timeout=5):
+            end = time.time() + timeout
+            while time.time() < end:
+                if check(saved()):
+                    return
+                b.drain(0.1)
+            raise AssertionError(f"transcript never reached the expected state: {saved()}")
+
+        active = "document.querySelector('.vf-row.vf-active')?.dataset.id"
+
+        def key(k):
+            b.js(f"document.body.dispatchEvent(new KeyboardEvent('keydown', {{key: {json.dumps(k)}, bubbles: true}}))")
+
+        def play_to_end(sid):
+            b.js(f"document.querySelector('.vf-row[data-id=\"{sid}\"] .vf-play').click()")
+            b.wait_for("!!document.querySelector('.vf-play-on')", timeout=4)
+            b.wait_for("!document.querySelector('.vf-play-on')", timeout=6)
+            b.drain(0.3)     # the `pause` event's own tick lands after this
+
+        b.go(f"http://localhost:{server.port}/?file=demo.md")
+        b.wait_for("!!document.querySelector('#verify-btn:not([disabled])')")
+        b.js("document.getElementById('verify-btn').click()")
+        b.wait_for("document.querySelectorAll('.vf-row').length === 5")
+        b.wait_for("!document.querySelector('.vf-play').disabled")
+        self.assertEqual(b.js("[...document.querySelectorAll('.vf-said')].map(x => x.textContent)"),
+                         ["1INTERVIEWER", "2PARTICIPANT"])
+        # The words diarization gave to the other voice, and only those.
+        self.assertEqual(b.js("[...document.querySelectorAll('.vf-row[data-id=\"s0003\"] .vf-heard-other')]"
+                              ".map(x => x.textContent)"), ["copy", "them", "over."])
+        self.assertEqual(b.js("document.querySelectorAll('.vf-row:not([data-id=\"s0003\"]) .vf-heard-other').length"), 0)
+
+        # Played to its end, s0001 stays the current row though the audio has
+        # stopped where s0002 begins — so Enter confirms s0001, not s0002.
+        play_to_end("s0001")
+        self.assertEqual(b.js(active), "s0001")
+        key("Enter")
+        wait_saved(lambda s: s["s0001"]["status"] == "ok")
+        self.assertEqual(saved()["s0002"]["status"], "unreviewed")
+        b.wait_for(f"{active} === 's0003'")    # Needs review: on to the next flag
+
+        # Every row: the row right after, flagged or not.
+        b.js("[...document.querySelectorAll('.vf-tab')].find(x => x.textContent === 'Every row').click()")
+        key("2")                                   # right speaker: just confirm
+        wait_saved(lambda s: s["s0003"]["status"] == "ok")
+        b.wait_for(f"{active} === 's0004'")
+        key("2")                                   # wrong speaker: fix, then move on
+        wait_saved(lambda s: s["s0004"]["speaker"] == B and s["s0004"]["status"] == "edited")
+        b.wait_for(f"{active} === 's0005'")
+        self.assertIn("PARTICIPANT", b.js("document.querySelector('.vf-row[data-id=\"s0004\"] .vf-spk').textContent"))
+
+        # Back up and confirm the corrected row: it moves on, and stays edited.
+        key("ArrowUp")
+        b.wait_for(f"{active} === 's0004'")
+        key("Enter")
+        b.wait_for(f"{active} === 's0005'")
+        b.drain(0.5)
+        self.assertEqual(saved()["s0004"]["status"], "edited")
+        self.assertEqual(b.js("document.getElementById('vf-progress').textContent"), "3 of 5 rows checked")
+
+        # The choice of group belongs to this transcript, and survives reopening it.
+        b.js("document.getElementById('vf-exit').click()")
+        b.wait_for("document.getElementById('verify-view').hidden")
+        b.js("document.getElementById('verify-btn').click()")
+        b.wait_for("document.querySelectorAll('.vf-row').length === 5")
+        self.assertEqual(b.js("document.querySelector('.vf-tab-on').textContent"), "Every row")
 
     def test_recording_to_verified_transcript(self):
         from unittest import mock

@@ -20,11 +20,21 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
 // first phoneme is not clipped off the front. It is a ceiling, not a constant:
 // see bounds().
 const SEG_PAD = 0.15;
+// What ✓, Next and n step to. "Every row" is for a transcript you are listening
+// to end to end — when diarization is unreliable a row can be worth hearing
+// even if its words are fine, and stepping only between flags then skips the
+// very rows you meant to hear.
 const SCOPES = [
   {id: 'queue', label: 'Needs review', match: s => (s.flags || []).includes('queue') && (s.status === 'unreviewed' || s.speaker_suggestion)},
   {id: 'edited', label: 'Edited', match: s => s.status === 'edited'},
-  {id: 'all', label: 'All', match: () => true}
+  {id: 'all', label: 'Every row', match: () => true}
 ];
+// Which of those you chose, per transcript: whether a recording needs every
+// row heard is a property of that recording, so it should not reset to the
+// default each time the view opens.
+const SCOPE_KEY = 'code-qda.verify-scope';
+// Up to nine speakers get a number key; more than that is not an interview.
+const SPEAKER_KEYS = 9;
 
 const view = {
   tx: null,
@@ -122,6 +132,44 @@ function counts() {
     out[scope.id] = all.filter(scope.match).length;
   }
   return out;
+}
+
+function scopeKey() {
+  return `${BASE}/${view.file}`;
+}
+
+function storedScope() {
+  try {
+    const id = JSON.parse(localStorage.getItem(SCOPE_KEY))?.[scopeKey()];
+    return SCOPES.some(s => s.id === id) ? id : 'queue';
+  } catch {
+    return 'queue';   // storage unavailable or malformed: the default still works
+  }
+}
+
+function storeScope(id) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SCOPE_KEY)) || {};
+    all[scopeKey()] = id;
+    localStorage.setItem(SCOPE_KEY, JSON.stringify(all));
+  } catch { /* the choice still holds until the view closes */ }
+}
+
+// Speakers in the order their number keys use. Cluster IDs sort, so 1 is
+// SPEAKER_00 on every transcript; names added later go on the end.
+function speakerKeys() {
+  return Object.keys(view.tx?.speakers || {}).slice(0, SPEAKER_KEYS);
+}
+
+// A colour per speaker, so the turn-taking can be seen down the page and a
+// "Yeah." filed under the wrong person stands out between two others. The name
+// is always printed too: the colour is a second cue, never the only one.
+function speakerClass(clusterId) {
+  if (clusterId === 'UNKNOWN') {
+    return 'vf-sc-unknown';
+  }
+  const i = Object.keys(view.tx?.speakers || {}).indexOf(clusterId);
+  return i < 0 ? '' : `vf-sc${i % 6}`;
 }
 
 // --- playback ---------------------------------------------------------------
@@ -247,7 +295,14 @@ function tickOnce() {
     audio.pause();
   }
 
-  const current = bounded || segmentAt(time);
+  // Only audio that is actually playing moves the current row. A bounded
+  // segment stops at the end of its tail, and in conversation the next one
+  // often starts inside that tail (47% of rows on EtcheverryHall start within
+  // 150ms of the last): following the resting playhead there handed Enter, the
+  // speaker keys, E, R and ↓ to a row that had not been heard yet. So once the
+  // audio stops, the row you were hearing stays the row you are judging.
+  const resting = audio.paused ? view.byId.get(view.activeId) : null;
+  const current = bounded || resting || segmentAt(time);
   if (current && current.id !== view.activeId) {
     setActive(current.id, bounded ? false : 'follow');
   }
@@ -541,7 +596,11 @@ async function postEdit(segmentId, body, editSession = session) {
     segment.words_stale = result.segment.wordsStale;
   }
   if (result.speakers && view.tx) {
+    const added = Object.keys(result.speakers).length !== Object.keys(view.tx.speakers || {}).length;
     view.tx.speakers = result.speakers;   // a newly named person may be here
+    if (added) {
+      renderSpeakers();                   // ...and needs a number key
+    }
   }
   // A correction re-renders the whole .md, so every offset after it moves —
   // and one of them is the place this view hands back on the way out.
@@ -700,9 +759,24 @@ function startSpeakerEdit(segment) {
 
 // Confirm and move on — the review loop is listen, judge, ✓, listen. The row
 // updates where it stands rather than vanishing out of the list, so the only
-// movement is the deliberate one to the next flag.
-async function confirmSegment(segment) {
-  if (!await postEdit(segment.id, {status: 'ok'})) return;
+// movement is the deliberate one to the next row in the selected group.
+//
+// `speaker` makes it one keystroke per row: Enter says "right as it stands", a
+// speaker's number says "right, and said by this person", correcting the
+// speaker if it was wrong. Either way the next row plays.
+async function confirmSegment(segment, speaker = null) {
+  let body = null;
+  if (speaker && speaker !== segment.speaker) {
+    body = {speaker};
+  } else if (segment.status === 'unreviewed') {
+    body = {status: 'ok'};
+  } else if (segment.speaker_suggestion) {
+    body = {speakerDecision: {...segment.speaker_suggestion, action: 'keep'}};
+  }
+  // A row already corrected or confirmed has nothing left to record: posting
+  // {status: 'ok'} again would turn "edited" into "confirmed" and drop the row
+  // out of the Edited group, though its correction is still in the log.
+  if (body && !await postEdit(segment.id, body)) return;
   renderRow(segment);
   // Anchor the jump on what was just confirmed, not on wherever the playhead
   // drifted to — ✓ on a row you clicked should advance from that row.
@@ -740,6 +814,13 @@ function wordsHtml(segment) {
   if (!words.length || segment.words_stale || segment.text !== segment.orig) {
     return esc(segment.text);
   }
+  // A Whisper segment is one row with one speaker, but diarization labels each
+  // word, and in fast exchanges it sometimes hears the voice change inside the
+  // row. Underline those words in the other speaker's colour: that is where to
+  // listen for a second person. Only when the machine's own word labels
+  // disagree — after a human reassigns a whole row, every word still carries
+  // the old machine label, and marking all of them would say nothing.
+  const voices = new Set(words.map(w => w.speaker).filter(Boolean));
   return words.map(w => {
     if (typeof w.t0 !== 'number') {
       return esc(w.w);
@@ -747,7 +828,10 @@ function wordsHtml(segment) {
     // Word confidence is shown, never used to flag: it is an alignment
     // posterior, and function words score near zero while being correct.
     const faint = typeof w.p === 'number' && w.p < 0.25 ? ' vf-faint' : '';
-    return `<span class="vf-word${faint}" data-t0="${w.t0}" data-t1="${w.t1}">${esc(w.w)}</span>`;
+    const other = voices.size > 1 && w.speaker && w.speaker !== segment.speaker
+      ? ` vf-heard-other ${speakerClass(w.speaker)}` : '';
+    const title = other ? ` title="Diarization heard ${esc(speakerName(w.speaker))} say this"` : '';
+    return `<span class="vf-word${faint}${other}"${title} data-t0="${w.t0}" data-t1="${w.t1}">${esc(w.w)}</span>`;
   }).join(' ');
 }
 
@@ -804,7 +888,7 @@ function rowHtml(segment) {
     <button class="vf-play" ${canPlay() ? '' : 'disabled'} title="Play this segment (loop is ${view.loop ? 'on' : 'off'})">▶</button>
     <div class="vf-meta">
       <span class="vf-time">${hms(segment.start)}</span>
-      <span class="vf-spk" title="Wrong speaker? Click to reassign this segment (S)" tabindex="0">${esc(speakerName(segment.speaker))}</span>
+      <span class="vf-spk ${speakerClass(segment.speaker)}" title="Wrong speaker? Press the right speaker's number, or click to choose (S)" tabindex="0">${esc(speakerName(segment.speaker))}</span>
     </div>
     <div class="vf-content">
       <div class="vf-body">${wordsHtml(segment)}</div>
@@ -902,15 +986,55 @@ function renderScopes() {
     const button = document.createElement('button');
     button.className = 'vf-tab';
     button.classList.toggle('vf-tab-on', view.scope === scope.id);
-    button.title = `Use Previous / Next to visit ${scope.label.toLowerCase()} segments (${n[scope.id]}). All transcript rows stay visible.`;
+    button.title = scope.id === 'all'
+      ? 'Confirming a row plays the row right after it, flagged or not. For listening to the whole interview.'
+      : `Confirming a row plays the next ${scope.label.toLowerCase()} row (${n[scope.id]}), skipping the rows between. All transcript rows stay visible.`;
     button.setAttribute('aria-pressed', String(view.scope === scope.id));
-    button.textContent = `${scope.label} (${n[scope.id]})`;
+    // Every row is every row; its count would only repeat the total below.
+    button.textContent = scope.id === 'all' ? scope.label : `${scope.label} (${n[scope.id]})`;
     button.onclick = () => {
       view.scope = scope.id;
+      storeScope(scope.id);
       renderScopes();
     };
     tabs.appendChild(button);
   }
+  const all = segments();
+  const checked = all.filter(s => s.status !== 'unreviewed').length;
+  root.querySelector('#vf-progress').textContent = all.length ? `${checked} of ${all.length} rows checked` : '';
+}
+
+// The speakers and the number key that files the current row under each. A
+// click does the same as the key, for whoever is not on the keyboard.
+function renderSpeakers() {
+  const legend = root.querySelector('#vf-speakers');
+  legend.replaceChildren();
+  const keys = speakerKeys();
+  if (!keys.length) {
+    return;
+  }
+  const label = document.createElement('span');
+  label.className = 'vf-label';
+  label.textContent = 'Said by:';
+  legend.appendChild(label);
+  keys.forEach((key, i) => {
+    const button = document.createElement('button');
+    button.className = `vf-said ${speakerClass(key)}`;
+    button.dataset.speaker = key;
+    button.title = `Press ${i + 1}: confirm the current row as said by ${speakerName(key)} — changing its speaker if needed — and play the next row`;
+    const kbd = document.createElement('kbd');
+    kbd.textContent = String(i + 1);
+    button.append(kbd, speakerName(key));
+    button.onclick = () => {
+      const active = view.activeId ? view.byId.get(view.activeId) : null;
+      if (active) {
+        confirmSegment(active, key);
+      } else {
+        flash('Play or click a row first, then choose who said it.');
+      }
+    };
+    legend.appendChild(button);
+  });
 }
 
 function chrome() {
@@ -925,9 +1049,14 @@ function chrome() {
         <button id="vf-prev" title="Previous segment in the selected group (P)">⟨ Previous</button>
         <button id="vf-next" title="Next segment in the selected group (N)">Next ⟩</button>
       </span>
-      <div id="vf-tabs" class="vf-tabs"></div>
       <span id="vf-flash" class="vf-flash"></span>
       <button id="vf-exit" title="Return to coding; saved changes are kept">Back to coding</button>
+    </div>
+    <div class="vf-bar vf-bar-review">
+      <span class="vf-label">Next goes to:</span>
+      <div id="vf-tabs" class="vf-tabs"></div>
+      <div id="vf-speakers" class="vf-speakers"></div>
+      <span id="vf-progress" class="vf-progress"></span>
     </div>
     <div id="vf-track" class="vf-track" title="The whole interview. Ticks are flagged segments; click to seek."></div>
     </div>
@@ -935,13 +1064,17 @@ function chrome() {
       <ol>
         <li><strong>Listen:</strong> click ▶ beside a row to play that segment, or click a word to play from there.</li>
         <li><strong>Correct:</strong> double-click the text or click <b>edit</b>. Press <kbd>Enter</kbd> to save or <kbd>Esc</kbd> to cancel. Click a speaker name to change it.</li>
-        <li><strong>Confirm:</strong> click <b>✓</b> to mark the segment correct and play the next one in the selected group.</li>
+        <li><strong>Confirm:</strong> press <kbd>Enter</kbd> (or click <b>✓</b>) if the row is right, or the number of the person who actually said it.
+          Either one saves the row and plays the next one.</li>
       </ol>
       <details>
         <summary>Navigation and keyboard shortcuts</summary>
-        <p><b>Needs review</b> visits flagged segments awaiting review; <b>Edited</b> visits corrected segments; <b>All</b> visits every segment.
-          Choose a group, then use <b>Previous</b> / <b>Next</b>. The full transcript stays visible in time order.
+        <p><b>Next goes to</b> chooses where confirming takes you. <b>Needs review</b> skips to the next flagged segment;
+          <b>Edited</b> to the next corrected one; <b>Every row</b> to the row right after, for hearing the whole interview.
+          The full transcript stays visible in time order, and the choice is remembered for this transcript.
           A count of <b>0</b> means there are no segments in that group.</p>
+        <p><kbd>1</kbd>–<kbd>9</kbd>: said by that speaker (see <b>Said by</b>). Fix the words first if they are wrong too.
+          A dotted underline in a speaker's colour marks words diarization heard from that speaker instead.</p>
         <p><kbd>N</kbd> / <kbd>P</kbd>: next / previous in the selected group.
           <kbd>↓</kbd> / <kbd>↑</kbd>: next / previous transcript row.
           <kbd>Space</kbd>: play / pause. <b>loop</b> repeats the current segment; click it again to stop repeating.
@@ -1025,8 +1158,16 @@ function onKeyDown(event) {
         confirmSegment(active);
       }
       break;
-    default:
+    default: {
+      // 1–9: said by that speaker. Leave Ctrl/Cmd/Alt+digit to the browser.
+      const speaker = /^[1-9]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey
+        ? speakerKeys()[Number(event.key) - 1] : null;
+      if (active && speaker) {
+        event.preventDefault();
+        confirmSegment(active, speaker);
+      }
       break;
+    }
   }
 }
 
@@ -1174,6 +1315,8 @@ export async function openVerify(fileName, atOffset = null) {
   root.hidden = false;
   root.querySelector('#vf-list').textContent = 'Loading transcript…';
   root.querySelector('#vf-tabs').replaceChildren();
+  root.querySelector('#vf-speakers').replaceChildren();
+  root.querySelector('#vf-progress').textContent = '';
   root.querySelector('#vf-track').hidden = true;
   root.querySelector('#vf-noaudio').hidden = true;
   updatePlaybackControls();
@@ -1199,7 +1342,7 @@ export async function openVerify(fileName, atOffset = null) {
   view.speakerId = null;
   view.playingId = null;
   view.dirty = false;
-  view.scope = 'queue';
+  view.scope = storedScope();
 
   // Risk still ranks the flagged segments — it just labels them instead of
   // ordering them, so the triage signal survives a chronological layout.
@@ -1252,13 +1395,15 @@ export async function openVerify(fileName, atOffset = null) {
 
   root.hidden = false;
   renderList();
+  renderSpeakers();
   updatePlaybackControls();
   clockSecond = -1;
   updateClock();
   const left = counts().queue;
-  const queue = left
-    ? `${left} flagged — press ⟩ or n for the next one`
-    : 'Nothing flagged for review';
+  const queue = view.scope === 'all'
+    ? 'Every row — confirming a row plays the one right after it'
+    : left ? `${left} flagged — press ⟩ or n for the next one`
+      : 'Nothing flagged for review';
   // The timestamp is the one label both views print, so it is what ties the
   // marked row back to the paragraph you just left.
   const landing = atOffset == null ? null : segmentAtOffset(atOffset);

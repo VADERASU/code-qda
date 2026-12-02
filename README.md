@@ -152,13 +152,17 @@ against audio**. The view highlights spoken words and flags likely errors.
    start there, or press **Space** to pause or resume.
 2. **Correct text** by double-clicking it or clicking **edit**. Press **Enter** to
    save or **Esc** to cancel. Click a speaker name to change that segment's speaker.
-3. **Confirm** with **✓** to mark the segment correct and play the next one
-   in the selected group.
+3. **Confirm** with **Enter** or **✓** to mark the segment correct and play the
+   next one in the selected group. If someone else said it, press that
+   speaker's number instead (shown under **Said by**). That fixes the speaker
+   and moves on in one step.
 
-**Needs review**, **Edited**, and **All** choose which segments **Previous** /
-**Next** visit. The full transcript stays visible. **Needs review (0)** means
-there are no flagged segments awaiting review. Select **All** to continue
-checking the rest. **↑** / **↓** always move to the adjacent transcript row.
+**Next goes to** (**Needs review**, **Edited**, or **Every row**) chooses where
+confirming, **Previous**, and **Next** take you. The full transcript stays
+visible, and the choice is remembered for each transcript. **Needs review (0)**
+means there are no flagged segments awaiting review. Choose **Every row** to
+hear the whole interview, for example when its speaker labels are unreliable.
+**↑** / **↓** always move to the adjacent transcript row.
 Click **Back to coding** to return to the transcript.
 
 Make corrections in the app so it can update the `.tx.json`, regenerate the
