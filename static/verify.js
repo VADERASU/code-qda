@@ -35,6 +35,8 @@ const SCOPES = [
 const SCOPE_KEY = 'code-qda.verify-scope';
 // Up to nine speakers get a number key; more than that is not an interview.
 const SPEAKER_KEYS = 9;
+const RANGE_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+  'Home', 'End', 'PageUp', 'PageDown']);
 
 const view = {
   tx: null,
@@ -45,6 +47,7 @@ const view = {
   activeId: null,     // segment the playhead is inside
   playingId: null,    // segment whose ▶ is currently showing as pause
   boundedId: null,    // segment playback is confined to, when looping
+  heldId: null,       // segment that stays current while audio plays elsewhere
   editor: null,
   confirming: false,
   speakerId: null,    // segment whose speaker picker is open
@@ -93,6 +96,7 @@ function canPlay() {
 
 function resetAudio() {
   view.boundedId = null;
+  view.heldId = null;
   if (audio) {
     audio.pause();
     audio.removeAttribute('src');
@@ -210,13 +214,11 @@ function play(segment, {bound = true, scroll = true} = {}) {
     return;
   }
   setActive(segment.id, scroll ? 'center' : false);
-  if (document.activeElement === root || document.activeElement?.matches('.vf-row')) {
-    view.rows.get(segment.id)?.focus({preventScroll: true});
-  }
   if (!canPlay()) {
     return;
   }
   view.boundedId = bound ? segment.id : null;
+  view.heldId = null;
   audio.currentTime = bounds(segment).from;
   audio.play().catch(() => {});
 }
@@ -226,6 +228,7 @@ function seekTo(time, segment) {
     return;
   }
   view.boundedId = segment ? segment.id : null;
+  view.heldId = null;
   audio.currentTime = Math.max(0, time);
   audio.play().catch(() => {});
 }
@@ -233,6 +236,7 @@ function seekTo(time, segment) {
 function scrubTo(time) {
   if (!canPlay()) return;
   view.boundedId = null;
+  view.heldId = null;
   audio.currentTime = Math.min(duration(), Math.max(0, time));
   const segment = segmentAt(audio.currentTime);
   if (segment) setActive(segment.id, 'follow');
@@ -244,10 +248,25 @@ function togglePlay() {
     return;
   }
   if (audio.paused) {
+    // Space after choosing a row plays that row. Resuming wherever the
+    // playhead was parked would hand the highlight to a row nobody chose.
+    const active = view.byId.get(view.activeId);
+    if (active && !view.heldId && !playheadOn(active)) {
+      play(active, {scroll: false});
+      return;
+    }
     audio.play().catch(() => {});
   } else {
     pauseAudio();
   }
+}
+
+// Is the playhead on this row, or resting just past it after playing it? A
+// bounded play stops a frame or so beyond the row's end, and Space from there
+// continues into the next row, which is how you listen straight through.
+function playheadOn(segment) {
+  const {from, to} = bounds(segment);
+  return audio.currentTime >= from - 0.25 && audio.currentTime <= to + 0.5;
 }
 
 function pauseAudio() {
@@ -332,7 +351,8 @@ function tickOnce() {
   // speaker keys, E, R and ↓ to a row that had not been heard yet. So once the
   // audio stops, the row you were hearing stays the row you are judging.
   const resting = audio.paused ? view.byId.get(view.activeId) : null;
-  const current = bounded || resting || segmentAt(time);
+  const held = view.heldId ? view.byId.get(view.heldId) : null;
+  const current = bounded || held || resting || segmentAt(time);
   if (current && current.id !== view.activeId) {
     setActive(current.id, bounded ? false : 'follow');
   }
@@ -351,6 +371,31 @@ function needsScroll(row) {
   return box.top < top + 8 || box.bottom > window.innerHeight - 8;
 }
 
+// Focus nobody put anywhere in particular: on a row, on the view itself, or
+// on nothing, after the element that had it was re-rendered away. A control
+// someone tabbed to keeps its focus.
+function focusIsLoose() {
+  const element = document.activeElement;
+  return !element || element === root || element === document.body || element.matches('.vf-row');
+}
+
+function focusActive() {
+  const row = view.activeId && view.rows.get(view.activeId);
+  (row || root).focus({preventScroll: true});
+}
+
+// A click makes its row the current one, whatever part of it was clicked.
+// Audio still playing another row would take the highlight straight back on
+// the next frame, and Enter would confirm that row instead, so it stops.
+function selectRow(segment) {
+  if (segment.id !== view.activeId && canPlay() && !audio.paused) {
+    view.boundedId = null;
+    view.heldId = null;
+    audio.pause();
+  }
+  setActive(segment.id, false);
+}
+
 // mode: false (never scroll) | 'follow' (only if off screen) | 'center'.
 function setActive(segmentId, mode) {
   if (view.activeId && view.rows.has(view.activeId)) {
@@ -365,6 +410,11 @@ function setActive(segmentId, mode) {
   }
   row.classList.add('vf-active');
   row.setAttribute('aria-current', 'true');
+  // Keys act on the highlighted row, so keyboard focus goes with it. Left on
+  // the row it came from, the outline and the highlight would mark two rows.
+  if (!view.editor && !view.speakerId && !root.hidden && focusIsLoose()) {
+    row.focus({preventScroll: true});
+  }
   // Never move the page out from under someone who is typing a correction.
   if (!mode || view.editor || view.speakerId) {
     return;
@@ -540,7 +590,6 @@ function openAt(segment) {
     return;
   }
   setActive(segment.id, false);
-  if (document.activeElement === root) row.focus({preventScroll: true});
   placeAt(row.getBoundingClientRect().top, readingLineHere(), root.querySelector('#vf-list'));
   // Measured after the scroll: the mark is drawn in content coordinates, but
   // the row has to be where it ends up before those are read off it.
@@ -1355,7 +1404,7 @@ function chrome() {
       </ol>
       <p><b>Needs review</b> steps through flagged rows and split rows with a speaker to check.
         <b>Edited</b> steps through corrections. <b>Every row</b> steps through the whole recording.</p>
-      <p>With the transcript focused, <kbd>Enter</kbd> confirms, <kbd>1</kbd>–<kbd>9</kbd> confirm with a speaker,
+      <p>Keys act on the outlined row: the one you clicked, or the one playing. <kbd>Enter</kbd> confirms, <kbd>1</kbd>–<kbd>9</kbd> confirm with a speaker,
         <kbd>E</kbd> edits, and <kbd>S</kbd> changes the speaker. Dotted underlines show where the automatic speaker labels differ.</p>
       <p><kbd>N</kbd> / <kbd>P</kbd> move within the selected group, and <kbd>↓</kbd> / <kbd>↑</kbd> move by one row.
         <kbd>Space</kbd> plays or pauses, <kbd>R</kbd> replays, <kbd>L</kbd> toggles Loop, and <kbd>[</kbd> / <kbd>]</kbd> change speed.
@@ -1374,7 +1423,10 @@ function onKeyDown(event) {
     if (event.key === 'Escape') view.editor.cancel();
     return;
   }
-  if (event.target.closest('input, textarea, select, [contenteditable]')) return;
+  // The timeline only needs the keys that move it; Enter, the speaker keys and
+  // the rest still act on the current row after a click on it.
+  const field = event.target.closest('input, textarea, select, [contenteditable]');
+  if (field && !(field.type === 'range' && !RANGE_KEYS.has(event.key))) return;
   if ((event.key === 'Enter' || event.key === ' ') && event.target.closest('button, a, summary')) return;
   const active = view.activeId ? view.byId.get(view.activeId) : null;
   switch (event.key) {
@@ -1528,6 +1580,7 @@ export function initVerify(container, exitHandler) {
     if (!segment) {
       return;
     }
+    if (!view.editor && !view.speakerId) selectRow(segment);
     const speakerDecision = event.target.closest('[data-speaker-decision]');
     if (speakerDecision && segment.speaker_suggestion) {
       if (view.confirming || view.speakerId) return;
@@ -1562,7 +1615,10 @@ export function initVerify(container, exitHandler) {
       startSpeakerEdit(segment);
     } else if (event.target.closest('.vf-chip-time')) {
       // Unbounded: the point is to hear what is actually around that moment.
+      // The audio is elsewhere but it is this row being judged, so the row
+      // stays current rather than following the playhead.
       seekTo(Number(event.target.closest('.vf-chip-time').dataset.at), null);
+      view.heldId = segment.id;
       setActive(segment.id, false);
     } else {
       const word = event.target.closest('.vf-word');
@@ -1590,6 +1646,22 @@ export function initVerify(container, exitHandler) {
   };
 
   root.addEventListener('keydown', onKeyDown);
+  // A mouse click leaves focus on the button clicked, and the next Enter
+  // pressed that button again instead of confirming: ▶ replayed, Next skipped,
+  // a Said by speaker filed the next row under them too. So a pointer click
+  // hands focus back to the current row. A key press on a button (detail 0)
+  // keeps its focus where the person tabbed to.
+  root.addEventListener('click', event => {
+    if (!event.detail || root.hidden || view.editor || view.speakerId) return;
+    if (!event.target.closest('button') || event.target.closest('dialog')) return;
+    focusActive();
+  });
+  // Focus that fell to the page, not into the view, still reaches the view.
+  document.addEventListener('keydown', event => {
+    if (!root.hidden && (event.target === document.body || event.target === document.documentElement)) {
+      onKeyDown(event);
+    }
+  });
 }
 
 export async function openVerify(fileName, atOffset = null) {

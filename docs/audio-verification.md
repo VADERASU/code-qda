@@ -36,13 +36,27 @@ appear.
 | double-click elsewhere in the text, or **E** | correct it in place |
 | click the speaker name, or **S** | reassign that segment to another speaker |
 | **1**–**9**, or a name under **Said by** | confirm the segment as said by that speaker, reassigning it if needed, and play the next segment in the selected group |
-| **Confirm**, or Enter with the transcript focused | confirm as correct and play the next segment in the selected group. The button appears only on rows in Needs review; Enter confirms any row. |
+| **Confirm**, or Enter | confirm the outlined row as correct and play the next segment in the selected group. The button appears only on rows in Needs review; Enter confirms any row. |
 | **Save** / **Cancel**, or Enter / Esc in the text editor | save or discard the draft. Playback controls are available while you edit. |
 | **Split** beside a row | open a draft with a break at the playhead. **Save split** makes a row from each line. |
 | **Split here**, or Shift+Enter, in the text editor | start a new row at the cursor |
 | ↑ ↓ | previous / next segment (adjacent, not next flag) |
 | space | play / pause |
 | `[` `]` | slower / faster (0.5×–1.5×) |
+
+### The current row
+
+One row at a time is current. It has the outline, and Enter, the number keys,
+**E**, **S** and **R** act on it. Clicking anywhere in a row, including its
+buttons, makes that row current. If audio is playing a different row, the
+click stops it, because otherwise playback would move the outline back on the
+next frame. After a mouse click on a button, keyboard focus returns to the
+current row, so the next Enter confirms it instead of pressing the same button
+again. A button reached with Tab keeps its focus. While audio plays, the
+outline and keyboard focus follow the row being heard. **Space** resumes
+playback if the playhead is on the current row. Otherwise, it plays the current
+row from its start. **also try** keeps its row current while the audio plays
+at the other model's time.
 
 ### Staying in sync with the audio
 

@@ -1349,6 +1349,9 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-row.vf-editing .vf-actions { display: none; }
 .vf-row.vf-flag { background: #fffcf5; border-left-color: #e8a33d; }
 .vf-row.vf-active { background: #fff; border-left-color: #1a73e8; }
+/* The current row is what Enter, the speaker keys, E and S act on, so it wears
+   the focus ring whether it got there by keyboard, click or playback. */
+#verify-view .vf-row.vf-active { outline: 2px solid #14508f; outline-offset: 2px; }
 /* Selecting a flagged row must not erase the flag: keep a cream fill under the
    blue border, deeper than the unselected tint so "here" still reads. */
 .vf-row.vf-flag.vf-active { background: #fff6e3; }

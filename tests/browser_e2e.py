@@ -1396,6 +1396,52 @@ class E2E(unittest.TestCase):
         finally:
             b.call("Emulation.clearDeviceMetricsOverride")
 
+    def test_verify_current_row_follows_clicks(self):
+        """One current row: a click anywhere in a row selects it, the keyboard
+        goes with the outline, and playback cannot pull either away."""
+        b = self.browser
+        v = self.open_verify_demo()
+        focused = "document.activeElement.dataset.id"
+        playing = "document.querySelector('#vf-playpause').getAttribute('aria-label') === 'Pause audio'"
+
+        # A mouse click on ▶ leaves the keyboard on the row, not the button:
+        # Enter confirms instead of replaying.
+        self.press('.vf-row[data-id="s0002"] .vf-play')
+        b.wait_for(f"{v.active} === 's0002' && {focused} === 's0002'")
+        self.assertEqual(b.js("getComputedStyle(document.querySelector('.vf-row.vf-active')).outlineStyle"), "solid")
+        b.wait_for(f"!({playing})", timeout=4)
+        self.send_key("Enter", "Enter", 13)
+        v.wait_saved(lambda s: s["s0002"]["status"] == "ok")
+        b.wait_for(f"{v.active} === 's0003' && {focused} === 's0003'")   # focus followed
+
+        # Clicking another row while this one plays selects it and stops the
+        # audio, which would otherwise take the highlight straight back.
+        b.wait_for(playing, timeout=4)
+        self.press('.vf-row[data-id="s0001"] .vf-time')
+        b.drain(0.4)
+        self.assertEqual((b.js(v.active), b.js(focused), b.js(playing)), ("s0001", "s0001", False))
+        self.send_key("Enter", "Enter", 13)
+        v.wait_saved(lambda s: s["s0001"]["status"] == "ok")
+        self.assertEqual(v.saved()["s0003"]["status"], "unreviewed")
+
+        # A Said by click files the current row, and the next Enter confirms the
+        # next row rather than pressing that speaker again.
+        b.wait_for(f"{v.active} === 's0003'")
+        b.wait_for(f"!({playing})", timeout=4)
+        self.press(f'.vf-said[data-speaker="{v.A}"]')
+        v.wait_saved(lambda s: s["s0003"]["speaker"] == v.A)
+        b.wait_for(f"{v.active} === 's0005' && {focused} === 's0005'")
+        self.send_key("Enter", "Enter", 13)
+        v.wait_saved(lambda s: s["s0005"]["status"] == "ok")
+        self.assertEqual(v.saved()["s0005"]["speaker"], v.B)
+
+        # Space plays the row you chose, not wherever the playhead was parked.
+        b.wait_for(f"!({playing})", timeout=4)
+        self.press('.vf-row[data-id="s0002"] .vf-time')
+        self.send_key(" ", "Space", 32)
+        b.wait_for("!!document.querySelector('.vf-row[data-id=\"s0002\"] .vf-play-on')", timeout=4)
+        self.assertEqual(b.js(v.active), "s0002")
+
     def test_verify_split_row(self):
         """The editor's Split here button splits a row that holds two people;
         each piece is then a row of its own, for its own speaker."""

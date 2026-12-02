@@ -157,11 +157,15 @@ against audio**. The view highlights spoken words and flags likely errors.
    change of speaker and choose **Split**. Adjust the break with **Split here**,
    then choose **Save split**. Each new row stays in **Needs review** until you
    confirm or change its speaker.
-3. Choose **Confirm**, or press **Enter** with the transcript focused, to mark
-   the row correct and play the next row in the selected group. To change the
-   speaker and move on in one step, press their number under **Said by**.
-   **Confirm** appears only on rows in **Needs review**. **Enter** confirms any
-   row.
+3. Choose **Confirm**, or press **Enter**, to mark the outlined row correct
+   and play the next row in the selected group. To change the speaker and move
+   on in one step, press their number under **Said by**. **Confirm** appears
+   only on rows in **Needs review**. **Enter** confirms any row.
+
+The outlined row is the one keys act on. Clicking anywhere in a row selects
+it, and stops audio that is playing a different row. While audio plays, the
+outline follows it. **Space** plays the outlined row if the playhead is
+elsewhere.
 
 **Next goes to** (**Needs review**, **Edited**, or **Every row**) chooses where
 confirming, **Previous**, and **Next** take you. The full transcript stays
