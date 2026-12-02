@@ -1355,6 +1355,15 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 /* Selecting a flagged row must not erase the flag: keep a cream fill under the
    blue border, deeper than the unselected tint so "here" still reads. */
 .vf-row.vf-flag.vf-active { background: #fff6e3; }
+/* Out of the transcript, but kept in place and in reach of Restore. */
+.vf-row.vf-dropped { background: #f4f5f7; padding-block: 5px; }
+.vf-row.vf-dropped.vf-active { background: #eef0f3; }
+.vf-dropped .vf-body { color: #595959; font-size: 13px; }
+.vf-dropped .vf-body del { text-decoration-color: #8a8f98; }
+.vf-spk-name {
+  color: var(--spk, #555); font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
 .vf-play {
   border: 1px solid #c6cbd1;
   background: #fff;
@@ -1412,6 +1421,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-chip-rep { background: #fff0d6; color: #755007; }
 .vf-chip-sus { background: #eee8fd; color: #6a3d9a; }
 .vf-chip-ok  { background: #e3f4e6; color: #185e29; }
+.vf-chip-drop { background: #e2e5ea; color: #374151; }
 .vf-chip-rank { background: #eee; color: #595959; font-variant-numeric: tabular-nums; }
 .vf-chip-time {
   background: #e6f0ff; color: #14508f; border: 0; cursor: pointer;

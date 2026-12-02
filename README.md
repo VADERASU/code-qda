@@ -149,14 +149,19 @@ Start the app with `make run`, open the transcript, and click **Verify
 against audio**. The view highlights spoken words and flags likely errors.
 
 1. **Listen** by clicking **▶** beside a row. Click a word to
-   start there, or press **Space** to pause or resume.
+   start there, or press **Space** to pause or resume. Playback skips
+   stretches of 2 seconds or more with no speech. Turn off **Skip silence** to
+   hear everything, for example to listen for speech the transcript missed.
 2. **Correct text** by double-clicking it or choosing **Edit**. Choose **Save**
    or press **Enter** to save. Choose **Cancel** or press **Esc** to discard the
    draft. You can replay the audio while the editor is open. Click a speaker name
    to change that row's speaker. If two people speak in one row, pause at the
    change of speaker and choose **Split**. Adjust the break with **Split here**,
    then choose **Save split**. Each new row stays in **Needs review** until you
-   confirm or change its speaker.
+   confirm or change its speaker. If a row is only noise or nothing in it can
+   be made out, choose **Drop** or press **D**. Its text leaves the transcript,
+   playback skips its audio, and the next row plays. **Restore** on the
+   struck-through row puts it back.
 3. Choose **Confirm**, or press **Enter**, to mark the outlined row correct
    and play the next row in the selected group. To change the speaker and move
    on in one step, press their number under **Said by**. **Confirm** appears

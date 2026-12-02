@@ -26,9 +26,21 @@ const SEG_PAD = 0.15;
 // very rows you meant to hear.
 const SCOPES = [
   {id: 'queue', label: 'Needs review', match: needsReview},
-  {id: 'edited', label: 'Edited', match: s => s.status === 'edited'},
-  {id: 'all', label: 'Every row', match: () => true}
+  {id: 'edited', label: 'Edited', match: s => !s.dropped && s.status === 'edited'},
+  {id: 'all', label: 'Every row', match: s => !s.dropped}
 ];
+// Skipping silence. Inside a row the words can sit minutes apart: WhisperX
+// strands a misaligned first word at the front of a long window (EtcheverryHall
+// s00444 is "Do", then 248 s of nothing, then "you guys use Jupyter
+// Notebooks?"), and until now you sat through all of it. A stretch is skipped
+// when no word of a row still in the transcript falls in it and diarization
+// heard no voice there either. Diarization is what keeps speech Whisper never
+// transcribed: across these interviews some word gaps are 90-100% voice, and a
+// missing sentence is exactly what a reviewer is listening for.
+const SKIP_MIN = 2;      // seconds: shorter pauses are part of the conversation
+const SKIP_EDGE = 0.3;   // audio kept either side of speech, for misaligned edges
+const SKIP_NOTE = 5;     // jumps at least this long are announced
+const SKIP_KEY = 'code-qda.verify-skip-silence';
 // Which of those you chose, per transcript: whether a recording needs every
 // row heard is a property of that recording, so it should not reset to the
 // default each time the view opens.
@@ -43,6 +55,8 @@ const view = {
   file: null,
   scope: 'queue',     // what ⟨ ⟩ and n/p step between
   loop: false,
+  skipSilence: true,  // jump over stretches with no speech while playing
+  gaps: {silence: [], drops: []}, // see findGaps()
   speedIndex: 2,
   activeId: null,     // segment the playhead is inside
   playingId: null,    // segment whose ▶ is currently showing as pause
@@ -115,7 +129,7 @@ function resetAudio() {
 }
 
 function updatePlaybackControls() {
-  for (const button of root.querySelectorAll('#vf-playpause, #vf-loop, #vf-speed, .vf-play')) {
+  for (const button of root.querySelectorAll('#vf-playpause, #vf-loop, #vf-skip, #vf-speed, .vf-play')) {
     button.disabled = !canPlay();
   }
   root.querySelector('#vf-scrub').disabled = !canPlay() || !duration();
@@ -126,10 +140,16 @@ function isFlagged(segment) {
 }
 
 // A row still waiting on a person: a flag nobody has judged, or a speaker
-// question nobody has answered. Mirrors txfmt.queue().
+// question nobody has answered. A dropped row has been judged. Mirrors
+// txfmt.queue().
 function needsReview(segment) {
-  return segment.speaker_review_pending
-    || (isFlagged(segment) && (segment.status === 'unreviewed' || segment.speaker_suggestion));
+  return !segment.dropped && (segment.speaker_review_pending
+    || (isFlagged(segment) && (segment.status === 'unreviewed' || segment.speaker_suggestion)));
+}
+
+// Rows with a mark on the timeline: flagged, or with a speaker to check.
+function hasTick(segment) {
+  return !segment.dropped && (isFlagged(segment) || segment.speaker_review_pending);
 }
 
 function isChecked(segment) {
@@ -172,6 +192,22 @@ function storeScope(id) {
   } catch { /* the choice still holds until the view closes */ }
 }
 
+// Skipping silence is a way of listening, not a property of one recording, so
+// it is remembered for every transcript at once.
+function storedSkip() {
+  try {
+    return localStorage.getItem(SKIP_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function storeSkip(on) {
+  try {
+    localStorage.setItem(SKIP_KEY, on ? 'on' : 'off');
+  } catch { /* still holds until the page reloads */ }
+}
+
 // Speakers in the order their number keys use. Cluster IDs sort, so 1 is
 // SPEAKER_00 on every transcript; names added later go on the end.
 function speakerKeys() {
@@ -209,6 +245,134 @@ function bounds(segment) {
   };
 }
 
+const timed = w => Number.isFinite(w.t0) && Number.isFinite(w.t1);
+
+// The stretches playback jumps over, rebuilt when the transcript opens and
+// when a row is dropped or restored. `silence`: gaps of at least SKIP_MIN
+// between the words of rows still in the transcript, less any voice the
+// diarization heard, less SKIP_EDGE either side of speech. Transcripts made
+// before diarization turns were kept have only the words to go on. `drops`:
+// each dropped row's time, short of its neighbours' audio.
+function findGaps() {
+  const list = segments();
+  const speech = [];
+  for (const segment of list) {
+    if (!segment.dropped) {
+      for (const w of segment.words || []) {
+        if (timed(w)) speech.push([w.t0, w.t1]);
+      }
+    }
+  }
+  for (const turn of view.tx?.diarization?.turns || []) {
+    if (Number.isFinite(turn.start) && Number.isFinite(turn.end)) speech.push([turn.start, turn.end]);
+  }
+  speech.sort((a, b) => a[0] - b[0]);
+  const silence = [];
+  let heard = null;      // where the speech so far ends; null before any
+  for (const [t0, t1] of speech) {
+    const from = heard === null ? 0 : heard + SKIP_EDGE;
+    if (t0 - SKIP_EDGE - from >= SKIP_MIN) silence.push({from, to: t0 - SKIP_EDGE});
+    heard = heard === null ? t1 : Math.max(heard, t1);
+  }
+  // After the last word, out to the end of the recording, however long it is.
+  if (heard !== null) silence.push({from: heard + SKIP_EDGE, to: Infinity});
+
+  const drops = [];
+  list.forEach((segment, i) => {
+    if (!segment.dropped) return;
+    const prev = list.slice(0, i).findLast(s => !s.dropped);
+    const next = list.slice(i + 1).find(s => !s.dropped);
+    const from = Math.max(segment.start, prev ? prev.end : 0);
+    const to = Math.min(segment.end, next ? next.start : Infinity);
+    if (to > from) drops.push({from, to, id: segment.id});
+  });
+  view.gaps = {silence, drops};
+  skipMemo.key = null;
+}
+
+// The gaps in force for this playback, merged and in time order. Playing a
+// dropped row on purpose plays all of it: that is how you decide whether to
+// restore it. "also try" listens around a time the other model chose, which
+// is no place to skip.
+let skipMemo = {key: null, list: []};
+
+function skipList(boundedId = view.boundedId) {
+  const bounded = boundedId ? view.byId.get(boundedId) : null;
+  const own = bounded?.dropped ? bounded.id : null;
+  const silence = view.skipSilence && !view.heldId && !own;
+  const key = `${silence}|${own}`;
+  if (skipMemo.key !== key) {
+    const parts = [...(silence ? view.gaps.silence : []), ...view.gaps.drops.filter(g => g.id !== own)]
+      .sort((a, b) => a.from - b.from);
+    const merged = [];
+    for (const gap of parts) {
+      const last = merged.at(-1);
+      if (last && gap.from <= last.to + 0.05) {
+        last.to = Math.max(last.to, gap.to);
+        last.drop ||= Boolean(gap.id);
+      } else {
+        merged.push({from: gap.from, to: gap.to, drop: Boolean(gap.id)});
+      }
+    }
+    skipMemo = {key, list: merged};
+  }
+  return skipMemo.list;
+}
+
+// Where playback at `time` should be instead: the end of the gap it is in, if
+// it is in one, clamped to the recording. The last gap runs to the end, so
+// until the length is known it stays where it is.
+function skipTarget(time, boundedId) {
+  for (const gap of skipList(boundedId)) {
+    if (gap.from > time) break;
+    if (time < gap.to) {
+      const to = Math.min(gap.to, duration() || Infinity);
+      return Number.isFinite(to) ? {to, drop: gap.drop} : {to: time, drop: false};
+    }
+  }
+  return {to: time, drop: false};
+}
+
+// `delta` seconds of what playback would actually play. A skipped stretch
+// takes no time, so ← from just after a four-minute gap lands five seconds
+// back in the speech before it, not in the gap, where playing would only
+// bounce forward again.
+function stepTime(time, delta) {
+  const gaps = skipList(null);
+  let t = time;
+  let need = Math.abs(delta);
+  if (delta < 0) {
+    for (let i = gaps.findLastIndex(g => g.from < t); i >= 0; i--) {
+      const audible = t - Math.min(t, gaps[i].to);
+      if (audible >= need) return t - need;
+      need -= audible;
+      t = gaps[i].from;
+    }
+    return t - need;
+  }
+  for (const gap of gaps) {
+    if (gap.to <= t) continue;
+    const audible = Math.max(0, gap.from - t);
+    if (audible >= need) return t + need;
+    need -= audible;
+    t = gap.to;
+  }
+  return t + need;
+}
+
+// Start somewhere other than in a gap, so a jump does not sound a blip of it.
+function startAt(time, boundedId) {
+  return skipTarget(Math.max(0, time), boundedId).to;
+}
+
+function announceSkip(seconds, drop) {
+  if (drop) {
+    flash('Skipped a dropped row');
+  } else if (seconds >= SKIP_NOTE) {
+    flash(`Skipped ${hms(seconds)} with no speech`);
+  }
+}
+
 function play(segment, {bound = true, scroll = true} = {}) {
   if (!segment || view.byId.get(segment.id) !== segment) {
     return;
@@ -219,17 +383,18 @@ function play(segment, {bound = true, scroll = true} = {}) {
   }
   view.boundedId = bound ? segment.id : null;
   view.heldId = null;
-  audio.currentTime = bounds(segment).from;
+  audio.currentTime = startAt(bounds(segment).from, view.boundedId);
   audio.play().catch(() => {});
 }
 
-function seekTo(time, segment) {
+// `held`: a row that stays current while the audio plays somewhere else.
+function seekTo(time, segment, {held = null} = {}) {
   if (!canPlay()) {
     return;
   }
   view.boundedId = segment ? segment.id : null;
-  view.heldId = null;
-  audio.currentTime = Math.max(0, time);
+  view.heldId = held;
+  audio.currentTime = startAt(time, view.boundedId);
   audio.play().catch(() => {});
 }
 
@@ -332,12 +497,26 @@ function tickOnce() {
   if (!canPlay()) {
     return;
   }
-  const time = audio.currentTime;
+  let time = audio.currentTime;
   const bounded = view.boundedId ? view.byId.get(view.boundedId) : null;
+
+  // Read on every frame, so a gap sounds for 17 ms at most before the jump.
+  if (!audio.paused) {
+    const ahead = skipTarget(time, view.boundedId);
+    if (ahead.to > time) {
+      if (bounded && ahead.to >= bounds(bounded).to) {
+        time = bounds(bounded).to;   // nothing left of this row but the gap
+      } else {
+        announceSkip(ahead.to - time, ahead.drop);
+        audio.currentTime = ahead.to;
+        time = ahead.to;
+      }
+    }
+  }
 
   if (bounded && time >= bounds(bounded).to) {
     if (view.loop) {
-      audio.currentTime = bounds(bounded).from;
+      audio.currentTime = startAt(bounds(bounded).from, bounded.id);
       return;      // stay on this segment; this is the "again and again" case
     }
     view.boundedId = null;   // cleared before pausing, not after
@@ -618,15 +797,21 @@ function jump(delta) {
   play(target);
 }
 
+// The adjacent row still in the transcript. At either end, the current row
+// plays again.
 function step(delta) {
   const list = segments();
   if (!list.length) {
     return;
   }
   const index = list.findIndex(s => s.id === view.activeId);
-  const target = list[Math.max(0, Math.min(list.length - 1, index + delta))]
-    || list[0];
-  play(target);
+  const direction = index < 0 ? 1 : delta;
+  let i = index < 0 ? 0 : index + delta;
+  while (list[i]?.dropped) {
+    i += direction;
+  }
+  const target = list[i] || (list[index]?.dropped ? null : list[index]);
+  if (target) play(target);
 }
 
 // --- editing ----------------------------------------------------------------
@@ -692,6 +877,7 @@ async function postEdit(segmentId, body, editSession = session, showError = mess
     segment.speaker_review_pending = result.segment.speakerReviewPending;
     segment.flags = result.segment.flags || segment.flags;
     segment.words_stale = result.segment.wordsStale;
+    segment.dropped = Boolean(result.segment.dropped);
   }
   if (result.speakers && view.tx) {
     const added = Object.keys(result.speakers).length !== Object.keys(view.tx.speakers || {}).length;
@@ -750,6 +936,10 @@ function startEdit(segment, select, {split = false} = {}) {
   const editSession = session;
   const row = view.rows.get(segment.id);
   if (!row || view.confirming || view.speakerId) return;
+  if (segment.dropped && !view.editor) {
+    flash('Restore this row before editing it.');
+    return;
+  }
   if (view.editor) {
     focusEditor();
     return;
@@ -854,7 +1044,8 @@ function startEdit(segment, select, {split = false} = {}) {
     const parts = lines();
     const showError = message => { error.textContent = message; };
     if (commit && (!parts.length || (parts.length > 1 && !canSplit))) {
-      showError(parts.length ? 'This row has too few timed words to split.' : 'Enter transcript text before saving.');
+      showError(parts.length ? 'This row has too few timed words to split.'
+        : 'Enter transcript text before saving. To remove the row, cancel and choose Drop.');
       return;
     }
     const splitDraft = parts.length > 1;
@@ -958,6 +1149,10 @@ function startSpeakerEdit(segment) {
     focusEditor();
     return;
   }
+  if (segment.dropped) {
+    flash('Restore this row before changing its speaker.');
+    return;
+  }
   view.speakerId = segment.id;
   setActive(segment.id, false);
   const cell = row.querySelector('.vf-spk');
@@ -1029,6 +1224,15 @@ async function confirmSegment(segment, speaker = null) {
     focusEditor();
     return;
   }
+  if (segment.dropped) {
+    // Already judged: Enter moves on, but nobody said a row that is gone.
+    if (speaker) {
+      flash('Restore this row before choosing its speaker.');
+    } else {
+      jump(1);
+    }
+    return;
+  }
   let body = null;
   if (speaker && speaker !== segment.speaker) {
     body = {speaker};
@@ -1054,6 +1258,47 @@ async function confirmSegment(segment, speaker = null) {
   setActive(segment.id, false);
   const remaining = counts()[view.scope];
   if (view.scope === 'queue' && !remaining) {
+    flash('Review queue complete.');
+    return;
+  }
+  jump(1);
+}
+
+// Noise, an inaudible mumble, Whisper hallucinating in silence: a row with
+// nothing in it worth transcribing. Dropping it takes its text out of the .md
+// and its audio out of playback, and moves on like Confirm, because it is a
+// verdict on the row. The row stays in the list, struck through, so a slip of
+// the D key costs one click to undo. Restoring stays put.
+async function dropSegment(segment, drop = true) {
+  if (view.confirming || view.speakerId) return;
+  if (view.editor) {
+    focusEditor();
+    return;
+  }
+  const editSession = session;
+  view.confirming = true;
+  const result = await postEdit(segment.id, {drop}, editSession);
+  if (editSession !== session) return;
+  view.confirming = false;
+  if (!result) return;
+  if (segment.dropped !== drop) {
+    flash('Restart the app to drop rows. The server is older than this page.', true);
+    return;
+  }
+  if (drop && canPlay() && !audio.paused && view.activeId === segment.id) {
+    view.boundedId = null;
+    pauseAudio();
+  }
+  findGaps();
+  renderRow(segment);
+  renderTrack();
+  setActive(segment.id, false);
+  if (!drop) {
+    flash(`Restored the row at ${hms(segment.start)}`);
+    return;
+  }
+  flash(`Dropped the row at ${hms(segment.start)}. Restore brings it back.`);
+  if (view.scope === 'queue' && !counts().queue) {
     flash('Review queue complete.');
     return;
   }
@@ -1183,7 +1428,29 @@ function startSplit(segment) {
   startEdit(segment, at === null ? null : {from: at, to: at}, {split: true});
 }
 
+// A dropped row keeps its place in time, struck through, with ▶ to hear it
+// again and Restore. Nothing else applies to text that is not in the transcript.
+function droppedRowHtml(segment) {
+  const time = hms(segment.start);
+  return `
+    <button class="vf-play" data-time="${time}" aria-label="Play row at ${time}" ${canPlay() ? '' : 'disabled'}>▶</button>
+    <div class="vf-meta">
+      <span class="vf-time">${time}</span>
+      <span class="vf-spk-name ${speakerClass(segment.speaker)}">${esc(speakerName(segment.speaker))}</span>
+    </div>
+    <div class="vf-content">
+      <div class="vf-body"><del>${esc(segment.text)}</del></div>
+      <div class="vf-chips"><span class="vf-chip vf-chip-drop" title="Left out of the transcript and skipped in playback. The recording itself is unchanged.">dropped</span></div>
+    </div>
+    <div class="vf-actions">
+      <button class="vf-restore-btn" title="Put this row back in the transcript (D)">Restore</button>
+    </div>`;
+}
+
 function rowHtml(segment) {
+  if (segment.dropped) {
+    return droppedRowHtml(segment);
+  }
   const time = hms(segment.start);
   const alt = segment.alt && segment.alt !== segment.text
     ? `<div class="vf-alt">Second model: ${esc(segment.alt)}</div>`
@@ -1216,13 +1483,16 @@ function rowHtml(segment) {
     <div class="vf-actions">
       <button class="vf-edit-btn" title="Edit this text (E)">Edit</button>
       ${splittable(segment) ? '<button class="vf-split-btn" title="Split this row at the playhead or at a word you choose">Split</button>' : ''}
+      <button class="vf-drop-btn" title="Nothing worth transcribing here: take this row out of the transcript, skip its audio, and play the next row (D)">Drop</button>
       ${confirmButton}
     </div>`;
 }
 
 function rowClass(segment) {
   const classes = ['vf-row'];
-  if (isFlagged(segment) || segment.speaker_review_pending) {
+  if (segment.dropped) {
+    classes.push('vf-dropped');
+  } else if (isFlagged(segment) || segment.speaker_review_pending) {
     classes.push('vf-flag');
   }
   if (segment.id === view.activeId) {
@@ -1248,7 +1518,7 @@ function renderRow(segment) {
   }
   const tick = view.ticks.get(segment.id);
   if (tick) {
-    if (!isFlagged(segment) && !segment.speaker_review_pending) {
+    if (!hasTick(segment)) {
       tick.remove();
       view.ticks.delete(segment.id);
     } else {
@@ -1293,7 +1563,7 @@ function renderTrack() {
     marks.replaceChildren();
     return;
   }
-  marks.innerHTML = segments().filter(s => isFlagged(s) || s.speaker_review_pending).map(s =>
+  marks.innerHTML = segments().filter(hasTick).map(s =>
     `<i class="vf-tick${isChecked(s) ? ' vf-tick-done' : ''}" data-id="${esc(s.id)}" style="left:${(s.start / total) * 100}%"></i>`
   ).join('');
   for (const tick of marks.children) {
@@ -1325,9 +1595,13 @@ function renderScopes() {
     // Every row is every row; its count would only repeat the total below.
     button.textContent = scope.id === 'all' ? scope.label : `${scope.label} (${n[scope.id]})`;
   }
-  const all = segments();
+  // A dropped row is no longer a row of the transcript, so it counts in
+  // neither total.
+  const all = segments().filter(s => !s.dropped);
+  const dropped = segments().length - all.length;
   const checked = all.filter(isChecked).length;
-  root.querySelector('#vf-progress').textContent = all.length ? `${checked} of ${all.length} rows checked` : '';
+  root.querySelector('#vf-progress').textContent = segments().length
+    ? `${checked} of ${all.length} rows checked${dropped ? ` · ${dropped} dropped` : ''}` : '';
 }
 
 // The speakers and the number key that files the current row under each. A
@@ -1371,6 +1645,7 @@ function chrome() {
         <button id="vf-playpause" aria-label="Play audio" title="Play / pause (Space)">▶</button>
         <span id="vf-clock" class="vf-clock">0:00 / 0:00</span>
         <button id="vf-loop" aria-pressed="false" title="Repeat the current row (L)">Loop</button>
+        <button id="vf-skip" aria-pressed="true" title="Jump over stretches of ${SKIP_MIN} seconds or more with no words and no voice. Turn off to hear everything, for example to listen for speech the transcript missed.">Skip silence</button>
         <button id="vf-speed" aria-label="Playback speed 1 times. Change speed" title="Change playback speed ([ and ])">1×</button>
       </div>
       <span class="vf-jump">
@@ -1401,11 +1676,13 @@ function chrome() {
         <li><strong>Listen:</strong> click ▶ beside a row to play that segment, or click a word to play from there.</li>
         <li><strong>Correct:</strong> choose <b>Edit</b> for text or click the speaker name to change it. If two people speak in a row, pause at the change of speaker and choose <b>Split</b>.</li>
         <li><strong>Confirm:</strong> choose <b>Confirm</b> if the row is correct, or choose the speaker under <b>Said by</b> to confirm the row with that speaker. The next row in the selected group plays.</li>
+        <li><strong>Drop:</strong> if a row is only noise or nothing can be made out, choose <b>Drop</b>. Its text leaves the transcript and playback skips its audio. <b>Restore</b> puts it back.</li>
       </ol>
+      <p><b>Skip silence</b> jumps over stretches with no speech while playing. Turn it off to hear everything.</p>
       <p><b>Needs review</b> steps through flagged rows and split rows with a speaker to check.
         <b>Edited</b> steps through corrections. <b>Every row</b> steps through the whole recording.</p>
       <p>Keys act on the outlined row: the one you clicked, or the one playing. <kbd>Enter</kbd> confirms, <kbd>1</kbd>–<kbd>9</kbd> confirm with a speaker,
-        <kbd>E</kbd> edits, and <kbd>S</kbd> changes the speaker. Dotted underlines show where the automatic speaker labels differ.</p>
+        <kbd>E</kbd> edits, <kbd>S</kbd> changes the speaker, and <kbd>D</kbd> drops or restores the row. Dotted underlines show where the automatic speaker labels differ.</p>
       <p><kbd>N</kbd> / <kbd>P</kbd> move within the selected group, and <kbd>↓</kbd> / <kbd>↑</kbd> move by one row.
         <kbd>Space</kbd> plays or pauses, <kbd>R</kbd> replays, <kbd>L</kbd> toggles Loop, and <kbd>[</kbd> / <kbd>]</kbd> change speed.
         Use the timeline to seek. With the timeline focused, the arrow keys seek by five seconds.</p>
@@ -1482,6 +1759,13 @@ function onKeyDown(event) {
         startEdit(active);
       }
       break;
+    case 'd':
+    case 'D':
+      if (active) {
+        event.preventDefault();
+        if (!event.repeat) dropSegment(active, !active.dropped);
+      }
+      break;
     case 'Enter':
       if (active) {
         event.preventDefault();
@@ -1503,6 +1787,12 @@ function toggleLoop() {
   if (!canPlay()) return;
   view.loop = !view.loop;
   root.querySelector('#vf-loop').setAttribute('aria-pressed', String(view.loop));
+}
+
+function setSkipSilence(on) {
+  view.skipSilence = on;
+  skipMemo.key = null;
+  root.querySelector('#vf-skip').setAttribute('aria-pressed', String(on));
 }
 
 // --- entry points -----------------------------------------------------------
@@ -1557,6 +1847,12 @@ export function initVerify(container, exitHandler) {
 
   root.querySelector('#vf-playpause').onclick = togglePlay;
   root.querySelector('#vf-loop').onclick = toggleLoop;
+  setSkipSilence(storedSkip());
+  root.querySelector('#vf-skip').onclick = () => {
+    setSkipSilence(!view.skipSilence);
+    storeSkip(view.skipSilence);
+    flash(view.skipSilence ? 'Skipping stretches with no speech' : 'Playing everything, silence included');
+  };
   root.querySelector('#vf-speed').onclick = () =>
     setSpeed((view.speedIndex + 1) % SPEEDS.length);
   root.querySelector('#vf-prev').onclick = () => jump(-1);
@@ -1570,7 +1866,7 @@ export function initVerify(container, exitHandler) {
     if (!['ArrowLeft', 'ArrowDown', 'ArrowRight', 'ArrowUp'].includes(event.key)) return;
     event.preventDefault();
     const delta = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -5 : 5;
-    scrubTo(audio.currentTime + delta);
+    scrubTo(stepTime(audio.currentTime, delta));
   };
 
   const list = root.querySelector('#vf-list');
@@ -1607,6 +1903,8 @@ export function initVerify(container, exitHandler) {
       }
     } else if (event.target.closest('.vf-edit-btn')) {
       startEdit(segment);
+    } else if (event.target.closest('.vf-drop-btn, .vf-restore-btn')) {
+      dropSegment(segment, !segment.dropped);
     } else if (event.target.closest('.vf-split-btn')) {
       startSplit(segment);
     } else if (event.target.closest('.vf-ok-btn')) {
@@ -1617,8 +1915,7 @@ export function initVerify(container, exitHandler) {
       // Unbounded: the point is to hear what is actually around that moment.
       // The audio is elsewhere but it is this row being judged, so the row
       // stays current rather than following the playhead.
-      seekTo(Number(event.target.closest('.vf-chip-time').dataset.at), null);
-      view.heldId = segment.id;
+      seekTo(Number(event.target.closest('.vf-chip-time').dataset.at), null, {held: segment.id});
       setActive(segment.id, false);
     } else {
       const word = event.target.closest('.vf-word');
@@ -1704,6 +2001,7 @@ export async function openVerify(fileName, atOffset = null) {
   view.playingId = null;
   view.dirty = false;
   view.scope = storedScope();
+  findGaps();
 
   // Risk still ranks the flagged segments — it just labels them instead of
   // ordering them, so the triage signal survives a chronological layout.

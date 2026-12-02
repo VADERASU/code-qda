@@ -1195,11 +1195,13 @@ class E2E(unittest.TestCase):
         b.wait_for("location.pathname === '/p/pilot-study/'")
         b.wait_for("document.getElementById('upload-btn')?.innerText === 'Upload recording or transcript'")
 
-    def open_verify_demo(self):
+    def open_verify_demo(self, rows=None, seconds=7, turns=None):
         """A five-row interview with real audio, open in the verify view.
 
         The gaps between rows are inside the 150 ms tail a bounded segment
-        plays past its end; s0003's words carry two machine speakers."""
+        plays past its end; s0003's words carry two machine speakers. `rows`
+        replaces them: a word given as (word, speaker, t0, t1) keeps its times.
+        `turns` are diarization turns, the voice the recording holds."""
         import math
         import wave
         b = self.browser
@@ -1212,23 +1214,27 @@ class E2E(unittest.TestCase):
         def words(spec, t0, t1):
             # spec: [(word, speaker)], spread evenly over [t0, t1).
             step = (t1 - t0) / len(spec)
-            return [{"w": w, "t0": round(t0 + i * step, 3), "t1": round(t0 + (i + 1) * step - 0.01, 3),
-                     "p": 0.9, "speaker": spk} for i, (w, spk) in enumerate(spec)]
+            return [{"w": w[0], "t0": w[2], "t1": w[3], "p": 0.9, "speaker": w[1]} if len(w) == 4 else
+                    {"w": w[0], "t0": round(t0 + i * step, 3), "t1": round(t0 + (i + 1) * step - 0.01, 3),
+                     "p": 0.9, "speaker": w[1]} for i, w in enumerate(spec)]
 
         A, B = "SPEAKER_00", "SPEAKER_01"
-        rows = [("s0001", A, 0.0, 1.0, [("How", A), ("do", A), ("you", A), ("log", A), ("runs?", A)], True),
+        rows = rows or [("s0001", A, 0.0, 1.0, [("How", A), ("do", A), ("you", A), ("log", A), ("runs?", A)], True),
                 ("s0002", B, 1.05, 2.0, [("We", B), ("use", B), ("rosbags.", B)], False),
                 ("s0003", B, 2.05, 3.5, [("Then", B), ("I", B), ("copy", A), ("them", A), ("over.", A)], True),
                 ("s0004", A, 3.55, 4.5, [("Okay.", A)], False),
                 ("s0005", B, 4.6, 6.0, [("Every", B), ("night.", B)], True)]
         segments = []
         for sid, spk, t0, t1, spec, flagged in rows:
-            text = " ".join(w for w, _ in spec)
+            text = " ".join(w[0] for w in spec)
             segments.append({"id": sid, "speaker": spk, "start": t0, "end": t1, "text": text, "orig": text,
                              "words": words(spec, t0, t1), "status": "unreviewed",
                              "flags": ["queue"] if flagged else [], "risk": 0.5 if flagged else 0})
-        tx = {"version": 1, "title": "demo", "audio": "demo.wav", "duration": 7.0,
+        tx = {"version": 1, "title": "demo", "audio": "demo.wav", "duration": float(seconds),
               "speakers": {A: "INTERVIEWER", B: "PARTICIPANT"}, "segments": segments, "edits": []}
+        if turns:
+            tx["diarization"] = {"version": 1, "turns": [
+                {"start": t0, "end": t1, "speaker": spk} for t0, t1, spk in turns]}
         txfmt_path = md / "demo.tx.json"
         support.txfmt.save(txfmt_path, tx)
         (md / "demo.md").write_text(support.txfmt.render_md(tx)[0], encoding="utf-8")
@@ -1238,7 +1244,7 @@ class E2E(unittest.TestCase):
             out.setsampwidth(2)
             out.setframerate(rate)
             out.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 220 * i / rate)))
-                                     for i in range(7 * rate)))
+                                     for i in range(seconds * rate)))
         server = support.local_server(self, support.Project("demo", "Demo", md, audio))
 
         def saved():
@@ -1266,9 +1272,9 @@ class E2E(unittest.TestCase):
         b.go(f"http://localhost:{server.port}/?file=demo.md")
         b.wait_for("!!document.querySelector('#verify-btn:not([disabled])')")
         b.js("document.getElementById('verify-btn').click()")
-        b.wait_for("document.querySelectorAll('.vf-row').length === 5")
+        b.wait_for(f"document.querySelectorAll('.vf-row').length === {len(rows)}")
         b.wait_for("!document.querySelector('.vf-play').disabled")
-        return types.SimpleNamespace(saved=saved, wait_saved=wait_saved, key=key,
+        return types.SimpleNamespace(saved=saved, wait_saved=wait_saved, key=key, md=md,
                                      play_to_end=play_to_end, active=active, A=A, B=B)
 
     def test_verify_listen_through(self):
@@ -1541,6 +1547,112 @@ class E2E(unittest.TestCase):
         b.wait_for("!document.querySelector('.vf-edit')")
         self.assertEqual(b.js("document.querySelectorAll('.vf-row').length"), 5)
         self.assertEqual(v.saved()["s0003"]["text"], "Then I copy them over.")
+
+    def sample_playhead(self):
+        """Record the timeline's position on every frame, into window.__heard."""
+        self.browser.js("""(() => {
+            window.__heard = [];
+            const scrub = document.querySelector('#vf-scrub');
+            const sample = () => {
+                window.__heard.push(scrub.valueAsNumber);
+                if (window.__heard.length < 3000) requestAnimationFrame(sample);
+            };
+            requestAnimationFrame(sample);
+        })()""")
+
+    def test_verify_drop_row(self):
+        """Drop takes a noise row out of the transcript and plays on; the row
+        stays, struck through, until Restore puts it back. Its audio is
+        skipped when listening through."""
+        b = self.browser
+        v = self.open_verify_demo()
+        progress = "document.getElementById('vf-progress').textContent"
+        queue_tab = "document.querySelector('[data-scope=queue]').textContent"
+        b.js("document.querySelector('.vf-row[data-id=\"s0001\"] .vf-time').click()")
+        v.key("d")
+        v.wait_saved(lambda s: s["s0001"].get("dropped"))
+        b.wait_for(f"{v.active} === 's0003'")       # on to the next row in Needs review
+        self.assertEqual(v.saved()["s0001"]["status"], "unreviewed")
+        self.assertTrue(b.js("document.querySelector('.vf-row[data-id=\"s0001\"]')"
+                             ".matches('.vf-dropped:not(.vf-flag)')"))
+        self.assertEqual(b.js("document.querySelector('.vf-row[data-id=\"s0001\"] del').textContent"),
+                         "How do you log runs?")
+        self.assertEqual(b.js(queue_tab), "Needs review (2)")
+        self.assertEqual(b.js(progress), "0 of 4 rows checked · 1 dropped")
+        self.assertEqual(b.js("document.querySelectorAll('.vf-tick').length"), 2)
+        self.assertNotIn("How do you log runs?", (v.md / "demo.md").read_text())
+
+        # ↑ passes over it; at the top, the row you are on plays again.
+        v.key("ArrowUp")
+        b.wait_for(f"{v.active} === 's0002'")
+        v.key("ArrowUp")
+        b.drain(0.2)
+        self.assertEqual(b.js(v.active), "s0002")
+
+        self.press('.vf-row[data-id="s0001"] .vf-restore-btn')
+        v.wait_saved(lambda s: not s["s0001"].get("dropped"))
+        b.wait_for(f"{queue_tab} === 'Needs review (3)'")
+        self.assertEqual(b.js(v.active), "s0001")      # Restore stays put
+        self.assertTrue(b.js("!!document.querySelector('.vf-row[data-id=\"s0001\"] .vf-ok-btn')"))
+        self.assertIn("How do you log runs?", (v.md / "demo.md").read_text())
+        self.assertEqual(b.js(progress), "0 of 5 rows checked")
+
+        # Listening on from s0001 jumps over the audio of a dropped s0002.
+        self.press('.vf-row[data-id="s0002"] .vf-drop-btn')
+        v.wait_saved(lambda s: s["s0002"].get("dropped"))
+        b.wait_for(f"{v.active} === 's0003'")
+        b.wait_for("!document.querySelector('.vf-play-on')", timeout=6)
+        v.play_to_end("s0001")
+        self.sample_playhead()
+        v.key(" ")
+        b.wait_for("document.querySelector('#vf-scrub').valueAsNumber > 2.4", timeout=5)
+        self.assertEqual(b.js("document.getElementById('vf-flash').textContent"), "Skipped a dropped row")
+        v.key(" ")
+        self.assertEqual([t for t in b.js("window.__heard") if 1.2 < t < 1.9], [])
+
+    def test_verify_skips_silence(self):
+        """Playing jumps over a stretch with no words and no voice, keeps the
+        voice diarization heard inside it, and plays everything when off."""
+        b = self.browser
+        A, B = "SPEAKER_00", "SPEAKER_01"
+        rows = [("s0001", A, 0.0, 1.0, [("How", A), ("do", A), ("you", A), ("log", A), ("runs?", A)], True),
+                # WhisperX's stranded first word: "We", then 13 s with no words.
+                ("s0002", B, 1.05, 15.4, [("We", B, 1.05, 1.3), ("use", B, 14.5, 14.8),
+                                          ("rosbags.", B, 14.9, 15.4)], True),
+                ("s0003", A, 15.6, 16.2, [("Okay.", A)], False)]
+        # A voice at 4-5 s that nobody transcribed: kept, so you can hear it.
+        v = self.open_verify_demo(rows=rows, seconds=18,
+                                  turns=[(0.0, 1.0, A), (4.0, 5.0, B), (14.5, 15.4, B), (15.6, 16.2, A)])
+        scrub = "document.querySelector('#vf-scrub')"
+        self.assertEqual(b.js("document.querySelector('#vf-skip').getAttribute('aria-pressed')"), "true")
+        self.sample_playhead()
+        started = time.time()
+        b.js("document.querySelector('.vf-row[data-id=\"s0002\"] .vf-play').click()")
+        b.wait_for("!!document.querySelector('.vf-play-on')", timeout=4)
+        b.wait_for("document.getElementById('vf-flash').textContent === 'Skipped 0:08 with no speech'", timeout=6)
+        b.wait_for("!document.querySelector('.vf-play-on')", timeout=6)
+        self.assertLess(time.time() - started, 8)       # 14.5 s of audio, unskipped
+        heard = b.js("window.__heard")
+        self.assertTrue(any(4.0 < t < 5.0 for t in heard), "the untranscribed voice was skipped")
+        self.assertEqual([t for t in heard if 1.7 < t < 3.6 or 5.4 < t < 14.1], [])
+        self.assertGreater(max(heard), 15.3)
+        self.assertEqual(b.js(v.active), "s0002")
+
+        # ← counts only audio that would play: from 16.1 s, five seconds back
+        # crosses both gaps rather than landing in one and bouncing forward.
+        b.js(f"(() => {{ const s = {scrub}; s.value = 16.1; s.dispatchEvent(new Event('input')); s.focus(); }})()")
+        self.send_key("ArrowLeft", "ArrowLeft", 37)
+        b.drain(0.2)
+        self.assertAlmostEqual(b.js(f"{scrub}.valueAsNumber"), 0.1, delta=0.02)
+
+        self.press("#vf-skip")
+        self.assertEqual(b.js("document.querySelector('#vf-skip').getAttribute('aria-pressed')"), "false")
+        self.assertEqual(b.js("localStorage.getItem('code-qda.verify-skip-silence')"), "off")
+        self.sample_playhead()
+        b.js("document.querySelector('.vf-row[data-id=\"s0002\"] .vf-play').click()")
+        b.wait_for(f"{scrub}.valueAsNumber > 2.2", timeout=4)
+        v.key(" ")
+        self.assertTrue(any(1.7 < t < 2.2 for t in b.js("window.__heard")))
 
     def test_recording_to_verified_transcript(self):
         from unittest import mock

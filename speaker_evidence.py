@@ -67,7 +67,7 @@ def refresh_suggestions(tx):
     for seg in tx.get('segments', []):
         seg.pop('speaker_suggestion', None)
         basis = seg.get('speaker_basis')
-        if not turns or not basis or seg['id'] in protected:
+        if not turns or not basis or seg['id'] in protected or seg.get('dropped'):
             continue
         # A changed label with no logged edit may still be a manual correction.
         if seg.get('speaker') != basis.get('speaker'):

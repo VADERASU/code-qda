@@ -1178,6 +1178,19 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
 
             edit = None
             pieces = None
+            if "drop" in payload:
+                # Its own request too, and it leaves the review status alone:
+                # restoring a row brings back the state it was dropped in.
+                if (not isinstance(payload["drop"], bool) or any(k in payload for k in
+                        ('text', 'speaker', 'newSpeaker', 'status', 'speakerDecision', 'split'))):
+                    self._json({'error': 'Invalid drop'}, status=400)
+                    return
+                edit = txfmt.drop_segment(tx, seg_id, payload["drop"],
+                                          author=author, method=method)
+            elif seg.get("dropped"):
+                self._json({'error': 'This row was dropped. Restore it before changing it.'},
+                           status=409)
+                return
             if "split" in payload:
                 # Its own request: the pieces carry the text, and each piece's
                 # speaker is set afterwards, one at a time, while listening.
@@ -1221,7 +1234,8 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
 
             if isinstance(payload.get("status"), str):
                 txfmt.mark_reviewed(tx, seg_id, payload["status"], author=author)
-            elif edit is not None and (decision or {}).get('action') != 'keep':
+            elif (edit is not None and edit.get('field') != 'drop'
+                  and (decision or {}).get('action') != 'keep'):
                 txfmt.mark_reviewed(tx, seg_id, "edited")
 
             new_md, new_spans = txfmt.render_md(tx)
@@ -1239,6 +1253,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
                                     "speakerSuggestion": seg.get('speaker_suggestion'),
                                     "speakerReviewPending": bool(seg.get('speaker_review_pending')),
                                     "flags": seg.get('flags', []),
+                                    "dropped": bool(seg.get("dropped")),
                                     "wordsStale": bool(seg.get("words_stale"))},
                         "speakers": tx.get("speakers") or {},
                         # A split's rows, whole: the view inserts the new ones.

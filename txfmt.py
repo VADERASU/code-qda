@@ -22,11 +22,14 @@ makes click-a-word-to-hear-it possible.
          "alt": "I see, okay.",               # second-opinion ASR over this span
          "risk": 0.42, "flags": ["disagree"], # computed by flag()
          "status": "unreviewed" | "ok" | "edited",
-         "speaker_review_pending": true}     # optional, after splitting a row
+         "speaker_review_pending": true,     # optional, after splitting a row
+         "dropped": true}                    # optional: out of the .md, the
+                                              # queue and playback; see drop_segment
       ],
       "edits": [                              # append-only; the audit trail AND
         {"ts": "...", "seg": "s0001",         # the corrections corpus
-         "field": "text" | "speaker" | "speaker-review", # absent on older entries,
+         "field": "text" | "speaker" | "speaker-review" | "split" | "drop",
+                                              # absent on older entries,
          "before": "...", "after": "...",     # which are all text edits
          "by": "rolando", "method": "human"}
       ]
@@ -361,12 +364,13 @@ def flag(tx, budget=REVIEW_BUDGET):
 
 
 def queue(tx):
-    """Segments that still need review, worst first."""
+    """Segments that still need review, worst first. A dropped row is decided."""
     return sorted(
         (s for s in tx.get("segments", [])
-         if s.get("speaker_review_pending") or
-         ("queue" in s.get("flags", []) and
-          (s.get("status") == "unreviewed" or s.get("speaker_suggestion")))),
+         if not s.get("dropped") and
+         (s.get("speaker_review_pending") or
+          ("queue" in s.get("flags", []) and
+           (s.get("status") == "unreviewed" or s.get("speaker_suggestion"))))),
         key=lambda s: -s.get("risk", 0.0))
 
 
@@ -386,7 +390,7 @@ def chunks(tx):
     prev_speaker = None
     for seg in tx.get("segments", []):
         text = (seg.get("text") or "").strip()
-        if not text:
+        if not text or seg.get("dropped"):
             continue
         gap = seg["start"] - prev_end if prev_end is not None else 0.0
         new_turn = (prev_end is None
@@ -653,6 +657,40 @@ def split_segment(tx, seg_id, pieces, author="", method="human"):
     tx.setdefault("edits", []).append(edit)
     edits.append(edit)
     return edits, made
+
+
+def drop_segment(tx, seg_id, drop=True, author="", method="human"):
+    """Take a row out of the transcript, or put it back. Returns the edit, or None.
+
+    For audio with nothing in it worth transcribing: noise, an inaudible
+    mumble, Whisper hallucinating in silence. The segment stays in the file,
+    marked `dropped`, and its text, words, speaker and review status are left
+    as they were, so restoring it brings back exactly what was there. Until
+    then it is left out of the .md, the review queue and playback. The
+    recording itself is never changed.
+    """
+    seg = find_segment(tx, seg_id)
+    if seg is None or bool(seg.get("dropped")) == bool(drop):
+        return None
+    if drop:
+        seg["dropped"] = True
+    else:
+        seg.pop("dropped", None)
+    edit = {
+        "ts": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "seg": seg_id,
+        # Read as edit.get("field", "text"): not a (hypothesis, truth) pair, so
+        # the row's words go in "text", never in "before"/"after".
+        "field": "drop",
+        "action": "drop" if drop else "restore",
+        "t0": seg["start"],
+        "t1": seg["end"],
+        "text": seg.get("text") or "",
+        "by": author,
+        "method": method,
+    }
+    tx.setdefault("edits", []).append(edit)
+    return edit
 
 
 def mark_reviewed(tx, seg_id, status="ok", author=""):

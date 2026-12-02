@@ -40,7 +40,9 @@ appear.
 | **Save** / **Cancel**, or Enter / Esc in the text editor | save or discard the draft. Playback controls are available while you edit. |
 | **Split** beside a row | open a draft with a break at the playhead. **Save split** makes a row from each line. |
 | **Split here**, or Shift+Enter, in the text editor | start a new row at the cursor |
-| ↑ ↓ | previous / next segment (adjacent, not next flag) |
+| **Drop**, or **D** | take a row with nothing worth transcribing out of the transcript, skip its audio, and play the next segment in the selected group. On a dropped row, **Restore** or **D** puts it back. |
+| **Skip silence** | jump over stretches with no speech while playing (on by default) |
+| ↑ ↓ | previous / next segment (adjacent, not next flag; dropped rows are passed over) |
 | space | play / pause |
 | `[` `]` | slower / faster (0.5×–1.5×) |
 
@@ -235,6 +237,54 @@ it lives. It now refuses, naming what would be lost. To carry a pipeline
 improvement onto a reviewed file, use `pipeline/remap_alt.py`, which recomputes
 only the second-opinion fields and asserts that text, status, the edit log and
 the rendered `.md` all come out unchanged.
+
+### Dropping a row
+
+Some rows have nothing in them worth transcribing: background noise, a mumble
+nobody can make out, or Whisper hallucinating in silence ("Thank you for
+watching."). **Drop** (or **D**) takes the row out of the transcript. Its
+text leaves the `.md`, it leaves **Needs review** and the progress count, ↑ ↓
+and **Next** pass over it, and playback skips its audio. Dropping is a verdict
+on the row, so, like **Confirm**, it plays the next segment in the selected
+group.
+
+The row stays in the list, struck through, with ▶ to hear it again and
+**Restore** to put it back, so pressing D by mistake costs one click. The segment
+also stays in the `.tx.json`, marked `"dropped": true`. Its text, words,
+speaker and review status are untouched, so restoring brings back exactly what
+was there. The edit log gets a `"field": "drop"` entry (`"action": "drop"` or
+`"restore"`) carrying the row's text under `text`, never `before`/`after`, so
+the (hypothesis, truth) corpus cannot mistake it for a correction. Code
+annotations on the dropped text are marked `stale`, like annotations on edited
+text. A dropped row takes no other change until it is restored, and speaker
+suggestions skip it. The recording is never altered. "Skipping its audio"
+means playback jumps over that stretch.
+
+### Skipping silence
+
+Inside a row, the words can sit minutes apart. WhisperX strands a misaligned
+first word at the front of a long window: EtcheverryHall's s00444 is "Do",
+then 248 seconds of nothing, then "you guys use Jupyter Notebooks?" Pressing
+▶ meant waiting out all four minutes. With **Skip silence** on (the default,
+remembered across transcripts), playback jumps over any stretch of 2 seconds
+or more that has no word from a row still in the transcript and no voice in
+the diarization. It keeps 0.3 s either side of speech for misaligned edges.
+The playhead is checked on every animation frame, so a gap sounds for at most
+17 ms. Jumps of 5 seconds or more are announced ("Skipped 4:08 with no
+speech"). On EtcheverryHall this skips about 10.5 minutes inside rows.
+
+The diarization check matters. Word timings alone would also skip speech
+Whisper never transcribed. Across these interviews some gaps between words are
+90–100% voice (Ginsburg s00218, UCLA s00601), and a missing sentence is exactly
+what a reviewer is listening for. Transcripts built before diarization turns were
+saved (ip1–ip5) have only the words to go on. On those, or whenever you want
+to hear everything, turn **Skip silence** off.
+
+The skip does not apply when you play a dropped row on purpose, or when
+**also try** plays around the other model's time. With skipping on, ← → on the
+timeline count only audio that would play, so ← from just after a long gap
+lands in the speech before it, not inside the gap, where playing would only
+bounce forward again.
 
 ### Switching without losing your place
 
