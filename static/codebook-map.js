@@ -6,7 +6,8 @@
 //            much each holds. For reading the whole codebook and reshaping it.
 //   treemap  nested tiles whose area follows coded passages (or the number of
 //            codes): where the coding went, at a glance. Branches too small to
-//            open show how many codes they hold; zoom in to see them.
+//            open show how many codes they hold; zoom in to see them. Tiles go
+//            largest first, or grouped by color in the palette's order.
 //
 // Both edit through the sidebar's overview handlers, so every view saves the
 // same way and is redrawn from the same state after every change. Folding and
@@ -14,12 +15,13 @@
 // one code, the map for seeing the codebook's shape.
 
 import {h} from './dom.js';
-import {state, getOverviewChildren, getOverviewEffectiveColor, overviewIsDescendant} from './state.js';
+import {state, compareColors, getOverviewChildren, getOverviewEffectiveColor, overviewIsDescendant} from './state.js';
 
 const ALL = '';           // the synthetic root: drop a code here to make it top-level
 const PREFS_KEY = 'code-qda.codebook-map';
 const VIEWS = ['treemap', 'grid'];
 const SIZES = ['passages', 'codes'];
+const ARRANGEMENTS = ['size', 'color'];
 
 // Treemap geometry, in px.
 const TILE_HEADER = 20;   // the label strip of a tile that shows its children
@@ -27,6 +29,7 @@ const TILE_PAD = 3;       // between a parent's edge and its children
 const MIN_CHILD_AREA = 1600; // a branch opens only if its children average this much
 const LABEL_MIN = [44, 17];   // the smallest tile that is labelled: narrower ones only fragment words
 const UNUSED_WEIGHT = 0.4;   // so a code with no passages still shows, as a sliver
+const GROUP_PAD = 4;      // between a color group's frame and its tiles
 
 const prefs = readPrefs();
 const folded = new Set(); // grid: branches whose codes are hidden
@@ -39,11 +42,12 @@ let last = null;          // the last render's container and options, to redraw 
 let drawnSize = '';       // the pane size the last render was laid out for
 
 function readPrefs() {
-  const prefs = {view: 'treemap', size: 'passages'};
+  const prefs = {view: 'treemap', size: 'passages', arrange: 'size'};
   try {
     const stored = JSON.parse(localStorage.getItem(PREFS_KEY));
     if (VIEWS.includes(stored?.view)) prefs.view = stored.view;
     if (SIZES.includes(stored?.size)) prefs.size = stored.size;
+    if (ARRANGEMENTS.includes(stored?.arrange)) prefs.arrange = stored.arrange;
   } catch { /* Defaults also work when storage is unavailable or malformed. */ }
   return prefs;
 }
@@ -222,8 +226,11 @@ function header(model, handlers) {
         disabled: branches.length === 0 || branches.every(node => folded.has(node.id)),
         onclick: () => { branches.forEach(node => folded.add(node.id)); redraw(); }}, 'Collapse all'));
   } else {
-    tools.append(segmented('Size tiles by', SIZES, prefs.size, {passages: 'Passages', codes: 'Codes'},
-      value => setPref('size', value)));
+    tools.append(
+      segmented('Size tiles by', SIZES, prefs.size, {passages: 'Passages', codes: 'Codes'},
+        value => setPref('size', value), 'Area'),
+      segmented('Arrange tiles', ARRANGEMENTS, prefs.arrange, {size: 'Largest first', color: 'By color'},
+        value => setPref('arrange', value), 'Order'));
   }
   tools.append(h('button', {type: 'button', 'data-focus': 'tool:add',
     onclick: () => handlers.onAddChildCode(null)}, '+ New code'));
@@ -233,8 +240,9 @@ function header(model, handlers) {
     tools);
 }
 
-function segmented(label, values, current, names, choose) {
+function segmented(label, values, current, names, choose, caption = '') {
   return h('div', {class: 'map-segmented', role: 'group', 'aria-label': label, title: label},
+    caption ? h('span', {class: 'map-segmented-label', 'aria-hidden': 'true'}, caption) : null,
     values.map(value => h('button', {type: 'button', 'data-focus': `${label}:${value}`,
       'aria-pressed': String(value === current),
       onclick: () => { if (value !== current) choose(value); }}, names[value])));
@@ -244,7 +252,8 @@ function hint(model) {
   const text = prefs.view === 'grid'
     ? 'Click a code to read its passages. Drag a code onto another to nest it, or onto a code’s top or bottom '
       + 'edge to place it before or after; a category’s edge makes it a category.'
-    : `Area follows ${prefs.size === 'codes' || !model.total.get(ALL) ? 'the number of codes' : 'coded passages'}. `
+    : `Area follows ${prefs.size === 'codes' || !model.total.get(ALL) ? 'the number of codes' : 'coded passages'}`
+      + `${prefs.arrange === 'color' ? '; categories are framed by color, in the palette’s order' : ''}. `
       + 'Click a code to read its passages, or a branch to zoom in. '
       + 'Drag a code onto another to nest it, or onto All codes to make it a category.';
   return h('p', {class: 'map-hint'}, text);
@@ -461,6 +470,9 @@ function edgeZone(chip, event) {
 // Squarified (Bruls, Huizing & van Wijk): siblings heaviest first, laid in rows
 // along the shorter side, each row grown while it makes its tiles squarer.
 // A parent's own passages keep their share of its area, after its children.
+// Arranged by color, siblings of one color share a framed block, the blocks in
+// the palette's order (ColorBrewer's Paired: light then dark of each hue), and
+// the tiles in each block heaviest first.
 
 function squarify(entries, x, y, w, h) {
   const out = [];
@@ -512,34 +524,62 @@ function weightOf(id, model, byCodes) {
   return Math.max(model.total.get(id), UNUSED_WEIGHT);
 }
 
+// Siblings by color, each group heaviest first, the groups in palette order.
+function colorGroups(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const color = getOverviewEffectiveColor(entry.node.id);
+    if (!groups.has(color)) groups.set(color, []);
+    groups.get(color).push(entry);
+  }
+  return [...groups].sort(([a], [b]) => compareColors(a, b))
+    .map(([color, members]) => ({color, members, weight: members.reduce((sum, entry) => sum + entry.weight, 0)}));
+}
+
 // Tiles are laid out flat, parents before their children, so a child is drawn
 // above its parent and each tile takes its own pointer events.
-function layoutTreemap(model, width, height, byCodes) {
+function layoutTreemap(model, width, height, {byCodes, byColor}) {
   const tiles = [];
   const lay = (parentId, x, y, w, h, level) => {
     const children = model.kids.get(parentId);
-    const entries = children
+    let entries = children
       .map(node => ({node, weight: weightOf(node.id, model, byCodes)}))
       .sort((a, b) => b.weight - a.weight);
     // Passages coded on the parent itself, not refined into a child.
     const direct = parentId !== ALL && !byCodes ? model.own.get(parentId) : 0;
+    const groups = byColor ? colorGroups(entries) : [];
+    if (groups.length > 1) entries = groups;
     if (direct > 0) entries.push({node: null, weight: direct});
     for (const cell of squarify(entries, x, y, w, h)) {
+      if (cell.entry.members) {
+        const {color, members} = cell.entry;
+        tiles.push({group: color, ids: members.map(entry => entry.node.id),
+          x: cell.x, y: cell.y, w: cell.w, h: cell.h});
+        // The members keep their share of the area inside the frame.
+        for (const inner of squarify(members, cell.x + GROUP_PAD, cell.y + GROUP_PAD,
+          cell.w - 2 * GROUP_PAD, cell.h - 2 * GROUP_PAD)) {
+          placeCode(inner, level);
+        }
+        continue;
+      }
       if (!cell.entry.node) {
         tiles.push({direct: direct, parentId, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h});
         continue;
       }
-      const node = cell.entry.node;
-      const tile = {id: node.id, node, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h, open: false};
-      tiles.push(tile);
-      const count = model.kids.get(node.id).length;
-      if (!count) continue;
-      const inner = {x: cell.x + TILE_PAD, y: cell.y + TILE_HEADER, w: cell.w - 2 * TILE_PAD,
-        h: cell.h - TILE_HEADER - TILE_PAD};
-      if (inner.w >= 40 && inner.h >= 24 && inner.w * inner.h / count >= MIN_CHILD_AREA) {
-        tile.open = true;
-        lay(node.id, inner.x, inner.y, inner.w, inner.h, level + 1);
-      }
+      placeCode(cell, level);
+    }
+  };
+  const placeCode = (cell, level) => {
+    const node = cell.entry.node;
+    const tile = {id: node.id, node, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h, open: false};
+    tiles.push(tile);
+    const count = model.kids.get(node.id).length;
+    if (!count) return;
+    const inner = {x: cell.x + TILE_PAD, y: cell.y + TILE_HEADER, w: cell.w - 2 * TILE_PAD,
+      h: cell.h - TILE_HEADER - TILE_PAD};
+    if (inner.w >= 40 && inner.h >= 24 && inner.w * inner.h / count >= MIN_CHILD_AREA) {
+      tile.open = true;
+      lay(node.id, inner.x, inner.y, inner.w, inner.h, level + 1);
     }
   };
   lay(zoomId, 0, 0, width, height, 1);
@@ -562,8 +602,10 @@ function drawTreemap(container, model, options) {
   canvas.style.height = `${height}px`;
 
   const byCodes = prefs.size === 'codes' || model.total.get(ALL) === 0;
-  for (const tile of layoutTreemap(model, width, height, byCodes)) {
-    canvas.append(tile.node ? makeTile(tile, model, options) : directTile(tile));
+  const byColor = prefs.arrange === 'color';
+  for (const tile of layoutTreemap(model, width, height, {byCodes, byColor})) {
+    canvas.append(tile.node ? makeTile(tile, model, options)
+      : tile.group ? groupFrame(tile, visibleIds) : directTile(tile));
   }
   for (const tile of canvas.querySelectorAll('.map-tile')) {
     if (isDim(tile.dataset.codeId, visibleIds)) tile.classList.add('dim');
@@ -653,6 +695,14 @@ function makeTile(tile, model, options) {
   });
   attachDrag(element, element, id);
   attachDrop(element, id, () => 'inside', handlers);
+  return element;
+}
+
+function groupFrame(tile, visibleIds) {
+  const element = h('div', {class: 'map-group', 'aria-hidden': 'true', 'data-color': tile.group});
+  if (tile.ids.every(id => isDim(id, visibleIds))) element.classList.add('dim');
+  element.style.setProperty('--code-color', tile.group);
+  place(element, tile);
   return element;
 }
 

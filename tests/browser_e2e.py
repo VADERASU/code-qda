@@ -450,6 +450,19 @@ class E2E(unittest.TestCase):
         b.wait_for("document.querySelector('.map-hint').textContent.includes('number of codes')")
         self.assertEqual(b.js("JSON.parse(localStorage.getItem('code-qda.codebook-map')).size"), "codes")
 
+        # Largest first, Tools leads; by color, a frame per color in palette
+        # order, so Data loss (a palette red) leads Tools (a color outside it).
+        left = "{}.getBoundingClientRect().left".format
+        self.assertFalse(b.js("Boolean(document.querySelector('.map-group'))"))
+        self.assertLess(b.js(left(item('code-root1'))), b.js(left(item('loss'))))
+        choose("By color")
+        b.wait_for("document.querySelectorAll('.map-group').length === 2")
+        self.assertEqual(b.js("[...document.querySelectorAll('.map-group')].map(g => g.dataset.color).join()"),
+                         "#e31a1c,#1a73e8")
+        self.assertLess(b.js(left(item('loss'))), b.js(left(item('code-root1'))))
+        self.assertIn("framed by color", b.js("document.querySelector('.map-hint').textContent"))
+        self.assertEqual(b.js("JSON.parse(localStorage.getItem('code-qda.codebook-map')).arrange"), "color")
+
         # The grid: a card per category, its codes indented beneath.
         choose("Grid")
         b.wait_for("document.querySelectorAll('#codebook-map .map-card').length === 2")
@@ -504,6 +517,9 @@ class E2E(unittest.TestCase):
         b.wait_for(f"{item('code-root1')}?.classList.contains('map-tile')")
         self.assertTrue(b.js(f"{item('code-root1')}.classList.contains('dim')"))
         self.assertFalse(b.js(f"{item('loss')}.classList.contains('dim')"))
+        frame = "document.querySelector('.map-group[data-color=\"{}\"]').classList.contains('dim')".format
+        self.assertTrue(b.js(frame("#1a73e8")))
+        self.assertFalse(b.js(frame("#e31a1c")))
 
     def test_hosted_flow(self):
         b = self.browser

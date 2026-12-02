@@ -426,9 +426,10 @@ body {
 .map-tools > button:hover:not(:disabled), .map-empty button:hover,
 .map-segmented button:hover { border-color: #1a73e8; color: #1a65ad; }
 .map-tools > button:disabled { opacity: 0.45; cursor: default; }
-.map-segmented { display: flex; margin-right: 4px; }
+.map-segmented { display: flex; align-items: center; margin-right: 4px; }
+.map-segmented-label { margin-right: 5px; font-size: 11px; color: #777; }
 .map-segmented button { border-radius: 0; margin-left: -1px; }
-.map-segmented button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.map-segmented button:first-of-type { border-radius: 4px 0 0 4px; margin-left: 0; }
 .map-segmented button:last-child { border-radius: 0 4px 4px 0; }
 .map-segmented button[aria-pressed="true"] {
   position: relative; background: #e8f0fe; border-color: #8ab4f8; color: #174ea6; cursor: default;
@@ -440,7 +441,7 @@ body {
 .map-empty button { margin-top: 14px; font-size: 13px; padding: 5px 12px; }
 
 /* shared by both views */
-.map-item.dim { opacity: 0.3; }
+.map-item.dim, .map-group.dim { opacity: 0.3; }
 .map-item.dragged { opacity: 0.45; }
 .map-name {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -573,7 +574,12 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 #codebook-map.dragging .map-crumb { border: 1px dashed #8ab4f8; }
 #codebook-map.dragging .map-crumb.drop-inside { border: 1px solid #1a73e8; background: #eef5ff; }
 .map-treemap { position: relative; overflow: hidden; border-radius: 6px; background: #fff; }
-.map-tile, .map-direct { position: absolute; box-sizing: border-box; }
+.map-tile, .map-direct, .map-group { position: absolute; box-sizing: border-box; }
+/* A block of sibling categories sharing one color, when arranged by color. */
+.map-group {
+  border: 2px solid color-mix(in srgb, var(--code-color) 80%, #000); border-radius: 5px;
+  pointer-events: none;
+}
 .map-tile {
   border: 1px solid #fff; border-radius: 3px;
   background: color-mix(in srgb, var(--code-color) var(--tint), #fff);

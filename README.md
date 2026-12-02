@@ -89,7 +89,10 @@ and accepts requests from this computer only.
   - **Treemap** draws every code as a tile nested in its parent's, sized by
     coded passages or, with **Codes**, by the number of codes beneath it.
     Hatched tiles are unused, and **N direct** is the share coded with a
-    parent itself rather than one of its children. A branch too small to open
+    parent itself rather than one of its children. Tiles go **Largest first**,
+    or **By color**: the categories of each color share a framed block, the
+    blocks in the palette's ColorBrewer order (light then dark blue, green,
+    red, orange, purple, then yellow and brown). A branch too small to open
     shows **+N** for the codes inside; click it, or any branch's open ground,
     to zoom in, and use the trail above the map to zoom back out. Drag a tile
     onto another to nest it, or onto **All codes** in the trail to make it
