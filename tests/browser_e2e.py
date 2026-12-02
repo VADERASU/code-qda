@@ -597,6 +597,22 @@ class E2E(unittest.TestCase):
             {"name": "flickering", "direction": "horizontal-tb", "fits": True, "count": False, "open": True},
             {"name": "lighting check", "direction": "vertical-rl", "fits": True, "count": False, "open": True},
         ])
+        self.assertTrue(b.js("""['c4-2', 'c5-0'].every(id => {
+            const label = document.querySelector(`[data-code-id="${id}"] .map-label`);
+            const name = label.querySelector('.map-name');
+            const text = name.firstElementChild.firstChild;
+            const glyph = document.createRange();
+            glyph.setStart(text, 0);
+            glyph.setEnd(text, 1);
+            const first = glyph.getBoundingClientRect();
+            glyph.setStart(text, text.length - 1);
+            glyph.setEnd(text, text.length);
+            const last = glyph.getBoundingClientRect();
+            const bounds = label.getBoundingClientRect();
+            const button = name.getBoundingClientRect();
+            return first.top > last.bottom && Math.abs(button.left - bounds.left) < 0.5
+                && Math.abs(button.bottom - bounds.bottom) < 0.5;
+        })"""), "vertical names read from the bottom-left of their labels")
         self.assertTrue(b.js("""(() => {
             const rail = document.querySelector('[data-code-id="c5-0"] .map-label').getBoundingClientRect();
             const child = document.querySelector('.map-tile[data-code-id="c5-0-x"]').getBoundingClientRect();

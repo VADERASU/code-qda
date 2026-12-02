@@ -638,11 +638,12 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 }
 .map-label.break-words .map-name-text { overflow-wrap: anywhere; hyphens: auto; }
 .map-label.vertical {
-  inset: 1px 0; height: auto; justify-content: center; align-items: flex-start;
+  inset: 1px 0; height: auto; justify-content: flex-start; align-items: flex-end;
 }
 .map-label.vertical.rail { right: auto; width: 18px; }
 .map-label.vertical .map-name {
   flex: none; max-height: 100%; writing-mode: vertical-rl; text-orientation: sideways; text-align: start;
+  transform: rotate(180deg);
 }
 .map-tile.category > .map-label { font-weight: 600; }
 .map-tile .map-swatch { align-self: center; }
