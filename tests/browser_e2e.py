@@ -546,6 +546,55 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js("""(() => { const header = document.querySelector('.map-header');
             return header.scrollWidth <= header.clientWidth; })()"""))
 
+    def test_treemap_packs_children_before_direct_passages(self):
+        b = self.browser
+        b.call("Emulation.setDeviceMetricsOverride", width=1920, height=960, deviceScaleFactor=1, mobile=False)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        template = json.loads((md / "alpha.annot.json").read_text())[0]
+        specs = [("highlight", "Highlight", None, 84), ("perimeter", "clean the perimeter", "highlight", 2),
+                 ("moved", "the camera moved", "highlight", 1), ("calibration", "Calibration", None, 9),
+                 ("cameras", "calibrate the cameras", "calibration", 11),
+                 ("matrix", "Calibration Matrix", "calibration", 1), ("landmark", "landmark", "calibration", 1)]
+        codes = [{"id": code, "name": name, "parentId": parent, "order": i, "color": "#fb9a99"}
+                 for i, (code, name, parent, _) in enumerate(specs)]
+        annotations = [dict(template, id=f"ann-{code}-{i}", codeId=code)
+                       for code, _, _, count in specs for i in range(count)]
+        (md / "codes.json").write_text(json.dumps(codes), encoding="utf-8")
+        (md / "alpha.annot.json").write_text(json.dumps(annotations), encoding="utf-8")
+
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("Boolean(document.querySelector('.map-tile[data-code-id=\"calibration\"]'))")
+        for order in ("size", "color"):
+            b.js(f"""(() => {{ const select = document.querySelector('select[name="arrange"]');
+                select.value = {json.dumps(order)};
+                select.dispatchEvent(new Event('change', {{bubbles: true}})); }})()""")
+            for branch, child_count, direct_share in (("highlight", 2, 84 / 87), ("calibration", 3, 9 / 22)):
+                with self.subTest(order=order, branch=branch):
+                    b.js(f"document.querySelector('.map-tile[data-code-id=\"{branch}\"]').click()")
+                    result = b.js("""(() => {
+                        const canvas = document.querySelector('.map-treemap');
+                        const boxes = selector => [...canvas.querySelectorAll(selector)]
+                            .map(tile => tile.getBoundingClientRect());
+                        const children = boxes('.map-tile');
+                        const direct = boxes('.map-direct');
+                        const area = rect => rect.width * rect.height;
+                        return {count: children.length,
+                            directShare: direct.reduce((sum, rect) => sum + area(rect), 0)
+                                / area(canvas.getBoundingClientRect()),
+                            gap: direct.some(d => children.some(c =>
+                                (d.right <= c.left && d.top < c.bottom && c.top < d.bottom)
+                                || (d.bottom <= c.top && d.left < c.right && c.left < d.right))),
+                            worstAspect: Math.max(...children.map(c => Math.max(c.width / c.height, c.height / c.width)))};
+                    })()""")
+                    b.js("document.querySelector('.map-crumb').click()")
+                    self.assertEqual(result["count"], child_count)
+                    self.assertAlmostEqual(result["directShare"], direct_share, delta=0.002)
+                    self.assertFalse(result["gap"], "direct space belongs after the children")
+                    self.assertLess(result["worstAspect"], 3.1, "children should be compact")
+
     def test_treemap_keeps_small_codes_hoverable_beside_direct_passages(self):
         b = self.browser
         b.call("Emulation.setDeviceMetricsOverride", width=1024, height=700, deviceScaleFactor=1, mobile=False)

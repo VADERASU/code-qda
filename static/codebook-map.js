@@ -495,7 +495,7 @@ function edgeZone(chip, event) {
 // --- treemap -------------------------------------------------------------------
 // Squarified (Bruls, Huizing & van Wijk): siblings heaviest first, laid in rows
 // along the shorter side, each row grown while it makes its tiles squarer.
-// A parent's own passages are included by weight, alongside its children.
+// A parent's own passages keep their weighted area at the right or bottom.
 // Arranged by color, siblings of one color share a framed block, the blocks in
 // the palette's order (ColorBrewer's Paired: light then dark of each hue), and
 // the tiles in each block heaviest first.
@@ -576,43 +576,53 @@ function splitByWeight(entries, x, y, w, h) {
 }
 
 function hoverShortfall(cells) {
-  return cells.reduce((sum, {entry, w, h}) => {
-    if (!entry.node && !entry.members) return sum; // direct passages are background, not a code target
+  return cells.reduce((sum, {w, h}) => {
     const target = Math.min(HOVER_SIDE, Math.sqrt(w * h));
     return sum + Math.max(0, target - Math.min(w, h)) ** 2;
   }, 0);
 }
 
-function packTiles(entries, x, y, w, h, direct) {
-  let cells = squarify(entries, x, y, w, h);
-  let shortfall = hoverShortfall(cells);
-  if (shortfall === 0) return cells;
-  if (entries.length > 2) {
-    const split = splitByWeight(entries, x, y, w, h);
-    const splitShortfall = hoverShortfall(split);
-    if (splitShortfall < shortfall) {
-      cells = split;
-      shortfall = splitShortfall;
+function worstAspect(cells) {
+  return cells.reduce((worst, {w, h}) => Math.max(worst, w / h, h / w), 1);
+}
+
+function packTiles(entries, x, y, w, h) {
+  const cells = squarify(entries, x, y, w, h);
+  const shortfall = hoverShortfall(cells);
+  if (shortfall === 0 || entries.length <= 2) return cells;
+  const split = splitByWeight(entries, x, y, w, h);
+  return hoverShortfall(split) < shortfall ? split : cells;
+}
+
+function packWithDirect(entries, x, y, w, h, direct) {
+  if (w <= 0 || h <= 0) return [];
+  const childWeight = entries.reduce((sum, entry) => sum + entry.weight, 0);
+  const fraction = childWeight / (childWeight + direct.weight);
+
+  // Reserve a right or bottom strip for direct passages. If that would leave
+  // the children in a thin strip of their own, try the same area as a square.
+  let width = w >= h ? w * fraction : w;
+  let height = w >= h ? h : h * fraction;
+  let cells = packTiles(entries, x, y, width, height);
+  const side = Math.sqrt(w * h * fraction);
+  if (side < Math.min(w, h)) {
+    const compact = packTiles(entries, x, y, side, side);
+    const shortfall = hoverShortfall(cells);
+    const compactShortfall = hoverShortfall(compact);
+    if (compactShortfall < shortfall || (compactShortfall === shortfall
+        && worstAspect(compact) < worstAspect(cells))) {
+      width = side;
+      height = side;
+      cells = compact;
     }
   }
-  if (!direct || shortfall === 0 || entries.length === 1) return cells;
-
-  // Keep the children's area proportional while letting the parent's own
-  // passages fill the space around them. A single child can then be a square.
-  const children = entries.filter(entry => entry !== direct);
-  const childWeight = children.reduce((sum, entry) => sum + entry.weight, 0);
-  const area = w * h * (childWeight / (childWeight + direct.weight));
-  const width = Math.min(w, Math.max(area / h, Math.sqrt(area)));
-  const height = Math.min(h, area / width);
-  const compact = packTiles(children, x, y, width, height);
-  if (hoverShortfall(compact) >= shortfall) return cells;
 
   const background = [
     {x: x + width, y, w: w - width, h},
     {x, y: y + height, w: width, h: h - height},
   ].filter(part => part.w > 0 && part.h > 0);
   const label = background.find(part => part.w >= DIRECT_LABEL_WIDTH && part.h >= DIRECT_LABEL_HEIGHT);
-  return [...compact, ...background.map(part => ({...part, entry: direct, showDirectLabel: part === label}))];
+  return [...cells, ...background.map(part => ({...part, entry: direct, showDirectLabel: part === label}))];
 }
 
 function weightOf(id, model, byCodes) {
@@ -624,7 +634,6 @@ function weightOf(id, model, byCodes) {
 function colorGroups(entries) {
   const groups = new Map();
   for (const entry of entries) {
-    if (!entry.node) continue;
     const color = getOverviewEffectiveColor(entry.node.id);
     if (!groups.has(color)) groups.set(color, []);
     groups.get(color).push(entry);
@@ -643,12 +652,11 @@ function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
     // Passages coded on the parent itself, not refined into a child.
     const direct = parentId !== ALL && !byCodes ? model.own.get(parentId) : 0;
     const directEntry = direct > 0 ? {node: null, weight: direct} : null;
-    if (directEntry) entries.push(directEntry);
     entries.sort((a, b) => b.weight - a.weight);
     const groups = byColor ? colorGroups(entries) : [];
-    if (groups.length > 1 && directEntry) groups.push(directEntry);
     const ordered = groups.length > 1 ? groups : entries;
-    for (const cell of packTiles(ordered, x, y, w, h, directEntry)) {
+    const cells = directEntry ? packWithDirect(ordered, x, y, w, h, directEntry) : packTiles(ordered, x, y, w, h);
+    for (const cell of cells) {
       if (cell.entry.members) {
         const {color, members} = cell.entry;
         tiles.push({group: color, ids: members.map(entry => entry.node.id),
