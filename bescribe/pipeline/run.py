@@ -64,21 +64,25 @@ def main():
                            env=env, check=True)
 
         if not reused:
-            wav = src.with_suffix(".wav")
-            stages = [(ROOT / ".venv-asr/bin/python", "second_opinion.py", wav, ".parakeet.json"),
-                      (env["WX_PYTHON"], "realign.py", src, ".realigned.json")]
+            alt = src.with_suffix(".parakeet.json")
+            # Cached intermediate results need no model environment.
             if args.no_second_opinion:
                 print("  Skipping the second transcription for comparison.", flush=True)
-                stages = stages[1:]
-            for interpreter, script, input_path, suffix in stages:
-                # Cached intermediate results need no model environment.
-                if not src.with_suffix(suffix).exists():
-                    print("  Running the second transcription for comparison..."
-                          if script == "second_opinion.py"
-                          else "  Refining word timings...", flush=True)
-                    subprocess.run([str(interpreter), str(PIPELINE / script),
-                                    str(input_path), "--install-dir", str(args.install)],
-                                   env=env, check=True)
+            elif not alt.exists():
+                print("  Running the second transcription for comparison...", flush=True)
+                subprocess.run([str(ROOT / ".venv-asr/bin/python"),
+                                str(PIPELINE / "second_opinion.py"), str(src.with_suffix(".wav")),
+                                "--install-dir", str(args.install)], env=env, check=True)
+            # realign.py re-times words between points where the two models
+            # agree, so it cannot run without the second transcription. Without
+            # one, build_tx.py uses Whisper's own word timings unchanged.
+            if not alt.exists():
+                print("  Keeping Whisper's word timings: refining them needs the second "
+                      "transcription.", flush=True)
+            elif not src.with_suffix(".realigned.json").exists():
+                print("  Refining word timings...", flush=True)
+                subprocess.run([str(env["WX_PYTHON"]), str(PIPELINE / "realign.py"), str(src),
+                                "--install-dir", str(args.install)], env=env, check=True)
             print("  Building and installing the transcript...", flush=True)
             subprocess.run([sys.executable, str(PIPELINE / "build_tx.py"),
                             str(src), "--install", str(args.install)], env=env, check=True)
