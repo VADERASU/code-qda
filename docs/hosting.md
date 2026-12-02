@@ -311,12 +311,13 @@ missing. The server log also says so at startup.
 
    The server reads it when each job starts, so you don't need to restart.
    It is passed to the pipeline in the environment, never on a command line.
-3. **Optional: the comparison transcription.** If
-   `bescribe/pipeline/second_opinion.py` is present (it is Git-ignored and
-   supplied separately), each job also runs a second model, and its
-   disagreements drive the **Needs review** queue. Without it, jobs skip that
-   stage and the queue ranks segments on Whisper's own confidence alone. Each
-   job records which way it ran.
+3. **Optional: the comparison transcription.** If its environment is
+   installed (`make install-asr`), each job also runs a second model,
+   Parakeet, through `bescribe/pipeline/second_opinion.py`. Its
+   disagreements drive the **Needs review** queue, and the words the two
+   models agree on anchor the word-timing refinement. Without it, jobs skip
+   both: the queue ranks segments on Whisper's own confidence alone, and word
+   timings stay as Whisper aligned them. Each job records which way it ran.
 
 ### How jobs run
 

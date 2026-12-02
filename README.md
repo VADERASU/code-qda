@@ -278,10 +278,10 @@ and **WhisperX** elsewhere (CUDA when available, CPU otherwise). MLX uses the
 Apple GPU for transcription and runs alignment and speaker diarization on
 the CPU.
 
-For a new recording, the comparison stage needs
-`bescribe/pipeline/second_opinion.py` or a cached `.16k.parakeet.json` for that
-recording. The script is Git-ignored, so you need to supply it separately
-for a fresh run.
+The comparison stage (`bescribe/pipeline/second_opinion.py`) runs a second
+model, Parakeet, in the `.venv-asr` environment that `make install-asr` builds.
+Its first run downloads the model, a few GB, from Hugging Face. A cached
+`.16k.parakeet.json` for a recording is reused instead.
 
 Follow the pipeline setup to install the environments and configure model access
 and the Hugging Face token. Put recordings in `bescribe/data/audio/` and use a

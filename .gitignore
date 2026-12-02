@@ -10,7 +10,6 @@ bescribe/data/
 __pycache__/
 *.py[codz]
 *$py.class
-bescribe/pipeline/second_opinion.py
 # C extensions
 *.so
 
@@ -229,8 +228,6 @@ md/audio/
 # Pipeline environments built by `make install`. Several GB; rebuildable.
 .venv-wx/
 .venv-asr/
-bescribe/pipeline/second_opinion.py
-bescribe/pipeline/second_opinion.py
 analysis/report.html
 analysis/reporttest.html
 
