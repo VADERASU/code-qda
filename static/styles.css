@@ -402,6 +402,143 @@ body {
 /* overview instance list */
 .code-label.ov-selected { background: #e8f0fe; border-radius: 4px; }
 .instance-list { max-width: 720px; margin: 0; }
+.instance-list-back {
+  border: none; background: none; padding: 0; margin-bottom: 0.9rem;
+  font: inherit; font-size: 12px; color: #1a65ad; cursor: pointer;
+}
+.instance-list-back:hover { text-decoration: underline; }
+
+/* codebook map: the main pane while no transcript is open */
+#codebook-map { padding: 0 0.75rem 3rem; }
+.map-header {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+  margin-bottom: 4px;
+}
+.map-header h2 { font-size: 18px; font-weight: 600; color: #222; }
+.map-summary { margin-top: 3px; font-size: 13px; color: #666; }
+.map-unused-key { border: 1px dashed #aaa; border-radius: 4px; padding: 0 5px; }
+.map-tools { display: flex; gap: 6px; flex-shrink: 0; }
+.map-tools button, .map-empty button {
+  border: 1px solid #d6dbe1; border-radius: 4px; background: #fff; color: #333;
+  font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer;
+}
+.map-tools button:hover:not(:disabled), .map-empty button:hover { border-color: #1a73e8; color: #1a65ad; }
+.map-tools button:disabled { opacity: 0.45; cursor: default; }
+.map-hint { max-width: 980px; margin: 6px 0 26px; font-size: 12px; color: #777; }
+.map-message { margin-top: 20vh; text-align: center; color: #666; font-size: 15px; }
+.map-empty { max-width: 420px; margin: 18vh auto 0; text-align: center; color: #555; line-height: 1.5; }
+.map-empty h2 { font-size: 17px; font-weight: 600; color: #222; margin-bottom: 6px; }
+.map-empty button { margin-top: 14px; font-size: 13px; padding: 5px 12px; }
+
+.map-canvas { position: relative; }
+.map-links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.map-links path { fill: none; stroke-opacity: 0.5; stroke-linecap: round; }
+.map-links path.unused { stroke-dasharray: 2 4; stroke-opacity: 0.6; }
+.map-links path.dim { stroke-opacity: 0.12; }
+.map-item {
+  position: absolute; height: 30px;
+  display: flex; align-items: center; gap: 5px; white-space: nowrap;
+}
+.map-item:hover, .map-item:focus-within { z-index: 2; }
+.map-item.dim { opacity: 0.3; }
+.map-item.dragged { opacity: 0.45; }
+.map-node {
+  position: relative;
+  display: flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 8px 0 10px;
+  border: 1px solid #dcdfe3; border-radius: 6px;
+  background: #fff; color: #222; font-size: 12.5px;
+  box-shadow: inset 3px 0 0 var(--code-color);
+  outline: 2px solid transparent; outline-offset: 2px;
+  cursor: grab;
+}
+.map-node.category {
+  height: 26px; padding-left: 8px;
+  font-size: 13px; font-weight: 600;
+  background: color-mix(in srgb, var(--code-color) 16%, #fff);
+  border-color: color-mix(in srgb, var(--code-color) 55%, #fff);
+  box-shadow: none;
+}
+.map-node.root {
+  height: 28px; padding: 0 10px;
+  font-size: 13px; font-weight: 600;
+  background: #2f343b; border-color: #2f343b; color: #fff;
+  box-shadow: none; cursor: default;
+}
+.map-node.root .map-count { color: #c5cad1; }
+.map-node.unused { border-style: dashed; border-color: #b9bec5; background: #fafafa; color: #6b7178; }
+.map-node.category.unused { background: color-mix(in srgb, var(--code-color) 7%, #fafafa); }
+.map-name {
+  max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: none; background: none; padding: 0;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; }
+.map-name mark { background: #fff1b8; color: inherit; border-radius: 2px; }
+.map-node.root .map-name { cursor: default; }
+.map-count { font-size: 11px; font-weight: 400; color: #80868d; font-variant-numeric: tabular-nums; }
+.map-swatch {
+  width: 10px; height: 10px; flex-shrink: 0;
+  border: none; border-radius: 2px; padding: 0;
+  background: var(--code-color); cursor: pointer;
+}
+.map-swatch:hover { outline: 2px solid #555; outline-offset: 1px; }
+.map-rename {
+  min-width: 0; padding: 1px 4px;
+  border: 1px solid #c9d8f5; border-radius: 3px;
+  font: inherit; color: #222; background: #fff;
+}
+.map-rename:focus { outline: none; border-color: #1a73e8; box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.12); }
+.map-toggle {
+  min-width: 16px; height: 16px; padding: 0 4px;
+  display: flex; align-items: center; justify-content: center;
+  border: 1.5px solid color-mix(in srgb, var(--code-color) 70%, #666);
+  border-radius: 8px; background: #fff; color: #444;
+  font: inherit; font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.map-toggle.folded {
+  height: 18px; border-radius: 9px; padding: 0 6px;
+  background: color-mix(in srgb, var(--code-color) 28%, #fff); color: #222; font-weight: 600;
+}
+.map-toggle:hover:not(:disabled) { border-color: #1a73e8; color: #1a65ad; }
+.map-toggle:disabled { cursor: default; opacity: 0.6; }
+/* Actions float above the code, so a pointer passing by does not resize the
+   chip or summon them; they appear once it rests, or at once on focus. */
+.map-actions {
+  position: absolute; left: 4px; bottom: calc(100% - 2px);
+  display: flex; gap: 1px; padding: 2px;
+  background: #fff; border: 1px solid #d6dbe1; border-radius: 5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  visibility: hidden; opacity: 0;
+  transition: opacity 0.1s, visibility 0s 0.1s;
+}
+.map-node:hover .map-actions {
+  visibility: visible; opacity: 1;
+  transition: opacity 0.12s 0.35s, visibility 0s 0.35s;
+}
+.map-node:focus-within .map-actions { visibility: visible; opacity: 1; transition: none; }
+#codebook-map.dragging .map-actions { display: none; }
+.map-actions button {
+  border: none; background: none; border-radius: 3px; padding: 1px 6px;
+  font: inherit; font-size: 11px; font-weight: 400; color: #555; cursor: pointer;
+}
+.map-actions button:hover, .map-actions button:focus-visible { background: #eef3fb; color: #1a65ad; }
+.map-actions button.delete:hover, .map-actions button.delete:focus-visible { background: #fdecea; color: #c5221f; }
+.map-node.drop-inside { outline-color: #1a73e8; background: #eef5ff; }
+.map-node.drop-before::before, .map-node.drop-after::after {
+  content: ''; position: absolute; left: -4px; right: -4px; height: 3px;
+  border-radius: 2px; background: #1a73e8;
+}
+.map-node.drop-before::before { top: -5px; }
+.map-node.drop-after::after { bottom: -5px; }
+#codebook-map.dragging .map-node.root { outline: 2px dashed #8ab4f8; }
+#codebook-map.dragging .map-node.root.drop-inside { outline: 2px solid #1a73e8; }
+.map-node.flash { animation: map-flash 1.8s ease-out; }
+@keyframes map-flash {
+  0%, 45% { outline-color: #1a73e8; }
+  100% { outline-color: transparent; }
+}
 .instance-list-header {
   font-size: 15px; font-weight: 600; color: #333;
   margin-bottom: 1.25rem;
@@ -480,6 +617,8 @@ body {
   100% { opacity: 0; }
 }
 #empty-state { text-align: center; color: #666; margin-top: 20vh; font-size: 15px; }
+/* Nothing to say (the codebook map is showing): take no room. */
+#empty-state:has(#open-status:empty):has(#retry-open[hidden]) { display: none; }
 #text-display {
   max-width: min(68ch, 800px);
   margin: 0;

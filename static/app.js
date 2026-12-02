@@ -7,6 +7,7 @@ import {initUpload} from './upload.js';
 import {initRecordings, loadRecordings} from './recordings.js';
 import {toTop} from './place.js';
 import {closeVerify, initVerify, isVerifying, openVerify} from './verify.js';
+import {revealInCodebookMap} from './codebook-map.js';
 import {
   compareColors,
   compareNodes,
@@ -35,6 +36,7 @@ import {
   markOffsets,
   openColorPicker,
   readingOffset,
+  refreshCodebookMap,
   renderFiles,
   renderOverviewInstances,
   renderSidebar,
@@ -232,6 +234,19 @@ function reportLoadError(error) {
   showSaveStatus(disconnected ? 'This transcript is unavailable offline' : 'could not load transcript', true, true);
 }
 
+// The first sight of the codebook shows only its categories, so a large one
+// does not open as a wall of codes. Later loads keep the reader's own folding;
+// codes added since arrive open.
+let codesFolded = false;
+
+function foldCodesOnce(tree) {
+  if (codesFolded || tree.length === 0) return;
+  codesFolded = true;
+  tree.forEach(node => {
+    if (node.parentId !== null) state.collapsed.add(node.parentId);
+  });
+}
+
 async function loadOverview() {
   if (disconnected) return;
   const overviewData = await apiRead('/api/codes-overview');
@@ -244,6 +259,8 @@ async function loadOverview() {
   );
   state.overviewById = new Map(state.overviewCodeTree.map(node => [node.id, node]));
   state.overviewLoaded = true;
+  state.overviewFailed = false;
+  foldCodesOnce(state.overviewCodeTree);
   if (!state.currentFile || !state.renamingCodeId) {
     renderSidebar(sidebarHandlers);
   }
@@ -300,6 +317,7 @@ async function loadFile(name, {resume = true, updateUrl = true} = {}) {
   syncedCodeTree = offline?.record.pending?.codeTreeBase ?? structuredClone(normalized.codeTree);
   treeLoads += 1;
   state.collapsed = new Set([...state.collapsed].filter(codeId => getCodeById(codeId)));
+  foldCodesOnce(state.codeTree);
 
   loadedCoding = offline && {
     name,
@@ -357,15 +375,22 @@ async function restoreFromUrl() {
     }
   } else {
     closeTranscript();
-    setOpenStatus('No transcript open');
+    setOpenStatus(noTranscriptStatus());
     await refreshProject();
   }
+}
+
+// With no transcript open the codebook map fills the main pane, and needs no
+// caption. Offline, before the codebook has ever loaded, there is no map.
+function noTranscriptStatus() {
+  return disconnected && !state.overviewLoaded ? 'No transcript open' : '';
 }
 
 function setOpenStatus(message, retry) {
   openStatus.textContent = message;
   retryOpen.hidden = !retry;
   retryOpen.onclick = retry || null;
+  refreshCodebookMap();
 }
 
 function closeTranscript() {
@@ -397,6 +422,10 @@ async function refreshProject(files = loadFiles()) {
   const overview = disconnected ? files.then(loadOverview) : loadOverview();
   const results = await Promise.allSettled([files, overview]);
   retryProject.hidden = results.every(result => result.status === 'fulfilled');
+  if (results[1].status === 'rejected' && !state.overviewLoaded) {
+    state.overviewFailed = true;
+    refreshCodebookMap();
+  }
 }
 
 retryProject.onclick = () => refreshProject();
@@ -450,12 +479,13 @@ async function renderOverviewInstancesFor(codeId) {
   if (state.currentOverviewCode !== codeId) {
     return; // selection changed while fetching
   }
-  renderOverviewInstances(codeId, instances, onOverviewInstanceClick);
+  renderOverviewInstances(codeId, instances, onOverviewInstanceClick, () => showOverviewInstances(codeId));
 }
 
 async function showOverviewInstances(codeId) {
   if (state.currentOverviewCode === codeId) {
     state.currentOverviewCode = null;
+    revealInCodebookMap(codeId);
     clearOverview();
     renderSidebar(sidebarHandlers);
     return;
@@ -1197,7 +1227,7 @@ export async function start() {
     if (name.endsWith('.16k.md')) await files.catch(() => {});
     if (fileLoad === 0) await restoreFromUrl();
   } else {
-    setOpenStatus('No transcript open');
+    setOpenStatus(noTranscriptStatus());
   }
   await sidebar;
   offlineCoding?.sync();

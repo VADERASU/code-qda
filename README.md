@@ -55,7 +55,9 @@ and accepts requests from this computer only.
 - **Click a code** in the sidebar to jump to its first instance. Hover an
   instance and click **×** to remove it.
 - **Collapse all codes** beside the Codes heading closes the open branches.
-  Click the same button to expand them again.
+  Click the same button to expand them again. The sidebar first opens with
+  every branch closed, showing only the top-level codes; later saves and
+  reloads of the codebook keep whatever you have opened.
 - **Edit codes** from either the overview or a transcript: hover a code and
   click **edit** to rename it, or click a root's color block to recolor it.
   **×** deletes a code and its children only when none are used in any transcript.
@@ -81,7 +83,18 @@ and accepts requests from this computer only.
   adjustments.
 - **The overview** shows code counts across the project. Open the project URL
   without `?file=...` to see it. Click a code to browse its instances in
-  context, then click a card to jump to that passage.
+  context, then click a card to jump to that passage. **← Codebook** returns.
+- **The codebook map** fills the main pane in the overview. It draws the
+  codebook as a tree from **All codes** through each top-level code to its
+  children, with each code's passage count. Line weight follows how much was
+  coded down a branch, and dashed codes are unused. It first opens folded to
+  fit the screen; **+N** beside a code shows the N codes folded under it, and
+  **−** folds them away. Click a code to browse its instances. Drag a code onto
+  another to nest it, onto a code's top or bottom edge to place it before or
+  after, or onto **All codes** to make it top-level; codes also drag between
+  the map and the sidebar. Rest the pointer on a code (or focus it) for
+  **rename**, **+ child** and, for unused codes, **delete**; **F2** renames
+  the focused code. Searching the sidebar dims the map's other codes.
 - **+ beside a code's edit button** adds a child beneath that code, at any
   nesting level. The **+** in the Codes heading adds a top-level code.
   Child codes inherit their parent's color. Codes appear even before they

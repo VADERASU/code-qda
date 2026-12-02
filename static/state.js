@@ -7,6 +7,7 @@ export const state = {
   codeTree: [],
   overviewCountsById: new Map(),
   overviewLoaded: false,
+  overviewFailed: false,
   overviewCodeTree: [],
   overviewById: new Map(),
   currentOverviewCode: null,

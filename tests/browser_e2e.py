@@ -356,6 +356,102 @@ class E2E(unittest.TestCase):
         self.assertGreater(b.js("document.getElementById('main').scrollTop"), 0)
         self.assertLess(abs(offset), 120, "the farthest coding sits at the top of the pane")
 
+    def test_codebook_map(self):
+        """With no transcript open, the sidebar opens folded and the main pane
+        draws the codebook, which can be reshaped there and saves to codes.json."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        (md / "codes.json").write_text(json.dumps([
+            {"id": "code-root1", "name": "Tools", "parentId": None, "order": 0, "color": "#1a73e8"},
+            {"id": "sheet", "name": "Spreadsheet", "parentId": "code-root1", "order": 0},
+            {"id": "formulas", "name": "Formulas", "parentId": "sheet", "order": 0},
+            {"id": "notebook", "name": "Notebook", "parentId": "code-root1", "order": 1},
+            {"id": "loss", "name": "Data loss", "parentId": None, "order": 1, "color": "#e31a1c"},
+        ]), encoding="utf-8")
+        annotations = json.loads((md / "alpha.annot.json").read_text())
+        annotations.append(dict(annotations[0], id="ann-2", codeId="formulas"))
+        (md / "alpha.annot.json").write_text(json.dumps(annotations))
+
+        def codes():
+            return {node["id"]: node for node in json.loads((md / "codes.json").read_text())}
+
+        def wait_saved(check):
+            for _ in range(40):
+                if check(codes()):
+                    return
+                b.drain(0.2)
+            self.fail(f"codes.json never changed as expected: {codes()}")
+
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("document.querySelectorAll('#codebook-map .map-item').length === 6")
+        self.assertEqual(b.js("getComputedStyle(document.getElementById('empty-state')).display"), "none")
+        self.assertIn("5 codes in 2 categories · 2 coded passages · 2 unused",
+                      b.js("document.querySelector('.map-summary').textContent"))
+        # The sidebar shows the categories alone; the map, small enough, shows everything.
+        self.assertFalse(b.js("Boolean(document.querySelector('#code-list [data-code-id=\"sheet\"]'))"))
+        self.assertEqual(b.js("document.querySelector('#code-list .tree-toggle').textContent"), "▸")
+        item = "document.querySelector('.map-item[data-code-id=\"{}\"]')".format
+        b.js(f"{item('sheet')}.querySelector('.map-toggle').click()")
+        self.assertFalse(b.js(f"Boolean({item('formulas')})"))
+        self.assertEqual(b.js(f"{item('sheet')}.querySelector('.map-toggle').textContent"), "+1")
+        b.js(f"{item('sheet')}.querySelector('.map-toggle').click()")
+        self.assertTrue(b.js(f"Boolean({item('formulas')})"))
+        # Only codes unused everywhere, subtree included, offer deletion.
+        self.assertTrue(b.js(f"Boolean({item('notebook')}.querySelector('.map-actions .delete'))"))
+        self.assertFalse(b.js(f"Boolean({item('code-root1')}.querySelector('.map-actions .delete'))"))
+
+        b.js("""window.dragCode = (from, to, where) => {
+            const chip = id => document.querySelector(`.map-item[data-code-id="${id}"] .map-node`);
+            const source = chip(from), target = chip(to), dataTransfer = new DataTransfer();
+            source.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer}));
+            const r = target.getBoundingClientRect();
+            const y = where === 'before' ? r.top + 2 : where === 'after' ? r.bottom - 2 : r.top + r.height / 2;
+            const at = {bubbles: true, cancelable: true, dataTransfer, clientX: r.left + 8, clientY: y};
+            const accepted = !target.dispatchEvent(new DragEvent('dragover', at));
+            target.dispatchEvent(new DragEvent('drop', at));
+            source.dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer}));
+            return accepted;
+        }""")
+        self.assertFalse(b.js("dragCode('code-root1', 'formulas', 'inside')"), "not into its own subtree")
+        self.assertTrue(b.js("dragCode('notebook', 'sheet', 'inside')"))
+        wait_saved(lambda c: c["notebook"]["parentId"] == "sheet")
+        b.wait_for(f"{item('notebook')}?.offsetLeft > {item('sheet')}.offsetLeft")
+        self.assertTrue(b.js("dragCode('formulas', '', 'inside')"))   # onto All codes
+        wait_saved(lambda c: c["formulas"]["parentId"] is None)
+        b.wait_for("document.querySelectorAll('.map-node.category').length === 3")
+        roots = "[...document.querySelectorAll('.map-node.category')].map(n => n.parentElement.dataset.codeId).join()"
+        before = b.js(roots)
+        self.assertTrue(before.startswith("loss,code-root1"), before)
+        self.assertTrue(b.js("dragCode('loss', 'code-root1', 'after')"))
+        b.wait_for(f"{roots}.startsWith('code-root1,loss')")
+        self.assertTrue(codes()["loss"].get("manualOrder"))
+
+        # A code's passages replace the map, and lead back to it.
+        b.js(f"{item('code-root1')}.querySelector('.map-name').click()")
+        b.wait_for("document.querySelectorAll('.instance-card').length === 1")
+        self.assertTrue(b.js("document.getElementById('codebook-map').hidden"))
+        b.js("document.querySelector('.instance-list-back').click()")
+        b.wait_for(f"!document.getElementById('codebook-map').hidden && {item('code-root1')}"
+                   ".querySelector('.map-node').classList.contains('flash')")
+        self.assertEqual(b.js("document.getElementById('text-display').textContent"), "")
+
+        # F2 renames in place.
+        b.js(f"""{item('code-root1')}.querySelector('.map-name')
+            .dispatchEvent(new KeyboardEvent('keydown', {{key: 'F2', bubbles: true}}))""")
+        self.assertEqual(b.js("document.activeElement.className"), "map-rename")
+        b.js("""(() => { const input = document.activeElement; input.value = 'Tooling';
+            input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); })()""")
+        wait_saved(lambda c: c["code-root1"]["name"] == "Tooling")
+        b.wait_for(f"{item('code-root1')}.querySelector('.map-name').textContent === 'Tooling'")
+
+        # Searching the sidebar dims the rest of the map.
+        b.js("""(() => { const search = document.getElementById('code-search'); search.value = 'loss';
+            search.dispatchEvent(new Event('input')); })()""")
+        self.assertTrue(b.js(f"{item('code-root1')}.classList.contains('dim')"))
+        self.assertFalse(b.js(f"{item('loss')}.classList.contains('dim')"))
+
     def test_hosted_flow(self):
         b = self.browser
         env = support.hosted_setup(self)

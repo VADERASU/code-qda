@@ -3,6 +3,7 @@ import {searchCodes} from './code-search.js';
 import {createAnnotationResizer} from './annotation-resize.js';
 import {createAnnotationInspector} from './annotation-inspector.js';
 import {lineRects} from './text-geometry.js';
+import {renderCodebookMap} from './codebook-map.js';
 import {
   PALETTE,
   state,
@@ -24,6 +25,8 @@ const dom = {
   collapseCodesButton: document.getElementById('collapse-codes-btn'),
   saveStatus: document.getElementById('save-status'),
   emptyState: document.getElementById('empty-state'),
+  openStatus: document.getElementById('open-status'),
+  codebookMap: document.getElementById('codebook-map'),
   textDisplay: document.getElementById('text-display'),
   popover: document.getElementById('popover'),
   codeInput: document.getElementById('code-input'),
@@ -1160,9 +1163,34 @@ function sidebarSearch(tree, query) {
   return {visibleIds, nameHighlights};
 }
 
+function codeSearchResults(tree) {
+  const query = dom.codeSearch.value.trim().toLowerCase();
+  return query ? sidebarSearch(tree, query) : {visibleIds: null, nameHighlights: new Map()};
+}
+
+let lastSidebarHandlers = null;
+
+// The codebook map fills the main pane while nothing else does: no
+// transcript, no code's passages, and no status (loading, or an error).
+function syncCodebookMap(handlers, search) {
+  const show = state.currentFile === null && state.currentOverviewCode === null
+    && !dom.openStatus.textContent;
+  dom.codebookMap.hidden = !show;
+  if (show) renderCodebookMap(dom.codebookMap, {handlers, ...search});
+}
+
+export function refreshCodebookMap() {
+  if (lastSidebarHandlers) {
+    syncCodebookMap(lastSidebarHandlers, codeSearchResults(state.overviewCodeTree));
+  }
+}
+
 export function renderSidebar(handlers) {
+  lastSidebarHandlers = handlers;
   dom.pruneButton.hidden = state.currentFile !== null;
   const tree = state.currentFile === null ? state.overviewCodeTree : state.codeTree;
+  const search = codeSearchResults(tree);
+  syncCodebookMap(handlers, search);
   const branchIds = new Set(tree.filter(node => node.parentId !== null).map(node => node.parentId));
   const expand = !dom.codeSearch.value.trim() && branchIds.size > 0
     && [...branchIds].every(id => state.collapsed.has(id));
@@ -1172,7 +1200,7 @@ export function renderSidebar(handlers) {
   dom.collapseCodesButton.setAttribute('aria-label', toggleLabel);
   dom.collapseCodesButton.disabled = branchIds.size === 0;
   if (state.currentFile === null && state.overviewCodeTree.length === 0) {
-    dom.codeList.innerHTML = '<div style="color:#aaa;font-size:12px">No codes found.<br>Add or open md/*.codes.json data.</div>';
+    dom.codeList.innerHTML = '<div style="color:#aaa;font-size:12px">No codes yet.</div>';
     return;
   }
 
@@ -1182,9 +1210,7 @@ export function renderSidebar(handlers) {
   }
 
   dom.codeList.innerHTML = '';
-  const query = dom.codeSearch.value.trim().toLowerCase();
-  const {visibleIds, nameHighlights} = query ? sidebarSearch(tree, query)
-    : {visibleIds: null, nameHighlights: new Map()};
+  const {visibleIds, nameHighlights} = search;
   if (visibleIds && visibleIds.size === 0) {
     const message = document.createElement('div');
     message.className = 'code-search-empty';
@@ -1301,11 +1327,13 @@ export function renderSidebar(handlers) {
 
 export function showMainContent() {
   dom.emptyState.hidden = true;
+  dom.codebookMap.hidden = true;
 }
 
 export function showOverviewLoading() {
   cancelAnnotationResize();
   dom.emptyState.hidden = true;
+  dom.codebookMap.hidden = true;
   dom.textDisplay.innerHTML = '<div class="instance-list"><p style="color:#aaa;font-size:13px">Loading…</p></div>';
 }
 
@@ -1313,15 +1341,24 @@ export function clearOverview() {
   cancelAnnotationResize();
   dom.textDisplay.innerHTML = '';
   dom.emptyState.hidden = false;
+  refreshCodebookMap();
 }
 
-export function renderOverviewInstances(codeId, instances, onInstanceClick) {
+export function renderOverviewInstances(codeId, instances, onInstanceClick, onBack) {
   dom.emptyState.hidden = true;
+  dom.codebookMap.hidden = true;
   const node = state.overviewById.get(codeId);
   const codeName = node ? node.name : codeId;
 
   const container = document.createElement('div');
   container.className = 'instance-list';
+
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.className = 'instance-list-back';
+  back.textContent = '← Codebook';
+  back.addEventListener('click', onBack);
+  container.appendChild(back);
 
   const header = document.createElement('div');
   header.className = 'instance-list-header';
