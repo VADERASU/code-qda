@@ -26,11 +26,14 @@ const ARRANGEMENTS = {size: 'Largest first', color: 'By color'};
 // Treemap geometry, in px.
 const TILE_HEADER = 20;   // the label strip of a tile that shows its children
 const TILE_PAD = 3;       // between a parent's edge and its children
+const MIN_CHILD_HEIGHT = 24;
 const MIN_CHILD_AREA = 1600; // a branch opens only if its children average this much
-const LABEL_MIN = [44, 17];   // the smallest tile that is labelled: narrower ones only fragment words
 const LABEL_LINE = 15;    // a label's line height, as in the stylesheet
-const LEADING = 1.5;      // of a label's line, holding no ink: text may spill into it
-const NAME_MIN = 28;      // a name cut shorter than this reads as nothing
+const COMPACT_LABEL_LINE = 13;
+const LABEL_INSET = 2;    // horizontal room between a tile border and its label
+const LABEL_BLOCK_INSET = 1;
+const LABEL_GAP = 4;      // between the name and its accessories
+const NAME_MIN = 28;      // below this width, a shortened name would only be a stub
 const UNUSED_WEIGHT = 0.4;   // so a code with no passages still shows, as a sliver
 const GROUP_PAD = 4;      // between a color group's frame and its tiles
 
@@ -556,7 +559,7 @@ function colorGroups(entries) {
 
 // Tiles are laid out flat, parents before their children, so a child is drawn
 // above its parent and each tile takes its own pointer events.
-function layoutTreemap(model, width, height, {byCodes, byColor}) {
+function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
   const tiles = [];
   const lay = (parentId, x, y, w, h, level) => {
     const children = model.kids.get(parentId);
@@ -589,16 +592,36 @@ function layoutTreemap(model, width, height, {byCodes, byColor}) {
   };
   const placeCode = (cell, level) => {
     const node = cell.entry.node;
-    const tile = {id: node.id, node, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h, open: false};
+    const tile = {id: node.id, node, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h};
     tiles.push(tile);
     const count = model.kids.get(node.id).length;
     if (!count) return;
-    const inner = {x: cell.x + TILE_PAD, y: cell.y + TILE_HEADER, w: cell.w - 2 * TILE_PAD,
-      h: cell.h - TILE_HEADER - TILE_PAD};
-    if (inner.w >= 40 && inner.h >= 24 && inner.w * inner.h / count >= MIN_CHILD_AREA) {
-      tile.open = true;
-      lay(node.id, inner.x, inner.y, inner.w, inner.h, level + 1);
+    const fitsChildren = (w, h) => w >= 40 && h >= MIN_CHILD_HEIGHT && w * h / count >= MIN_CHILD_AREA;
+    const bodyWidth = cell.w - 2 * TILE_PAD;
+    const bodyHeight = cell.h - TILE_HEADER - TILE_PAD;
+    if (!fitsChildren(bodyWidth, bodyHeight)) return;
+
+    let left = TILE_PAD;
+    let top = TILE_HEADER;
+    const {width, height} = px(tile);
+    const borders = node.parentId ? 2 : 4;
+    const textWidth = nameWidth(node);
+    if (renaming?.id !== node.id && textWidth > width - borders - 2 * LABEL_INSET) {
+      // A rail can fit a full name while leaving the children their own space.
+      if (height > width && textWidth <= height - borders - 2 * LABEL_BLOCK_INSET
+          && fitsChildren(cell.w - TILE_HEADER - TILE_PAD, cell.h - 2 * TILE_PAD)) {
+        left = TILE_HEADER;
+        top = TILE_PAD;
+        tile.labelRail = true;
+      } else if (bodyHeight - LABEL_LINE >= MIN_CHILD_HEIGHT) {
+        // Keep an already-open branch when its children can fit below two lines.
+        top += LABEL_LINE;
+      }
     }
+    tile.open = true;
+    tile.labelHeight = top;
+    lay(node.id, cell.x + left, cell.y + top, cell.w - left - TILE_PAD,
+      cell.h - top - TILE_PAD, level + 1);
   };
   lay(zoomId, 0, 0, width, height, 1);
   return tiles;
@@ -621,7 +644,14 @@ function drawTreemap(container, model, options) {
 
   const byCodes = sizedByCodes(model);
   const byColor = prefs.arrange === 'color';
-  for (const tile of layoutTreemap(model, width, height, {byCodes, byColor})) {
+  const {fontSize, fontFamily} = getComputedStyle(canvas);
+  const measurement = document.createElement('canvas').getContext('2d');
+  const nameWidth = node => {
+    if (!measurement) return 0;
+    measurement.font = `${node.parentId ? 400 : 600} ${fontSize} ${fontFamily}`;
+    return measurement.measureText(node.name.replace(/\s+/g, ' ')).width;
+  };
+  for (const tile of layoutTreemap(model, width, height, {byCodes, byColor, nameWidth})) {
     canvas.append(tile.node ? makeTile(tile, model, options)
       : tile.group ? groupFrame(tile, visibleIds) : directTile(tile));
   }
@@ -631,64 +661,73 @@ function drawTreemap(container, model, options) {
   fitLabels(canvas);
 }
 
-// A leaf's label wraps: its name over the lines the tile's height allows, then
-// its count and zoom button, which can land below the tile's foot. Once drawn,
-// a label that spills gives up room until it fits: the name's last lines, then
-// the wrapping (one line, the name cut short). On one line the name keeps a few
-// letters, before the zoom button, which moves to the actions above the tile,
-// and then the count, which the tile's title still gives. Each pass measures
-// every label before changing any, so a pass lays the page out once.
+// Measure every name on one line first. Counts only take space left over
+// after the name and controls. Each pass groups reads before DOM changes.
 function fitLabels(canvas) {
-  let pending = [...canvas.querySelectorAll('.map-tile:not(.open) > .map-label')]
-    .filter(label => !label.querySelector('.map-rename'));
-  while (pending.length) {
-    pending = pending.map(label => [label, spill(label)])
-      .filter(([label, by]) => (by.below > 0 || by.right > 0 || by.cramped) && giveRoom(label, by))
-      .map(([label]) => label);
-  }
-}
+  // The painted ellipsis can otherwise inflate the inline text's measured width.
+  canvas.style.setProperty('--label-overflow', 'clip');
+  const plans = [...canvas.querySelectorAll('.map-label > .map-name')].map(name => {
+    const label = name.parentElement;
+    const tile = label.parentElement;
+    const width = label.clientWidth;
+    const nameWidth = name.firstElementChild.getBoundingClientRect().width;
+    const rail = label.classList.contains('rail');
+    let available = rail ? 0 : width - nameWidth;
+    const extras = [[label.querySelector('.map-zoom'), 'zoom in'],
+      [label.querySelector('.map-swatch'), 'color'], [label.querySelector('.map-count'), '']];
+    const dropped = extras.filter(([extra]) => {
+      if (!extra) return false;
+      const {width, height} = extra.getBoundingClientRect();
+      const space = width + LABEL_GAP;
+      if (space > available || height > label.clientHeight) return true;
+      available -= space;
+      return false;
+    });
+    const open = tile.classList.contains('open');
+    const height = tile.clientHeight;
+    const canRotate = !open && height > width && nameWidth <= height - 2 * LABEL_BLOCK_INSET;
+    const labelHeight = open ? Number.parseInt(label.style.getPropertyValue('--header-height'), 10) : height;
+    const lines = Math.floor((labelHeight - 2 * LABEL_BLOCK_INSET) / LABEL_LINE);
+    return {label, name, tile, width, rail, dropped, canRotate, lines, fitsOneLine: nameWidth <= width};
+  });
+  canvas.style.removeProperty('--label-overflow');
 
-// How far a label's pieces reach past its tile, in px: text's leading aside,
-// and half a pixel of rounding. And whether its name is cut to a stub.
-function spill(label) {
-  const box = label.getBoundingClientRect();
-  let below = 0;
-  let right = 0;
-  for (const piece of label.children) {
-    const rect = piece.getBoundingClientRect();
-    const slack = piece.matches('.map-name, .map-count') ? LEADING : 0.5;
-    below = Math.max(below, rect.bottom - box.bottom - slack);
-    right = Math.max(right, rect.right - box.right - 0.5);
+  const wrapped = [];
+  for (const plan of plans) {
+    const {label, tile, width, rail, dropped, canRotate, lines, fitsOneLine} = plan;
+    for (const [extra, action] of dropped) {
+      if (!action) {
+        extra.remove();
+        continue;
+      }
+      extra.classList.remove('map-zoom', 'folded', 'map-swatch');
+      extra.textContent = action;
+      tile.querySelector('.map-actions').prepend(extra);
+    }
+    if (rail || (!fitsOneLine && canRotate && (width < NAME_MIN || lines < 2))) {
+      label.classList.add('vertical');
+    } else if (!fitsOneLine && width >= NAME_MIN && lines >= 2) {
+      label.classList.add('wrapped');
+      label.style.setProperty('--lines', lines);
+      wrapped.push(plan);
+    } else if (!fitsOneLine && width < NAME_MIN) {
+      label.remove();
+      tile.classList.add('tiny');
+    }
   }
-  const name = label.querySelector('.map-name');
-  return {below, right, cramped: name.clientWidth < Math.min(NAME_MIN, name.scrollWidth)};
-}
 
-// One step towards fitting; false once there is nothing left to give.
-function giveRoom(label, {below, cramped}) {
-  const oneLine = label.classList.contains('one-line');
-  const lines = Number(label.style.getPropertyValue('--lines')) || 1;
-  if (below > 0 && !oneLine && lines > 1) {
-    label.style.setProperty('--lines', String(Math.max(1, lines - Math.ceil(below / LABEL_LINE))));
-    return true;
+  const overflowing = wrapped.filter(({name}) => {
+    const text = name.firstElementChild;
+    return text.scrollWidth > text.clientWidth || text.scrollHeight > text.clientHeight;
+  });
+  for (const {label, canRotate} of overflowing) {
+    if (canRotate) {
+      label.classList.replace('wrapped', 'vertical');
+    } else {
+      // Fit long unbroken words across lines before the final ellipsis.
+      label.classList.add('break-words');
+    }
   }
-  if (below > 0 && !oneLine) {
-    label.classList.add('one-line');
-    return true;
-  }
-  const zoom = label.querySelector('.map-zoom');
-  if (zoom) {
-    const id = label.parentElement.dataset.codeId;
-    const action = actionButton('zoom in', zoom.title, () => zoomTo(id));
-    action.dataset.focus = zoom.dataset.focus;
-    zoom.remove();
-    label.parentElement.querySelector('.map-actions')?.prepend(action);
-    return true;
-  }
-  const count = label.querySelector('.map-count');
-  if (!count || !cramped) return false;
-  count.remove();
-  return true;
 }
 
 function breadcrumb(model, handlers) {
@@ -746,22 +785,23 @@ function makeTile(tile, model, options) {
   element.style.setProperty('--code-color', getOverviewEffectiveColor(id));
   element.style.setProperty('--tint', `${tint(level)}%`);
   const {width, height} = place(element, tile);
-  if (width < LABEL_MIN[0] || height < LABEL_MIN[1]) {
+  const shortSide = Math.min(width, height) - (node.parentId ? 2 : 4);
+  if (shortSide < COMPACT_LABEL_LINE) {
     element.classList.add('tiny');
   } else {
-    const label = h('div', {class: 'map-label'});
+    const label = h('div', {class: tile.labelRail ? 'map-label rail' : 'map-label'});
+    if (shortSide < LABEL_LINE) label.classList.add('compact');
+    if (open) label.style.setProperty('--header-height', `${tile.labelHeight}px`);
     if (!node.parentId && width >= (open ? 60 : 90)) label.append(swatch(node, handlers));
     label.append(nameControl(node, model, options));
-    label.append(h('span', {class: 'map-count'}, String(total)));
-    if (branch && !open) {
+    if (renaming?.id !== id) label.append(h('span', {class: 'map-count'}, String(total)));
+    if (branch && !open && renaming?.id !== id) {
       label.append(h('button', {type: 'button', class: 'map-zoom folded', 'data-focus': `zoomin:${id}`,
         title: `Zoom in to the ${plural(below, 'code')} under ${node.name}`,
         'aria-label': `Zoom in to the ${plural(below, 'code')} under ${node.name}`,
         onclick: () => zoomTo(id)}, `+${below}`));
     }
-    // Room for a leaf's name to wrap onto further lines.
-    if (!open) label.style.setProperty('--lines', String(Math.max(1, Math.floor((height - 6) / LABEL_LINE))));
-    const zoom = branch && open
+    const zoom = branch && (open || renaming?.id === id)
       ? [actionButton('zoom in', `Zoom in to ${node.name}`, () => zoomTo(id))] : [];
     // Beside the label, which clips to the tile, so the actions can float above it.
     element.append(label, actions(node, model, handlers, zoom));

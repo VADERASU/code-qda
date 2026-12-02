@@ -547,9 +547,8 @@ class E2E(unittest.TestCase):
             return header.scrollWidth <= header.clientWidth; })()"""))
 
     def test_treemap_labels_fit(self):
-        """In a crowded treemap no label is cut off at its tile's edge: where a
-        name, its count and its zoom button would spill, the label gives up
-        room instead, and a zoom button it drops moves to the tile's actions."""
+        """In a crowded treemap names get the available space, including when
+        they need to turn sideways. Actions that don't fit are still usable."""
         b = self.browser
         b.call("Emulation.setDeviceMetricsOverride", width=1024, height=700, deviceScaleFactor=1, mobile=False)
         self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
@@ -557,12 +556,14 @@ class E2E(unittest.TestCase):
         md = project.md_dir
         template = json.loads((md / "alpha.annot.json").read_text())[0]
         names = ["segmentation", "force and torque", "keyframes", "server", "retargeting", "object localization"]
+        examples = {"c4-2": "SQLite", "c4-12": "flickering", "c3-0": "flickering", "c4-3": "CI", "c5-0": "lighting check"}
         codes, annotations = [], []
         for c in range(6):
             codes.append({"id": f"cat{c}", "name": f"Category {c}", "parentId": None, "order": c})
             for i in range(14):
                 code = f"c{c}-{i}"
-                codes.append({"id": code, "name": f"{names[i % len(names)]} {i}", "parentId": f"cat{c}", "order": i})
+                name = examples.get(code, f"{names[i % len(names)]} {i}")
+                codes.append({"id": code, "name": name, "parentId": f"cat{c}", "order": i})
                 if i % 3 == 0:
                     codes.append({"id": f"{code}-x", "name": "detail", "parentId": code, "order": 0})
                 annotations += [dict(template, id=f"ann-{code}-{n}", codeId=code) for n in range(1 + (i * 7 + c) % 6)]
@@ -572,20 +573,38 @@ class E2E(unittest.TestCase):
         server = support.local_server(self, project)
         b.go(f"http://localhost:{server.port}/")
         b.wait_for("document.querySelectorAll('#codebook-map .map-tile').length > 80")
-        # Text may reach into its line's leading, which holds no ink; a
-        # button's border may not reach past the tile.
+        # Labels and controls stay within each tile, including when rotated.
         spills = b.js("""[...document.querySelectorAll('.map-tile > .map-label')].flatMap(label => {
             const box = label.getBoundingClientRect();
             return [...label.children].filter(piece => {
-                const r = piece.getBoundingClientRect(), slack = piece.matches('.map-name, .map-count') ? 1.5 : 0.5;
-                return r.bottom > box.bottom + slack || r.right > box.right + 0.5;
+                const r = piece.getBoundingClientRect();
+                return r.bottom > box.bottom + 0.5 || r.right > box.right + 0.5;
             }).map(piece => `${label.parentElement.dataset.codeId}: ${piece.className}`);
         })""")
         self.assertEqual(spills, [], "labels cut off at their tile's edge")
-        # Names are shortened, never to a stub.
-        self.assertEqual(b.js("""[...document.querySelectorAll('.map-tile:not(.open) > .map-label .map-name')]
-            .filter(name => name.clientWidth < Math.min(28, name.scrollWidth)).length"""), 0)
-        self.assertTrue(b.js("Boolean(document.querySelector('.map-label.one-line'))"))
+        labels = b.js("""['c4-2', 'c4-12', 'c3-0', 'c5-0'].map(id => {
+            const tile = document.querySelector(`.map-tile[data-code-id="${id}"]`);
+            const name = tile.querySelector('.map-name');
+            const text = name.firstElementChild;
+            return {name: name.textContent, direction: getComputedStyle(name).writingMode,
+                count: Boolean(tile.querySelector('.map-count')), open: tile.classList.contains('open'),
+                fits: name.clientWidth >= name.scrollWidth && name.clientHeight >= name.scrollHeight
+                    && text.clientHeight >= text.scrollHeight};
+        })""")
+        self.assertEqual(labels, [
+            {"name": "SQLite", "direction": "vertical-rl", "fits": True, "count": False, "open": False},
+            {"name": "flickering", "direction": "horizontal-tb", "fits": True, "count": False, "open": True},
+            {"name": "flickering", "direction": "horizontal-tb", "fits": True, "count": False, "open": True},
+            {"name": "lighting check", "direction": "vertical-rl", "fits": True, "count": False, "open": True},
+        ])
+        self.assertTrue(b.js("""(() => {
+            const rail = document.querySelector('[data-code-id="c5-0"] .map-label').getBoundingClientRect();
+            const child = document.querySelector('.map-tile[data-code-id="c5-0-x"]').getBoundingClientRect();
+            return child.left >= rail.right;
+        })()"""), "a branch's vertical label leaves room for its children")
+        self.assertIn("coded passages", b.js("document.querySelector('[data-code-id=\"c4-12\"] .map-name').title"))
+        self.assertFalse(b.js("""[...document.querySelectorAll('.map-label:has(.map-count) .map-name')]
+            .some(name => name.scrollWidth > name.clientWidth)"""), "a count crowds out a name")
         self.assertTrue(b.js("Boolean(document.querySelector('.map-tile:not(.open) > .map-label .map-zoom'))"))
         moved = b.js("document.querySelector('.map-tile:not(.open) > .map-actions [data-focus^=\"zoomin:\"]')"
                      "?.closest('.map-tile').dataset.codeId")

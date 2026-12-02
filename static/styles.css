@@ -604,7 +604,7 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 .map-crumb-sep { color: #999; }
 #codebook-map.dragging .map-crumb { border: 1px dashed #8ab4f8; }
 #codebook-map.dragging .map-crumb.drop-inside { border: 1px solid #1a73e8; background: #eef5ff; }
-.map-treemap { position: relative; overflow: hidden; border-radius: 6px; background: #fff; }
+.map-treemap { position: relative; overflow: hidden; border-radius: 6px; background: #fff; font-size: 12px; }
 .map-tile, .map-direct, .map-group { position: absolute; box-sizing: border-box; }
 /* A block of sibling categories sharing one color, when arranged by color. */
 .map-group {
@@ -615,7 +615,7 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
   border: 1px solid #fff; border-radius: 3px;
   background: color-mix(in srgb, var(--code-color) var(--tint), #fff);
   outline: 2px solid transparent; outline-offset: -3px;
-  color: #222; font-size: 12px; cursor: pointer;
+  color: #222; cursor: pointer;
 }
 .map-tile.category { border-width: 2px; }
 .map-tile.unused {
@@ -626,24 +626,24 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 .map-tile:hover:not(.open) { filter: brightness(0.97); }
 .map-tile.drop-inside { outline-color: #1a73e8; }
 .map-label {
-  position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden;
-  display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: 0 5px;
-  padding: 3px 5px; line-height: 15px;
+  position: absolute; inset: 0 2px auto; height: min(20px, 100%); overflow: hidden;
+  display: flex; align-items: center; gap: 4px; line-height: 15px;
 }
-.map-tile.open > .map-label { bottom: auto; height: 20px; flex-wrap: nowrap; align-items: center; padding: 1px 5px 0; }
-.map-tile.open > .map-label .map-name { flex: 0 1 auto; }
-.map-tile:not(.open) > .map-label:not(.one-line) .map-name { white-space: normal; overflow: visible; }
-.map-tile:not(.open) > .map-label:not(.one-line) .map-name-text {
+.map-label.compact { line-height: 13px; }
+.map-label .map-name { flex: 0 1 auto; text-overflow: var(--label-overflow, ellipsis); }
+.map-label.wrapped { height: min(var(--header-height, 100%), 100%); align-items: flex-start; padding-block: 1px; }
+.map-label.wrapped .map-name { white-space: normal; text-align: start; }
+.map-label.wrapped .map-name-text {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 1); overflow: hidden;
-  overflow-wrap: break-word; hyphens: auto;
 }
-/* Too short for the count to wrap below the name: one line, as in an open
-   tile's header, the name cut short to leave the count room. */
-.map-tile:not(.open) > .map-label.one-line {
-  bottom: auto; height: 100%; max-height: 21px; padding-block: 0;
-  flex-wrap: nowrap; align-items: center;
+.map-label.break-words .map-name-text { overflow-wrap: anywhere; hyphens: auto; }
+.map-label.vertical {
+  inset: 1px 0; height: auto; justify-content: center; align-items: flex-start;
 }
-.map-label.one-line .map-name { flex: 0 1 auto; }
+.map-label.vertical.rail { right: auto; width: 18px; }
+.map-label.vertical .map-name {
+  flex: none; max-height: 100%; writing-mode: vertical-rl; text-orientation: sideways; text-align: start;
+}
 .map-tile.category > .map-label { font-weight: 600; }
 .map-tile .map-swatch { align-self: center; }
 .map-tile .map-actions { left: 2px; bottom: calc(100% - 3px); }
