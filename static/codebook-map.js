@@ -20,8 +20,8 @@ import {state, compareColors, getOverviewChildren, getOverviewEffectiveColor, ov
 const ALL = '';           // the synthetic root: drop a code here to make it top-level
 const PREFS_KEY = 'code-qda.codebook-map';
 const VIEWS = ['treemap', 'grid'];
-const SIZES = ['passages', 'codes'];
-const ARRANGEMENTS = ['size', 'color'];
+const SIZES = {passages: 'Coded passages', codes: 'Number of codes'};
+const ARRANGEMENTS = {size: 'Largest first', color: 'By color'};
 
 // Treemap geometry, in px.
 const TILE_HEADER = 20;   // the label strip of a tile that shows its children
@@ -37,6 +37,7 @@ const GROUP_PAD = 4;      // between a color group's frame and its tiles
 const prefs = readPrefs();
 const folded = new Set(); // grid: branches whose codes are hidden
 let zoomId = ALL;         // treemap: the branch filling the canvas
+let helpOpen = false;     // carry the disclosure through map redraws
 let renaming = null;      // {id, draft, fresh} while a name is being edited
 let generation = 0;       // bumped per render, so a rename input that was replaced never commits
 let reveal = null;        // {id, at, scrolled}: a code being pointed out
@@ -49,8 +50,8 @@ function readPrefs() {
   try {
     const stored = JSON.parse(localStorage.getItem(PREFS_KEY));
     if (VIEWS.includes(stored?.view)) prefs.view = stored.view;
-    if (SIZES.includes(stored?.size)) prefs.size = stored.size;
-    if (ARRANGEMENTS.includes(stored?.arrange)) prefs.arrange = stored.arrange;
+    if (Object.keys(SIZES).includes(stored?.size)) prefs.size = stored.size;
+    if (Object.keys(ARRANGEMENTS).includes(stored?.arrange)) prefs.arrange = stored.arrange;
   } catch { /* Defaults also work when storage is unavailable or malformed. */ }
   return prefs;
 }
@@ -128,7 +129,7 @@ export function renderCodebookMap(container, options) {
   if (zoomId !== ALL && !model.kids.get(zoomId)?.length) zoomId = ALL;
   if (renaming && !state.overviewById.has(renaming.id)) renaming = null;
 
-  container.append(header(model, options.handlers), hint(model));
+  container.append(header(model, options.handlers));
   drawnSize = paneSize(container);
   if (prefs.view === 'treemap') drawTreemap(container, model, options);
   else drawGrid(container, model, options);
@@ -201,7 +202,7 @@ function buildModel() {
 // --- shared pieces -------------------------------------------------------------
 
 function plural(count, word, words = `${word}s`) {
-  return `${count} ${count === 1 ? word : words}`;
+  return `${count.toLocaleString()} ${count === 1 ? word : words}`;
 }
 
 function header(model, handlers) {
@@ -211,15 +212,19 @@ function header(model, handlers) {
   const unused = state.overviewCodeTree.filter(node => model.total.get(node.id) === 0).length;
 
   const summary = h('p', {class: 'map-summary'},
-    `${plural(codes, 'code')} in ${plural(categories, 'category', 'categories')} · `
-    + `${plural(passages, 'coded passage')}`);
+    [plural(codes, 'code'), plural(categories, 'category', 'categories'),
+      plural(passages, 'coded passage')].join(' · '));
   if (unused) {
     summary.append(' · ', h('span', {class: 'map-unused-key', title: 'Codes with no coded passages in any transcript'},
-      `${unused} unused`));
+      `${unused.toLocaleString()} unused`));
   }
 
   const tools = h('div', {class: 'map-tools'},
-    segmented('View', VIEWS, prefs.view, {treemap: 'Treemap', grid: 'Grid'}, value => setPref('view', value)));
+    h('div', {class: 'map-segmented', role: 'group', 'aria-label': 'Codebook view'},
+      VIEWS.map(view => h('button', {type: 'button', 'data-focus': `view:${view}`,
+        'aria-pressed': String(view === prefs.view),
+        onclick: () => { if (view !== prefs.view) setPref('view', view); }},
+      view === 'treemap' ? 'Treemap' : 'Grid'))));
   if (prefs.view === 'grid') {
     const branches = state.overviewCodeTree.filter(node => model.kids.get(node.id)?.length);
     tools.append(
@@ -230,36 +235,46 @@ function header(model, handlers) {
         onclick: () => { branches.forEach(node => folded.add(node.id)); redraw(); }}, 'Collapse all'));
   } else {
     tools.append(
-      segmented('Size tiles by', SIZES, prefs.size, {passages: 'Passages', codes: 'Codes'},
-        value => setPref('size', value), 'Area'),
-      segmented('Arrange tiles', ARRANGEMENTS, prefs.arrange, {size: 'Largest first', color: 'By color'},
-        value => setPref('arrange', value), 'Order'));
+      setting('Tile size', 'size', passages ? SIZES : {...SIZES, passages: 'Coded passages (none yet)'}),
+      setting('Order', 'arrange', ARRANGEMENTS));
   }
-  tools.append(h('button', {type: 'button', 'data-focus': 'tool:add',
+  tools.append(h('button', {type: 'button', class: 'map-new-code', 'data-focus': 'tool:add',
     onclick: () => handlers.onAddChildCode(null)}, '+ New code'));
 
-  return h('div', {class: 'map-header'},
-    h('div', {}, h('h2', {}, 'Codebook'), summary),
-    tools);
+  return h('header', {class: 'map-header'},
+    h('div', {class: 'map-heading'},
+      h('div', {}, h('h2', {}, 'Codebook'), summary),
+      h('button', {type: 'button', class: 'map-help-button', 'data-focus': 'tool:help',
+        'aria-expanded': String(helpOpen), 'aria-controls': 'codebook-map-help',
+        onclick: () => { helpOpen = !helpOpen; redraw(); }},
+      h('span', {class: 'map-help-icon', 'aria-hidden': 'true'}, '?'), 'How to use')),
+    tools, mapHelp(model));
 }
 
-function segmented(label, values, current, names, choose, caption = '') {
-  return h('div', {class: 'map-segmented', role: 'group', 'aria-label': label, title: label},
-    caption ? h('span', {class: 'map-segmented-label', 'aria-hidden': 'true'}, caption) : null,
-    values.map(value => h('button', {type: 'button', 'data-focus': `${label}:${value}`,
-      'aria-pressed': String(value === current),
-      onclick: () => { if (value !== current) choose(value); }}, names[value])));
+function setting(label, key, choices) {
+  return h('label', {class: 'map-setting'}, label,
+    h('select', {name: key, 'data-focus': `tool:${key}`,
+      onchange: event => setPref(key, event.currentTarget.value)},
+    Object.entries(choices).map(([value, name]) =>
+      h('option', {value, selected: value === prefs[key]}, name))));
 }
 
-function hint(model) {
-  const text = prefs.view === 'grid'
-    ? 'Click a code to read its passages. Drag a code onto another to nest it, or onto a code’s top or bottom '
-      + 'edge to place it before or after; a category’s edge makes it a category.'
-    : `Area follows ${prefs.size === 'codes' || !model.total.get(ALL) ? 'the number of codes' : 'coded passages'}`
-      + `${prefs.arrange === 'color' ? '; categories are framed by color, in the palette’s order' : ''}. `
-      + 'Click a code to read its passages, or a branch to zoom in. '
-      + 'Drag a code onto another to nest it, or onto All codes to make it a category.';
-  return h('p', {class: 'map-hint'}, text);
+function sizedByCodes(model) {
+  return prefs.size === 'codes' || model.total.get(ALL) === 0;
+}
+
+function mapHelp(model) {
+  const grid = prefs.view === 'grid';
+  return h('div', {id: 'codebook-map-help', class: 'map-help', hidden: !helpOpen},
+    grid ? null : h('p', {},
+      `Tile size follows ${sizedByCodes(model) ? 'the number of codes' : 'coded passages'}.`,
+      prefs.arrange === 'color' ? ' Categories are grouped and framed by color in palette order.' : null),
+    h('ul', {},
+      h('li', {}, 'Select a code to read its passages.',
+        grid ? null : ' Select a branch’s background or zoom button to zoom in.'),
+      grid ? h('li', {}, 'Drop a code onto another to nest it, or onto its top or bottom edge to place it before or after.')
+        : h('li', {}, 'Drop a code onto another to nest it, or onto ', h('strong', {}, 'All codes'), ' to make it a category.'),
+      grid ? h('li', {}, 'Drop onto a category’s edge to make the code a category.') : null));
 }
 
 function emptyCodebook(handlers) {
@@ -604,7 +619,7 @@ function drawTreemap(container, model, options) {
   const height = Math.max(360, Math.floor(pane.clientHeight - top - bottom) - 1);
   canvas.style.height = `${height}px`;
 
-  const byCodes = prefs.size === 'codes' || model.total.get(ALL) === 0;
+  const byCodes = sizedByCodes(model);
   const byColor = prefs.arrange === 'color';
   for (const tile of layoutTreemap(model, width, height, {byCodes, byColor})) {
     canvas.append(tile.node ? makeTile(tile, model, options)

@@ -412,29 +412,60 @@ body {
 #codebook-map { padding: 0 0.75rem 3rem; }
 #codebook-map[data-view="treemap"] { padding-bottom: 0; }
 .map-header {
-  display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
-  margin-bottom: 4px;
+  margin-bottom: 10px; border-bottom: 1px solid #e0e4e9;
 }
-.map-header h2 { font-size: 18px; font-weight: 600; color: #222; }
-.map-summary { margin-top: 3px; font-size: 13px; color: #666; }
-.map-unused-key { border: 1px dashed #aaa; border-radius: 4px; padding: 0 5px; }
-.map-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
-.map-tools > button, .map-empty button, .map-segmented button {
-  border: 1px solid #d6dbe1; border-radius: 4px; background: #fff; color: #333;
-  font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer;
+.map-heading {
+  display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 5px 18px;
 }
-.map-tools > button:hover:not(:disabled), .map-empty button:hover,
-.map-segmented button:hover { border-color: #1a73e8; color: #1a65ad; }
+.map-header h2 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -0.025em; }
+.map-summary { margin-top: 5px; font-size: 13px; line-height: 1.5; color: #555e68; }
+.map-unused-key { border: 1px dashed #aaa; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+.map-help-button {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 0; border-radius: 5px; background: none; color: #174ea6;
+  font: inherit; font-size: 13px; padding: 5px 7px; cursor: pointer;
+}
+.map-help-button:hover, .map-help-button[aria-expanded="true"] { background: #e8f0fe; }
+.map-help-icon {
+  display: grid; place-items: center; width: 15px; height: 15px;
+  border: 1px solid currentColor; border-radius: 50%; font-size: 11px; line-height: 1;
+}
+.map-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 13px 0 11px;
+}
+.map-tools > button, .map-setting select, .map-empty button {
+  border: 1px solid #d6dbe1; border-radius: 6px; background: #fff; color: #333;
+  font: inherit; font-size: 13px; padding: 5px 9px; cursor: pointer;
+}
+.map-tools > button:hover:not(:disabled), .map-setting select:hover, .map-empty button:hover {
+  border-color: #1a73e8; color: #1a65ad;
+}
 .map-tools > button:disabled { opacity: 0.45; cursor: default; }
-.map-segmented { display: flex; align-items: center; margin-right: 4px; }
-.map-segmented-label { margin-right: 5px; font-size: 11px; color: #777; }
-.map-segmented button { border-radius: 0; margin-left: -1px; }
-.map-segmented button:first-of-type { border-radius: 4px 0 0 4px; margin-left: 0; }
-.map-segmented button:last-child { border-radius: 0 4px 4px 0; }
-.map-segmented button[aria-pressed="true"] {
-  position: relative; background: #e8f0fe; border-color: #8ab4f8; color: #174ea6; cursor: default;
+.map-tools .map-new-code { margin-inline-start: auto; color: #174ea6; }
+.map-segmented { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: #edf0f3; }
+.map-segmented button {
+  border: 0; border-radius: 5px; background: none; color: #555e68;
+  font: inherit; font-size: 13px; padding: 5px 10px; cursor: pointer;
 }
-.map-hint { max-width: 980px; margin: 6px 0 18px; font-size: 12px; color: #777; }
+.map-segmented button:hover { color: #174ea6; }
+.map-segmented button[aria-pressed="true"] {
+  background: #e8f0fe; color: #174ea6; font-weight: 600; cursor: default;
+}
+.map-setting {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px;
+  max-width: 100%; font-size: 13px; color: #555e68;
+}
+.map-setting select { min-width: 0; max-width: 100%; padding-inline: 7px 4px; }
+.map-help {
+  border-top: 1px solid #e0e4e9; padding: 10px 0 12px;
+  font-size: 13px; line-height: 1.5; color: #3d444c;
+}
+.map-help ul { padding-inline-start: 19px; }
+.map-help p { margin-bottom: 5px; }
+.map-help li + li { margin-top: 3px; }
+@media (pointer: coarse) {
+  .map-header button, .map-header select { min-height: 44px; }
+}
 .map-message { margin-top: 20vh; text-align: center; color: #666; font-size: 15px; }
 .map-empty { max-width: 420px; margin: 18vh auto 0; text-align: center; color: #555; line-height: 1.5; }
 .map-empty h2 { font-size: 17px; font-weight: 600; color: #222; margin-bottom: 6px; }
@@ -561,7 +592,7 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 .map-row .map-node.drop-after::after { bottom: -2px; }
 
 /* treemap: nested tiles, laid out flat in one canvas */
-.map-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: -8px 0 8px; min-height: 26px; }
+.map-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; min-height: 26px; }
 .map-crumb {
   display: flex; align-items: baseline; gap: 5px;
   border: 1px solid transparent; border-radius: 4px; background: none; padding: 2px 7px;

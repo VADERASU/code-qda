@@ -86,8 +86,8 @@ and accepts requests from this computer only.
   context, then click a card to jump to that passage. **← Codebook** returns.
 - **The codebook map** fills the main pane in the overview, in one of two
   views (the choice is remembered in this browser):
-  - **Treemap** draws every code as a tile nested in its parent's, sized by
-    coded passages or, with **Codes**, by the number of codes beneath it.
+  - **Treemap** draws every code as a tile nested in its parent's. Set **Tile
+    size** to **Coded passages** or **Number of codes**.
     Hatched tiles are unused, and **N direct** is the share coded with a
     parent itself rather than one of its children. Tiles go **Largest first**,
     or **By color**: the categories of each color share a framed block, the

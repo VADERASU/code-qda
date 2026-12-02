@@ -390,13 +390,20 @@ class E2E(unittest.TestCase):
             b.js(f"[...document.querySelectorAll('.map-segmented button')]"
                  f".find(button => button.textContent === {json.dumps(label)}).click()")
 
+        def set_map_option(name, value):
+            b.js(f"""(() => {{ const select = document.querySelector('.map-setting select[name={json.dumps(name)}]');
+                select.focus(); select.value = {json.dumps(value)};
+                select.dispatchEvent(new Event('change', {{bubbles: true}})); }})()""")
+            self.assertEqual(b.js("document.activeElement.name"), name)
+
         server = support.local_server(self, project)
         b.go(f"http://localhost:{server.port}/")
         # The treemap first: every code a tile, nested in its parent's.
         b.wait_for("document.querySelectorAll('#codebook-map .map-tile').length === 5")
         self.assertEqual(b.js("getComputedStyle(document.getElementById('empty-state')).display"), "none")
-        self.assertIn("5 codes in 2 categories · 2 coded passages · 2 unused",
+        self.assertIn("5 codes · 2 categories · 2 coded passages · 2 unused",
                       b.js("document.querySelector('.map-summary').textContent"))
+        self.assertTrue(b.js("document.getElementById('codebook-map-help').hidden"))
         self.assertLessEqual(b.js("document.getElementById('main').scrollHeight"),
                              b.js("document.getElementById('main').clientHeight"), "the treemap fits the pane")
         item = "document.querySelector('.map-item[data-code-id=\"{}\"]')".format
@@ -445,9 +452,16 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js("dragCode('notebook', 'code-root1')"))
         wait_saved(lambda c: c["notebook"]["parentId"] == "code-root1")
 
-        # Sized by codes instead, and remembered.
-        choose("Codes")
-        b.wait_for("document.querySelector('.map-hint').textContent.includes('number of codes')")
+        # Help opens on demand and follows the settings through redraws.
+        help_button = "document.querySelector('.map-help-button')"
+        help_panel = "document.getElementById('codebook-map-help')"
+        b.js(f"{help_button}.focus(); {help_button}.click()")
+        self.assertTrue(b.js(f"document.activeElement === {help_button}"))
+        self.assertFalse(b.js(f"{help_panel}.hidden"))
+        self.assertEqual(b.js(f"{help_button}.getAttribute('aria-expanded')"), "true")
+        self.assertIn("coded passages", b.js(f"{help_panel}.textContent"))
+        set_map_option("size", "codes")
+        self.assertIn("number of codes", b.js(f"{help_panel}.textContent"))
         self.assertEqual(b.js("JSON.parse(localStorage.getItem('code-qda.codebook-map')).size"), "codes")
 
         # Largest first, Tools leads; by color, a frame per color in palette
@@ -455,17 +469,22 @@ class E2E(unittest.TestCase):
         left = "{}.getBoundingClientRect().left".format
         self.assertFalse(b.js("Boolean(document.querySelector('.map-group'))"))
         self.assertLess(b.js(left(item('code-root1'))), b.js(left(item('loss'))))
-        choose("By color")
+        set_map_option("arrange", "color")
         b.wait_for("document.querySelectorAll('.map-group').length === 2")
         self.assertEqual(b.js("[...document.querySelectorAll('.map-group')].map(g => g.dataset.color).join()"),
                          "#e31a1c,#1a73e8")
         self.assertLess(b.js(left(item('loss'))), b.js(left(item('code-root1'))))
-        self.assertIn("framed by color", b.js("document.querySelector('.map-hint').textContent"))
+        self.assertIn("framed by color", b.js(f"{help_panel}.textContent"))
         self.assertEqual(b.js("JSON.parse(localStorage.getItem('code-qda.codebook-map')).arrange"), "color")
 
         # The grid: a card per category, its codes indented beneath.
         choose("Grid")
         b.wait_for("document.querySelectorAll('#codebook-map .map-card').length === 2")
+        self.assertFalse(b.js(f"{help_panel}.hidden"))
+        self.assertIn("top or bottom edge", b.js(f"{help_panel}.textContent"))
+        self.assertEqual(b.js("document.querySelectorAll('.map-setting').length"), 0)
+        b.js(f"{help_button}.click()")
+        self.assertTrue(b.js(f"{help_panel}.hidden"))
         b.wait_for(f"Boolean({item('notebook')})")
         self.assertEqual(b.js(f"{item('formulas')}.dataset.depth"), "3")
         b.js(f"{item('sheet')}.querySelector('.map-toggle').click()")
@@ -520,6 +539,12 @@ class E2E(unittest.TestCase):
         frame = "document.querySelector('.map-group[data-color=\"{}\"]').classList.contains('dim')".format
         self.assertTrue(b.js(frame("#1a73e8")))
         self.assertFalse(b.js(frame("#e31a1c")))
+
+        # The toolbar wraps inside a narrow pane, including with help open.
+        b.call("Emulation.setDeviceMetricsOverride", width=520, height=800, deviceScaleFactor=1, mobile=False)
+        b.js(f"{help_button}.click()")
+        self.assertTrue(b.js("""(() => { const header = document.querySelector('.map-header');
+            return header.scrollWidth <= header.clientWidth; })()"""))
 
     def test_treemap_labels_fit(self):
         """In a crowded treemap no label is cut off at its tile's edge: where a
