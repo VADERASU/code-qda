@@ -696,37 +696,39 @@ class E2E(unittest.TestCase):
             const child = document.querySelector('.map-tile[data-code-id="c5-0-x"]').getBoundingClientRect();
             return child.left >= rail.right;
         })()"""), "a branch's vertical label leaves room for its children")
-        self.assertEqual(b.js("""(() => {
-            const tile = document.querySelector('.map-tile[data-code-id="c4-12"]');
-            return [tile.title, tile.querySelector('.map-name').title];
-        })()"""), ["flickering", "flickering"])
         self.assertFalse(b.js("""[...document.querySelectorAll('.map-label:has(.map-count) .map-name')]
             .some(name => name.scrollWidth > name.clientWidth)"""), "a count crowds out a name")
         self.assertTrue(b.js("Boolean(document.querySelector('.map-tile:not(.open) > .map-label .map-zoom'))"))
 
-        # At the top and right edges, every menu button is visible and receives pointer events.
-        for code in ("cat5", "c5-13"):
+        # Blank tiles show their names too. Menus on the top and right edges stay in view.
+        for code, name in (("c3-0-x", "detail"), ("cat5", "Category 5"), ("c5-13", "force and torque 13")):
             tile = f"document.querySelector('.map-tile[data-code-id={json.dumps(code)}]')"
             bar = f"{tile}.querySelector('.map-actions')"
+            if code == "c3-0-x":
+                self.assertTrue(b.js(f"!{tile}.querySelector('.map-name')"))
             point = b.js(f"""(() => {{
-                const r = {tile}.querySelector('.map-name').getBoundingClientRect();
+                const tile = {tile};
+                const r = (tile.querySelector('.map-name') ?? tile).getBoundingClientRect();
                 return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
             }})()""")
             b.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
             b.wait_for(f"{bar}.matches(':popover-open')")
+            self.assertEqual(b.js(f"{bar}.querySelector('.map-actions-name').textContent"), name)
+            self.assertFalse(b.js(f"{tile}.hasAttribute('title') || Boolean({tile}.querySelector('[title]'))"))
             self.assertTrue(b.js(f"""(() => {{
                 const bar = {bar};
                 const r = bar.getBoundingClientRect();
                 return r.left >= 0 && r.right <= document.documentElement.clientWidth
-                    && [...bar.querySelectorAll('button')].every(button => {{
-                        const b = button.getBoundingClientRect();
-                        return button.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+                    && [...bar.querySelectorAll('button, .map-actions-name')].every(el => {{
+                        const b = el.getBoundingClientRect();
+                        return el.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
                     }});
             }})()"""), f"hover actions for {code} are clipped")
             if code == "cat5":
                 self.assertTrue(b.js(f"{bar}.getBoundingClientRect().top < {tile}.parentElement.getBoundingClientRect().top"))
             button_point = b.js(f"""(() => {{
-                const r = {bar}.querySelector('button').getBoundingClientRect();
+                const bar = {bar};
+                const r = (bar.querySelector('button') ?? bar.querySelector('.map-actions-name')).getBoundingClientRect();
                 return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
             }})()""")
             b.call("Input.dispatchMouseEvent", type="mouseMoved", **button_point)

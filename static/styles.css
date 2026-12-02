@@ -647,13 +647,22 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 }
 .map-tile.category > .map-label { font-weight: 600; }
 .map-tile .map-swatch { align-self: center; }
-.map-tile .map-actions { left: 2px; bottom: calc(100% - 3px); }
+.map-tile > .map-actions {
+  left: 2px; bottom: calc(100% - 3px);
+  align-items: center; flex-wrap: wrap; gap: 2px 4px;
+  width: max-content; max-width: min(28rem, calc(100vw - 8px));
+}
 .map-tile > .map-actions[popover] {
   position: fixed; inset: auto; margin: 0;
-  width: max-content; max-width: calc(100vw - 8px); flex-wrap: wrap;
+  max-height: calc(100vh - 8px); overflow: auto;
   visibility: visible; opacity: 1; transition: none;
 }
 .map-tile > .map-actions[popover]:not(:popover-open) { display: none; }
+.map-actions-name {
+  max-width: min(21rem, 100%); padding: 1px 6px; color: #222;
+  font-weight: 600; white-space: normal; overflow-wrap: anywhere;
+}
+.map-actions-controls { display: flex; flex-wrap: wrap; gap: 1px; max-width: 100%; }
 .map-direct {
   pointer-events: none;
   display: flex; align-items: flex-end; justify-content: flex-end; padding: 3px 6px;

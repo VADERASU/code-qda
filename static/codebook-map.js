@@ -343,19 +343,21 @@ function actionButton(label, title, onclick, extraClass = '') {
   return h('button', {type: 'button', class: extraClass, title, 'aria-label': title, onclick}, label);
 }
 
-function actions(node, model, handlers, extra = []) {
-  const bar = h('span', {class: 'map-actions'}, ...extra);
-  bar.append(actionButton('rename', `Rename ${node.name}`, () => startRename(node.id)));
-  bar.append(actionButton('+ child', `Add a code under ${node.name}`, () => {
-    folded.delete(node.id);
-    handlers.onAddChildCode(node.id);
-  }));
+function actionButtons(node, model, handlers, extra = []) {
+  const buttons = [
+    ...extra,
+    actionButton('rename', `Rename ${node.name}`, () => startRename(node.id)),
+    actionButton('+ child', `Add a code under ${node.name}`, () => {
+      folded.delete(node.id);
+      handlers.onAddChildCode(node.id);
+    }),
+  ];
   // Unused everywhere, its whole subtree included: the same rule as the sidebar.
   if (model.total.get(node.id) === 0) {
-    bar.append(actionButton('delete', `Delete unused code ${node.name}`,
+    buttons.push(actionButton('delete', `Delete unused code ${node.name}`,
       () => handlers.onDeleteCodeNode(node.id), 'delete'));
   }
-  return bar;
+  return buttons;
 }
 
 function startRename(id) {
@@ -476,7 +478,7 @@ function row(node, model, options, {fill}) {
         redraw();
       }}, open ? '−' : `+${below}`));
   }
-  chip.append(actions(node, model, handlers));
+  chip.append(h('span', {class: 'map-actions'}, actionButtons(node, model, handlers)));
   attachDrag(chip, item, id);
   attachDrop(chip, id, event => edgeZone(chip, event), handlers);
   return {item, chip, open};
@@ -778,7 +780,7 @@ function fitLabels(canvas) {
       }
       extra.classList.remove('map-zoom', 'folded', 'map-swatch');
       extra.textContent = action;
-      tile.querySelector('.map-actions').prepend(extra);
+      tile.querySelector('.map-actions-controls').prepend(extra);
     }
     if (rail || (!fitsOneLine && canRotate && (width < NAME_MIN || lines < 2))) {
       label.classList.add('vertical');
@@ -849,14 +851,15 @@ function tint(level) {
 }
 
 function positionTreemapActions(bar) {
-  const {left, top} = bar.parentElement.getBoundingClientRect();
+  const {left, top, width, height} = bar.parentElement.getBoundingClientRect();
   const {clientWidth, clientHeight} = document.documentElement;
   const {offsetWidth, offsetHeight} = bar;
   const inset = 4;
-  const anchor = top + 2;
+  const anchor = top + Math.min(2, height / 2);
   const above = anchor - offsetHeight;
   const y = above >= inset ? above : anchor;
-  bar.style.left = `${Math.max(inset, Math.min(left + 2, clientWidth - offsetWidth - inset))}px`;
+  const x = left + Math.min(2, width / 2);
+  bar.style.left = `${Math.max(inset, Math.min(x, clientWidth - offsetWidth - inset))}px`;
   bar.style.top = `${Math.max(inset, Math.min(y, clientHeight - offsetHeight - inset))}px`;
 }
 
@@ -899,8 +902,8 @@ function makeTile(tile, model, options) {
   const branch = below > 0;
   const kind = node.parentId ? 'code' : 'category';
   const element = h('div', {class: `map-item map-tile ${kind}${open ? ' open' : ''}${branch ? ' branch' : ''}`
-    + `${total === 0 ? ' unused' : ''}`, 'data-code-id': id,
-    title: node.name});
+    + `${total === 0 ? ' unused' : ''}`, 'data-code-id': id});
+  const bar = h('span', {class: 'map-actions'}, h('span', {class: 'map-actions-name'}, node.name));
   element.style.setProperty('--code-color', getOverviewEffectiveColor(id));
   element.style.setProperty('--tint', `${tint(level)}%`);
   const {width, height} = place(element, tile);
@@ -922,10 +925,13 @@ function makeTile(tile, model, options) {
     }
     const zoom = branch && (open || renaming?.id === id)
       ? [actionButton('zoom in', `Zoom in to ${node.name}`, () => zoomTo(id))] : [];
-    const bar = actions(node, model, handlers, zoom);
-    element.append(label, bar);
-    attachTreemapActions(element, bar);
+    bar.append(h('span', {class: 'map-actions-controls'}, actionButtons(node, model, handlers, zoom)));
+    element.append(label);
   }
+  element.append(bar);
+  // The hover bar supplies the name and action labels in the treemap.
+  element.querySelectorAll('[title]').forEach(control => control.removeAttribute('title'));
+  attachTreemapActions(element, bar);
   // A tile's open ground does what its name would, or zooms into a branch.
   element.addEventListener('click', event => {
     if (event.target.closest('button, input, .map-actions')) return;
@@ -952,8 +958,6 @@ function directTile(tile) {
   if (tile.showDirectLabel !== false && width >= DIRECT_LABEL_WIDTH && height >= DIRECT_LABEL_HEIGHT) {
     element.textContent = `${tile.direct} direct`;
   }
-  const parent = state.overviewById.get(tile.parentId);
-  element.title = `${plural(tile.direct, 'passage')} coded with ${parent?.name ?? 'this code'} itself`;
   return element;
 }
 
