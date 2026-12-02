@@ -269,6 +269,44 @@ class Helpers(unittest.TestCase):
                                       "  done"]), "RuntimeError: CUDA out of memory")
         self.assertEqual(_error_from([]), "The transcription stopped unexpectedly.")
 
+    # run.py's own traceback when a stage it started fails: always printed last.
+    WRAPPED = ["Traceback (most recent call last):",
+               '  File "/x/bescribe/pipeline/run.py", line 79, in main',
+               "    subprocess.run([str(interpreter), str(PIPELINE / script),",
+               '  File "/usr/lib/python3.12/subprocess.py", line 571, in run',
+               "    raise CalledProcessError(retcode, process.args,",
+               "subprocess.CalledProcessError: Command '['/x/.venv-wx/bin/python', "
+               "'/x/bescribe/pipeline/realign.py', '/w/raw/a.16k.json']' {ended}"]
+
+    def wrapped(self, ended="returned non-zero exit status 1."):
+        return [line.format(ended=ended) for line in self.WRAPPED]
+
+    def test_error_is_the_stage_that_failed_not_the_wrapper(self):
+        stage = ["  Refining word timings...", "Traceback (most recent call last):",
+                 '  File "/x/realign.py", line 48, in load_alt',
+                 "    return io.open(self, mode, buffering, encoding, errors, newline)",
+                 "FileNotFoundError: [Errno 2] No such file or directory: 'a.16k.parakeet.json'"]
+        self.assertEqual(_error_from(stage + self.wrapped()),
+                         "FileNotFoundError: [Errno 2] No such file or directory: "
+                         "'a.16k.parakeet.json'")
+
+    def test_an_exception_whose_message_is_a_banner_below_it(self):
+        stage = ["LookupError: ", "*" * 70, "  Resource 'punkt_tab' not found.",
+                 "  Please use the NLTK Downloader to obtain the resource:", "*" * 70]
+        self.assertEqual(_error_from(stage + self.wrapped()),
+                         "LookupError: Resource 'punkt_tab' not found.")
+
+    def test_warnings_that_mention_errors_are_not_the_error(self):
+        self.assertEqual(_error_from(["whisperx not found: /x/whisperx",
+                                      "/x/torch/cuda/__init__.py:182: UserWarning: CUDA "
+                                      "initialization: Unexpected error from cudaGetDeviceCount()"]),
+                         "whisperx not found: /x/whisperx")
+
+    def test_a_stage_killed_without_output_is_named(self):
+        self.assertEqual(_error_from(["  Refining word timings..."]
+                                     + self.wrapped("died with <Signals.SIGKILL: 9>.")),
+                         "realign.py died with <Signals.SIGKILL: 9>.")
+
     def test_local_mode_points_to_make_prepare(self):
         project = fixture_project(temp_dir(self), "local")
         client = Client(local_server(self, project))

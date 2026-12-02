@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import signal
@@ -121,13 +122,47 @@ def _stage_for(line):
     return None
 
 
+# The last line of a Python traceback: "FileNotFoundError: [Errno 2] ...".
+EXCEPTION = re.compile(r"(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*(?:Error|Exception)(?::|$)")
+WARNING = re.compile(r"\w*Warning:")
+WRAPPER = "CalledProcessError"
+
+
 def _error_from(tail):
-    """The most telling line of a failed run's output."""
-    lines = [l for l in tail if l and not l.startswith(("===", "->"))]
-    for line in reversed(lines):
-        if any(w in line.lower() for w in ("error", "not set", "not found", "failed", "no such")):
+    """The most telling line of a failed run's output.
+
+    When a stage fails, run.py fails after it, and run.py's own traceback is
+    the last thing printed. It ends in subprocess.CalledProcessError, which
+    names the command and not the cause. Prefer, in order: the failing
+    stage's exception; a line that reads like an error; and only then the
+    wrapper, cut down to which stage it was and how it ended, which is all
+    there is when a stage is killed without a word.
+    """
+    lines = [l.rstrip() for l in tail if l.strip() and not l.strip().startswith(("===", "->"))]
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        if EXCEPTION.match(line) and WRAPPER not in line:
+            name, _, message = line.partition(":")
+            if not message.strip():
+                # nltk's LookupError, for one, puts its message in a banner below.
+                message = next((l.strip(" *") for l in lines[i + 1:] if l.strip(" *")), "")
+                line = f"{name}: {message}" if message else name
             return line[:300]
-    return (lines[-1] if lines else "The transcription stopped unexpectedly.")[:300]
+    for line in reversed(lines):
+        text = line.strip()
+        if (WRAPPER in text or WARNING.search(text) or text.startswith("File \"")
+                or not any(w in text.lower() for w in
+                           ("error", "not set", "not found", "failed", "no such"))):
+            continue
+        return text[:300]
+    for line in reversed(lines):
+        if WRAPPER in line:
+            ran = re.search(r"Command '\[(.*?)\]' (.*)", line)
+            stage = ran and re.search(r"([\w.-]+\.(?:py|sh))'", ran.group(1))
+            if stage:
+                return f"{stage.group(1)} {ran.group(2)}"[:300]
+            return line.strip()[:300]
+    return (lines[-1].strip() if lines else "The transcription stopped unexpectedly.")[:300]
 
 
 def _install_bytes(src, dst):
@@ -366,14 +401,14 @@ class Transcriber:
             self._terminate(proc)
         timer = threading.Timer(MAX_JOB_SECONDS, overtime)
         timer.start()
-        tail = collections.deque(maxlen=40)
+        tail = collections.deque(maxlen=200)
         stage = None
         try:
             with open(work / "log.txt", "a", encoding="utf-8") as log:
                 for line in proc.stdout:
                     log.write(line)
                     log.flush()
-                    tail.append(line.strip())
+                    tail.append(line.rstrip())
                     label = _stage_for(line)
                     if label and label != stage:
                         stage = label
