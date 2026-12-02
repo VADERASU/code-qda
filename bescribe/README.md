@@ -335,11 +335,18 @@ stdlib only and runs on the system Python.
 ### Speakers
 
 Step 3 writes a `<name>.speakers.json` stub the first time it sees a file,
-mapping each diarized cluster to itself:
+naming each diarized cluster with a letter:
 
 ```json
-{ "SPEAKER_00": "SPEAKER_00", "SPEAKER_01": "SPEAKER_01" }
+{ "SPEAKER_00": "SPEAKER_A", "SPEAKER_01": "SPEAKER_B" }
 ```
+
+The keys are pyannote's cluster ids and stay numbered from 00. The names use
+letters so they do not look off by one from the review keys, where
+**1** is `SPEAKER_A`. Transcripts built before this change still show
+`SPEAKER_00`. To rename speakers nobody has named yet, run
+`python pipeline/letter_speakers.py ../md/*.tx.json`. Use `--dry-run` first.
+The script rewrites the `.md` and moves code annotations with their segments.
 
 Listen to 30 seconds of each and replace the values with real names before
 building the final transcript. If you already built it, the normal build

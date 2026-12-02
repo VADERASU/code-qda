@@ -171,6 +171,19 @@ def speaker_name(tx, cluster_id):
     return (tx.get("speakers") or {}).get(cluster_id, cluster_id)
 
 
+def default_speaker_name(cluster_id):
+    """What to call a diarization cluster nobody has named yet: SPEAKER_A, ...
+
+    pyannote numbers clusters from 00 and the review keys count from 1, so
+    SPEAKER_00 sat on key 1 and SPEAKER_01 on key 2. A letter has no number to
+    be off by one from. The cluster id itself stays SPEAKER_00.
+    """
+    match = re.fullmatch(r"SPEAKER_(\d+)", cluster_id or "")
+    if match and int(match.group(1)) < 26:
+        return "SPEAKER_" + chr(ord("A") + int(match.group(1)))
+    return cluster_id
+
+
 # --- flagging ---------------------------------------------------------------
 #
 # What NOT to use: WhisperX's per-word `score`. It is a wav2vec2 forced-

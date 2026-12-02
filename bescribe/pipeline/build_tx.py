@@ -374,7 +374,7 @@ def main():
             data = json.loads(src.read_text(encoding="utf-8"))
             found = sorted({s.get("speaker", "UNKNOWN")
                             for s in data.get("segments", [])})
-            speakers = {s: s for s in found}
+            speakers = {s: txfmt.default_speaker_name(s) for s in found}
             smap_path.write_text(json.dumps(speakers, indent=2))
             print(f"  wrote speaker stub -> {smap_path.name} (fill in the names)")
 
