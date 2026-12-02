@@ -84,17 +84,27 @@ and accepts requests from this computer only.
 - **The overview** shows code counts across the project. Open the project URL
   without `?file=...` to see it. Click a code to browse its instances in
   context, then click a card to jump to that passage. **← Codebook** returns.
-- **The codebook map** fills the main pane in the overview. It draws the
-  codebook as a tree from **All codes** through each top-level code to its
-  children, with each code's passage count. Line weight follows how much was
-  coded down a branch, and dashed codes are unused. It first opens folded to
-  fit the screen; **+N** beside a code shows the N codes folded under it, and
-  **−** folds them away. Click a code to browse its instances. Drag a code onto
-  another to nest it, onto a code's top or bottom edge to place it before or
-  after, or onto **All codes** to make it top-level; codes also drag between
-  the map and the sidebar. Rest the pointer on a code (or focus it) for
-  **rename**, **+ child** and, for unused codes, **delete**; **F2** renames
-  the focused code. Searching the sidebar dims the map's other codes.
+- **The codebook map** fills the main pane in the overview, in one of two
+  views (the choice is remembered in this browser):
+  - **Treemap** draws every code as a tile nested in its parent's, sized by
+    coded passages or, with **Codes**, by the number of codes beneath it.
+    Hatched tiles are unused, and **N direct** is the share coded with a
+    parent itself rather than one of its children. A branch too small to open
+    shows **+N** for the codes inside; click it, or any branch's open ground,
+    to zoom in, and use the trail above the map to zoom back out. Drag a tile
+    onto another to nest it, or onto **All codes** in the trail to make it
+    top-level.
+  - **Grid** gives each top-level code a card, flowing down and across the
+    pane, with its codes indented beneath it over bars for their passage
+    counts. **+N** shows the N codes folded under a code, and **−** folds
+    them away. Drag a code onto another to nest it, or onto a code's top or
+    bottom edge to place it before or after (a category's edge makes it a
+    category).
+
+  In both, click a code to browse its instances; codes also drag between the
+  map and the sidebar. Rest the pointer on a code (or focus it) for **rename**,
+  **+ child** and, for unused codes, **delete**; **F2** renames the focused
+  code. Searching the sidebar dims the map's other codes.
 - **+ beside a code's edit button** adds a child beneath that code, at any
   nesting level. The **+** in the Codes heading adds a top-level code.
   Child codes inherit their parent's color. Codes appear even before they

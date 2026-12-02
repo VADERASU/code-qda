@@ -358,8 +358,11 @@ class E2E(unittest.TestCase):
 
     def test_codebook_map(self):
         """With no transcript open, the sidebar opens folded and the main pane
-        draws the codebook, which can be reshaped there and saves to codes.json."""
+        draws the codebook, as a treemap or a grid, which can be reshaped there
+        and saves to codes.json."""
         b = self.browser
+        b.call("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
         project = support.fixture_project(support.temp_dir(self))
         md = project.md_dir
         (md / "codes.json").write_text(json.dumps([
@@ -383,28 +386,47 @@ class E2E(unittest.TestCase):
                 b.drain(0.2)
             self.fail(f"codes.json never changed as expected: {codes()}")
 
+        def choose(label):
+            b.js(f"[...document.querySelectorAll('.map-segmented button')]"
+                 f".find(button => button.textContent === {json.dumps(label)}).click()")
+
         server = support.local_server(self, project)
         b.go(f"http://localhost:{server.port}/")
-        b.wait_for("document.querySelectorAll('#codebook-map .map-item').length === 6")
+        # The treemap first: every code a tile, nested in its parent's.
+        b.wait_for("document.querySelectorAll('#codebook-map .map-tile').length === 5")
         self.assertEqual(b.js("getComputedStyle(document.getElementById('empty-state')).display"), "none")
         self.assertIn("5 codes in 2 categories · 2 coded passages · 2 unused",
                       b.js("document.querySelector('.map-summary').textContent"))
-        # The sidebar shows the categories alone; the map, small enough, shows everything.
+        self.assertLessEqual(b.js("document.getElementById('main').scrollHeight"),
+                             b.js("document.getElementById('main').clientHeight"), "the treemap fits the pane")
+        item = "document.querySelector('.map-item[data-code-id=\"{}\"]')".format
+        box = "{}.getBoundingClientRect()".format
+        self.assertTrue(b.js(f"""(() => {{ const outer = {box(item('code-root1'))}, inner = {box(item('formulas'))};
+            return inner.left >= outer.left && inner.right <= outer.right
+                && inner.top >= outer.top && inner.bottom <= outer.bottom; }})()"""))
+        # Passages set the area: Tools holds both, Data loss none.
+        self.assertGreater(b.js(f"{box(item('code-root1'))}.width * {box(item('code-root1'))}.height"),
+                           3 * b.js(f"{box(item('loss'))}.width * {box(item('loss'))}.height"))
+        self.assertTrue(b.js(f"{item('loss')}.classList.contains('unused')"))
+        # The sidebar shows the categories alone.
         self.assertFalse(b.js("Boolean(document.querySelector('#code-list [data-code-id=\"sheet\"]'))"))
         self.assertEqual(b.js("document.querySelector('#code-list .tree-toggle').textContent"), "▸")
-        item = "document.querySelector('.map-item[data-code-id=\"{}\"]')".format
-        b.js(f"{item('sheet')}.querySelector('.map-toggle').click()")
-        self.assertFalse(b.js(f"Boolean({item('formulas')})"))
-        self.assertEqual(b.js(f"{item('sheet')}.querySelector('.map-toggle').textContent"), "+1")
-        b.js(f"{item('sheet')}.querySelector('.map-toggle').click()")
-        self.assertTrue(b.js(f"Boolean({item('formulas')})"))
-        # Only codes unused everywhere, subtree included, offer deletion.
-        self.assertTrue(b.js(f"Boolean({item('notebook')}.querySelector('.map-actions .delete'))"))
-        self.assertFalse(b.js(f"Boolean({item('code-root1')}.querySelector('.map-actions .delete'))"))
 
-        b.js("""window.dragCode = (from, to, where) => {
-            const chip = id => document.querySelector(`.map-item[data-code-id="${id}"] .map-node`);
-            const source = chip(from), target = chip(to), dataTransfer = new DataTransfer();
+        # A branch's open ground zooms in; the trail leads back out.
+        b.js(f"{item('sheet')}.click()")
+        b.wait_for("document.querySelectorAll('.map-crumb').length === 3")
+        self.assertEqual(b.js("[...document.querySelectorAll('.map-tile')].map(t => t.dataset.codeId).join()"),
+                         "formulas")
+        b.js("document.querySelector('.map-crumb').click()")
+        b.wait_for("document.querySelectorAll('.map-tile').length === 5")
+
+        b.js("""window.dragCode = (from, to, where = 'inside') => {
+            const target = typeof to === 'string' ? (() => {
+                const item = document.querySelector(`.map-item[data-code-id="${to}"]`);
+                return item.querySelector('.map-node') || item;
+            })() : to;
+            const sourceItem = document.querySelector(`.map-item[data-code-id="${from}"]`);
+            const source = sourceItem.querySelector('.map-node') || sourceItem, dataTransfer = new DataTransfer();
             source.dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer}));
             const r = target.getBoundingClientRect();
             const y = where === 'before' ? r.top + 2 : where === 'after' ? r.bottom - 2 : r.top + r.height / 2;
@@ -414,18 +436,45 @@ class E2E(unittest.TestCase):
             source.dispatchEvent(new DragEvent('dragend', {bubbles: true, dataTransfer}));
             return accepted;
         }""")
-        self.assertFalse(b.js("dragCode('code-root1', 'formulas', 'inside')"), "not into its own subtree")
-        self.assertTrue(b.js("dragCode('notebook', 'sheet', 'inside')"))
+        self.assertFalse(b.js("dragCode('code-root1', 'formulas')"), "not into its own subtree")
+        self.assertTrue(b.js("dragCode('notebook', 'loss')"))
+        wait_saved(lambda c: c["notebook"]["parentId"] == "loss")
+        self.assertTrue(b.js("dragCode('notebook', document.querySelector('.map-crumb'))"))   # onto All codes
+        wait_saved(lambda c: c["notebook"]["parentId"] is None)
+        b.wait_for(f"{item('notebook')}?.classList.contains('category')")
+        self.assertTrue(b.js("dragCode('notebook', 'code-root1')"))
+        wait_saved(lambda c: c["notebook"]["parentId"] == "code-root1")
+
+        # Sized by codes instead, and remembered.
+        choose("Codes")
+        b.wait_for("document.querySelector('.map-hint').textContent.includes('number of codes')")
+        self.assertEqual(b.js("JSON.parse(localStorage.getItem('code-qda.codebook-map')).size"), "codes")
+
+        # The grid: a card per category, its codes indented beneath.
+        choose("Grid")
+        b.wait_for("document.querySelectorAll('#codebook-map .map-card').length === 2")
+        b.wait_for(f"Boolean({item('notebook')})")
+        self.assertEqual(b.js(f"{item('formulas')}.dataset.depth"), "3")
+        b.js(f"{item('sheet')}.querySelector('.map-toggle').click()")
+        self.assertFalse(b.js(f"Boolean({item('formulas')})"))
+        self.assertEqual(b.js(f"{item('sheet')}.querySelector('.map-toggle').textContent"), "+1")
+        b.js(f"{item('sheet')}.querySelector('.map-toggle').click()")
+        self.assertTrue(b.js(f"Boolean({item('formulas')})"))
+        # Only codes unused everywhere, subtree included, offer deletion.
+        self.assertTrue(b.js(f"Boolean({item('notebook')}.querySelector('.map-actions .delete'))"))
+        self.assertFalse(b.js(f"Boolean({item('code-root1')}.querySelector('.map-actions .delete'))"))
+
+        self.assertTrue(b.js("dragCode('notebook', 'sheet')"))
         wait_saved(lambda c: c["notebook"]["parentId"] == "sheet")
-        b.wait_for(f"{item('notebook')}?.offsetLeft > {item('sheet')}.offsetLeft")
-        self.assertTrue(b.js("dragCode('formulas', '', 'inside')"))   # onto All codes
+        b.wait_for(f"{item('notebook')}?.dataset.depth === '3'")
+        # A category's edge places a code among the categories.
+        self.assertTrue(b.js("dragCode('formulas', 'loss', 'after')"))
         wait_saved(lambda c: c["formulas"]["parentId"] is None)
         b.wait_for("document.querySelectorAll('.map-node.category').length === 3")
         roots = "[...document.querySelectorAll('.map-node.category')].map(n => n.parentElement.dataset.codeId).join()"
-        before = b.js(roots)
-        self.assertTrue(before.startswith("loss,code-root1"), before)
+        self.assertEqual(b.js(roots), "loss,formulas,code-root1")
         self.assertTrue(b.js("dragCode('loss', 'code-root1', 'after')"))
-        b.wait_for(f"{roots}.startsWith('code-root1,loss')")
+        b.wait_for(f"{roots} === 'formulas,code-root1,loss'")
         self.assertTrue(codes()["loss"].get("manualOrder"))
 
         # A code's passages replace the map, and lead back to it.
@@ -446,9 +495,13 @@ class E2E(unittest.TestCase):
         wait_saved(lambda c: c["code-root1"]["name"] == "Tooling")
         b.wait_for(f"{item('code-root1')}.querySelector('.map-name').textContent === 'Tooling'")
 
-        # Searching the sidebar dims the rest of the map.
+        # Searching the sidebar dims the rest of the map, in either view.
         b.js("""(() => { const search = document.getElementById('code-search'); search.value = 'loss';
             search.dispatchEvent(new Event('input')); })()""")
+        self.assertTrue(b.js(f"{item('code-root1')}.classList.contains('dim')"))
+        self.assertFalse(b.js(f"{item('loss')}.classList.contains('dim')"))
+        choose("Treemap")
+        b.wait_for(f"{item('code-root1')}?.classList.contains('map-tile')")
         self.assertTrue(b.js(f"{item('code-root1')}.classList.contains('dim')"))
         self.assertFalse(b.js(f"{item('loss')}.classList.contains('dim')"))
 

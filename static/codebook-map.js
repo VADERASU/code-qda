@@ -1,30 +1,63 @@
-// While no transcript is open, the main pane draws the shared codebook as a
-// tree, left to right: All codes, then each category, then its codes. It edits
-// through the sidebar's overview handlers, so both views save the same way and
-// are redrawn from the same state after every change.
+// While no transcript is open, the main pane shows the shared codebook across
+// its whole width, in one of two views:
 //
-// Folding here belongs to the map, apart from the sidebar's: the sidebar is
-// for finding one code, the map for seeing the codebook's shape.
+//   grid     every category is a card, and the cards flow down and across in
+//            columns. Each card lists its codes, indented, over a bar for how
+//            much each holds. For reading the whole codebook and reshaping it.
+//   treemap  nested tiles whose area follows coded passages (or the number of
+//            codes): where the coding went, at a glance. Branches too small to
+//            open show how many codes they hold; zoom in to see them.
+//
+// Both edit through the sidebar's overview handlers, so every view saves the
+// same way and is redrawn from the same state after every change. Folding and
+// zoom belong to the map, apart from the sidebar's: the sidebar is for finding
+// one code, the map for seeing the codebook's shape.
 
 import {h} from './dom.js';
 import {state, getOverviewChildren, getOverviewEffectiveColor, overviewIsDescendant} from './state.js';
 
-const ROW = 30;           // vertical pitch of one visible row; chips are 24px tall
-const CATEGORY_GAP = 12;  // extra room between top-level categories
-const LINK_SPAN = [44, 88];  // horizontal room for the links between two columns: least, most
-const ALL = '';           // the synthetic "All codes" node: drop a code here to make it top-level
-const SVG = 'http://www.w3.org/2000/svg';
+const ALL = '';           // the synthetic root: drop a code here to make it top-level
+const PREFS_KEY = 'code-qda.codebook-map';
+const VIEWS = ['treemap', 'grid'];
+const SIZES = ['passages', 'codes'];
 
-const folded = new Set();
-let firstFold = true;
+// Treemap geometry, in px.
+const TILE_HEADER = 20;   // the label strip of a tile that shows its children
+const TILE_PAD = 3;       // between a parent's edge and its children
+const MIN_CHILD_AREA = 1600; // a branch opens only if its children average this much
+const LABEL_MIN = [44, 17];   // the smallest tile that is labelled: narrower ones only fragment words
+const UNUSED_WEIGHT = 0.4;   // so a code with no passages still shows, as a sliver
+
+const prefs = readPrefs();
+const folded = new Set(); // grid: branches whose codes are hidden
+let zoomId = ALL;         // treemap: the branch filling the canvas
 let renaming = null;      // {id, draft, fresh} while a name is being edited
 let generation = 0;       // bumped per render, so a rename input that was replaced never commits
 let reveal = null;        // {id, at, scrolled}: a code being pointed out
 const REVEAL_MS = 1800;   // matches the map-flash animation
 let last = null;          // the last render's container and options, to redraw from
+let drawnSize = '';       // the pane size the last render was laid out for
+
+function readPrefs() {
+  const prefs = {view: 'treemap', size: 'passages'};
+  try {
+    const stored = JSON.parse(localStorage.getItem(PREFS_KEY));
+    if (VIEWS.includes(stored?.view)) prefs.view = stored.view;
+    if (SIZES.includes(stored?.size)) prefs.size = stored.size;
+  } catch { /* Defaults also work when storage is unavailable or malformed. */ }
+  return prefs;
+}
+
+function setPref(key, value) {
+  prefs[key] = value;
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); }
+  catch { /* The choice still holds for this page. */ }
+  redraw();
+}
 
 // Point out a code the next time the map is drawn (after returning from its
-// passages, or after it was moved), opening any folds that hide it.
+// passages, or after it was moved), opening any folds that hide it, and
+// zooming out if it lies outside the zoomed branch.
 export function revealInCodebookMap(codeId) {
   reveal = {id: codeId, at: performance.now(), scrolled: false};
   const seen = new Set();
@@ -34,18 +67,42 @@ export function revealInCodebookMap(codeId) {
     folded.delete(node.parentId);
     node = state.overviewById.get(node.parentId);
   }
+  if (zoomId !== ALL && !overviewIsDescendant(codeId, zoomId)) zoomId = ALL;
 }
 
 function redraw() {
   if (last) renderCodebookMap(last.container, last.options);
 }
 
+// The layout depends on the pane's size: redraw when it changes (the window,
+// or the sidebar being resized), but not for every pixel of a drag.
+let resizeFrame = 0;
+const resizeObserver = typeof ResizeObserver === 'function' && new ResizeObserver(() => {
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(() => {
+    const container = last?.container;
+    if (!container || container.hidden || state.draggedCodeId) return;
+    if (paneSize(container) !== drawnSize) redraw();
+  });
+});
+
+// The grid reflows by itself; the treemap is laid out for one size.
+function paneSize(container) {
+  return prefs.view === 'treemap' ? `${container.clientWidth}x${container.parentElement?.clientHeight}` : '';
+}
+
 export function renderCodebookMap(container, options) {
+  if (!last && resizeObserver) {
+    // The pane for the window and the sidebar; the map itself for a scrollbar.
+    resizeObserver.observe(container);
+    if (container.parentElement) resizeObserver.observe(container.parentElement);
+  }
   last = {container, options};
   generation += 1;
   const focused = container.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
   container.replaceChildren();
   container.classList.remove('dragging');
+  container.dataset.view = prefs.view;
 
   if (!state.overviewLoaded) {
     container.append(h('p', {class: 'map-message'},
@@ -61,19 +118,15 @@ export function renderCodebookMap(container, options) {
   for (const id of folded) {
     if (!model.kids.get(id)?.length) folded.delete(id);
   }
+  if (zoomId !== ALL && !model.kids.get(zoomId)?.length) zoomId = ALL;
   if (renaming && !state.overviewById.has(renaming.id)) renaming = null;
-  if (firstFold) {
-    firstFold = false;
-    foldToFit(model, container);
-  }
 
-  const visibleIds = options.visibleIds || null;
-  const {items, height} = layout(model, visibleIds);
-  const canvas = h('div', {class: 'map-canvas', role: 'group', 'aria-label': 'Codebook map'});
-  container.append(header(model, options.handlers), hint(), canvas);
-  drawItems(canvas, items, model, options);
+  container.append(header(model, options.handlers), hint(model));
+  drawnSize = paneSize(container);
+  if (prefs.view === 'treemap') drawTreemap(container, model, options);
+  else drawGrid(container, model, options);
 
-  const input = canvas.querySelector('.map-rename');
+  const input = container.querySelector('.map-rename');
   if (input) {
     input.focus();
     if (renaming.fresh) input.select();
@@ -81,103 +134,64 @@ export function renderCodebookMap(container, options) {
   } else if (focused) {
     container.querySelector(`[data-focus="${CSS.escape(focused)}"]`)?.focus();
   }
-  canvas.style.height = `${height}px`;
-  pointOut(canvas);
+  pointOut(container);
 }
 
 // Redraws can come in quick succession (a save, then the codebook reloaded),
 // so the highlight carries on from where it was rather than starting over.
-function pointOut(canvas) {
+// A code too small to draw in the treemap is pointed out by its nearest
+// ancestor that is drawn.
+function pointOut(container) {
   const elapsed = reveal ? performance.now() - reveal.at : Infinity;
   if (elapsed >= REVEAL_MS) {
     reveal = null;
     return;
   }
-  const item = canvas.querySelector(`.map-item[data-code-id="${CSS.escape(reveal.id)}"]`);
+  let item = null;
+  const seen = new Set();
+  for (let id = reveal.id; id && !item && !seen.has(id); id = state.overviewById.get(id)?.parentId) {
+    seen.add(id);
+    item = container.querySelector(`.map-item[data-code-id="${CSS.escape(id)}"]`);
+  }
   if (!item) return;
-  const chip = item.querySelector('.map-node');
-  chip.style.animationDelay = `${-elapsed}ms`;
-  chip.classList.add('flash');
+  const mark = item.querySelector('.map-node') || item;
+  mark.style.animationDelay = `${-elapsed}ms`;
+  mark.classList.add('flash');
   if (!reveal.scrolled) {
     reveal.scrolled = true;
     item.scrollIntoView({block: 'nearest', inline: 'nearest'});
   }
 }
 
-// --- model and layout ------------------------------------------------------
+// --- model -------------------------------------------------------------------
 
 function buildModel() {
   const kids = new Map();    // id -> children, in the sidebar's order
+  const own = new Map();     // id -> passages coded with this code itself
   const total = new Map();   // id -> coded passages in its subtree
   const size = new Map();    // id -> number of codes below it
-  const walk = id => {
+  const depth = new Map();   // id -> 1 for a category, 2 for its codes, ...
+  const walk = (id, level) => {
     const children = getOverviewChildren(id);
     kids.set(id, children);
-    let sum = id === ALL ? 0 : state.overviewCountsById.get(id) || 0;
+    depth.set(id, level);
+    const mine = id === ALL ? 0 : state.overviewCountsById.get(id) || 0;
+    own.set(id, mine);
+    let sum = mine;
     let below = 0;
     for (const child of children) {
-      walk(child.id);
+      walk(child.id, level + 1);
       sum += total.get(child.id);
       below += 1 + size.get(child.id);
     }
     total.set(id, sum);
     size.set(id, below);
   };
-  walk(ALL);
-  return {kids, total, size};
+  walk(ALL, 0);
+  return {kids, own, total, size, depth};
 }
 
-// The first view should about fill the screen. Categories always show their
-// codes; deeper branches open shallowest first, in reading order, while they
-// still fit, and the rest start folded. Reading on is one click.
-function foldToFit(model, container) {
-  const available = (container.parentElement?.clientHeight || window.innerHeight) - 150;
-  const budget = Math.max(12, Math.floor(available / ROW));
-  const categories = model.kids.get(ALL);
-  let rows = (categories.length - 1) * CATEGORY_GAP / ROW;
-  for (const category of categories) rows += Math.max(1, model.kids.get(category.id).length);
-  const pending = categories.flatMap(category => model.kids.get(category.id));
-  while (pending.length) {
-    const node = pending.shift();
-    const children = model.kids.get(node.id);
-    if (!children.length) continue;
-    if (rows + children.length - 1 <= budget) {
-      rows += children.length - 1;
-      pending.push(...children);
-    } else {
-      folded.add(node.id);
-    }
-  }
-}
-
-// Leaves take one row each, in order; a parent sits level with the middle of
-// its children. While searching, a fold that hides a match is held open.
-function layout(model, visibleIds) {
-  const items = [];
-  let cursor = 0;
-  const place = (id, node, depth) => {
-    const children = model.kids.get(id);
-    const held = Boolean(visibleIds) && children.some(child => visibleIds.has(child.id));
-    const item = {id, node, depth, children: [], held,
-      open: children.length > 0 && (id === ALL || held || !folded.has(id))};
-    items.push(item);
-    if (item.open) {
-      children.forEach((child, index) => {
-        if (depth === 0 && index > 0) cursor += CATEGORY_GAP;
-        item.children.push(place(child.id, child, depth + 1));
-      });
-      item.y = (item.children[0].y + item.children.at(-1).y) / 2;
-    } else {
-      item.y = cursor;
-      cursor += ROW;
-    }
-    return item;
-  };
-  place(ALL, null, 0);
-  return {items, height: cursor};
-}
-
-// --- drawing -----------------------------------------------------------------
+// --- shared pieces -------------------------------------------------------------
 
 function plural(count, word, words = `${word}s`) {
   return `${count} ${count === 1 ? word : words}`;
@@ -188,7 +202,6 @@ function header(model, handlers) {
   const categories = model.kids.get(ALL).length;
   const passages = model.total.get(ALL);
   const unused = state.overviewCodeTree.filter(node => model.total.get(node.id) === 0).length;
-  const branches = state.overviewCodeTree.filter(node => model.kids.get(node.id)?.length);
 
   const summary = h('p', {class: 'map-summary'},
     `${plural(codes, 'code')} in ${plural(categories, 'category', 'categories')} · `
@@ -197,22 +210,44 @@ function header(model, handlers) {
     summary.append(' · ', h('span', {class: 'map-unused-key', title: 'Codes with no coded passages in any transcript'},
       `${unused} unused`));
   }
-  return h('div', {class: 'map-header'},
-    h('div', {}, h('h2', {}, 'Codebook'), summary),
-    h('div', {class: 'map-tools'},
+
+  const tools = h('div', {class: 'map-tools'},
+    segmented('View', VIEWS, prefs.view, {treemap: 'Treemap', grid: 'Grid'}, value => setPref('view', value)));
+  if (prefs.view === 'grid') {
+    const branches = state.overviewCodeTree.filter(node => model.kids.get(node.id)?.length);
+    tools.append(
       h('button', {type: 'button', 'data-focus': 'tool:unfold', disabled: folded.size === 0,
         onclick: () => { folded.clear(); redraw(); }}, 'Expand all'),
       h('button', {type: 'button', 'data-focus': 'tool:fold',
         disabled: branches.length === 0 || branches.every(node => folded.has(node.id)),
-        onclick: () => { branches.forEach(node => folded.add(node.id)); redraw(); }}, 'Collapse all'),
-      h('button', {type: 'button', 'data-focus': 'tool:add',
-        onclick: () => handlers.onAddChildCode(null)}, '+ New code')));
+        onclick: () => { branches.forEach(node => folded.add(node.id)); redraw(); }}, 'Collapse all'));
+  } else {
+    tools.append(segmented('Size tiles by', SIZES, prefs.size, {passages: 'Passages', codes: 'Codes'},
+      value => setPref('size', value)));
+  }
+  tools.append(h('button', {type: 'button', 'data-focus': 'tool:add',
+    onclick: () => handlers.onAddChildCode(null)}, '+ New code'));
+
+  return h('div', {class: 'map-header'},
+    h('div', {}, h('h2', {}, 'Codebook'), summary),
+    tools);
 }
 
-function hint() {
-  return h('p', {class: 'map-hint'},
-    'Click a code to read its passages. Drag a code onto another to nest it, onto a code’s top or bottom edge '
-    + 'to reorder, or onto All codes to make it a category.');
+function segmented(label, values, current, names, choose) {
+  return h('div', {class: 'map-segmented', role: 'group', 'aria-label': label, title: label},
+    values.map(value => h('button', {type: 'button', 'data-focus': `${label}:${value}`,
+      'aria-pressed': String(value === current),
+      onclick: () => { if (value !== current) choose(value); }}, names[value])));
+}
+
+function hint(model) {
+  const text = prefs.view === 'grid'
+    ? 'Click a code to read its passages. Drag a code onto another to nest it, or onto a code’s top or bottom '
+      + 'edge to place it before or after; a category’s edge makes it a category.'
+    : `Area follows ${prefs.size === 'codes' || !model.total.get(ALL) ? 'the number of codes' : 'coded passages'}. `
+      + 'Click a code to read its passages, or a branch to zoom in. '
+      + 'Drag a code onto another to nest it, or onto All codes to make it a category.';
+  return h('p', {class: 'map-hint'}, text);
 }
 
 function emptyCodebook(handlers) {
@@ -221,59 +256,6 @@ function emptyCodebook(handlers) {
     h('p', {}, 'Open a transcript and select a passage to create the first code, or start the codebook here.'),
     h('button', {type: 'button', 'data-focus': 'tool:add', onclick: () => handlers.onAddChildCode(null)},
       '+ New code'));
-}
-
-function drawItems(canvas, items, model, options) {
-  const elements = items.map(item => makeItem(item, model, options));
-  canvas.append(...elements);
-
-  // Columns are as wide as their widest item, so every level lines up.
-  const widths = [];
-  items.forEach((item, index) => {
-    item.width = elements[index].offsetWidth;
-    widths[item.depth] = Math.max(widths[item.depth] || 0, item.width);
-  });
-  // Spread the columns into a wide pane, within limits, for gentler links.
-  const [least, most] = LINK_SPAN;
-  const room = (canvas.parentElement.clientWidth - widths.reduce((sum, width) => sum + width, 0))
-    / Math.max(1, widths.length - 1);
-  const span = Math.max(least, Math.min(most, room));
-  const columns = [0];
-  widths.forEach((width, depth) => { columns[depth + 1] = columns[depth] + width + span; });
-  items.forEach((item, index) => {
-    item.x = columns[item.depth];
-    elements[index].style.left = `${item.x}px`;
-    elements[index].style.top = `${item.y}px`;
-  });
-
-  const heaviest = Math.max(1, ...model.kids.get(ALL).map(category => model.total.get(category.id)));
-  const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('class', 'map-links');
-  svg.setAttribute('aria-hidden', 'true');
-  for (const item of items) {
-    const x1 = item.x + item.width;
-    const y1 = item.y + ROW / 2;
-    for (const child of item.children) {
-      const x2 = child.x;
-      const y2 = child.y + ROW / 2;
-      const middle = (x1 + x2) / 2;
-      const total = model.total.get(child.id);
-      const path = document.createElementNS(SVG, 'path');
-      path.setAttribute('d', `M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`);
-      // Line weight follows how much has been coded down that branch.
-      path.setAttribute('stroke-width', total ? (1.25 + 4.25 * Math.sqrt(total / heaviest)).toFixed(2) : '1');
-      // Palette colors are light; darken them enough to read as lines.
-      path.style.stroke = `color-mix(in srgb, ${getOverviewEffectiveColor(child.id)} 72%, #3c4043)`;
-      if (!total) path.classList.add('unused');
-      if (options.visibleIds && !options.visibleIds.has(child.id)) path.classList.add('dim');
-      svg.append(path);
-    }
-  }
-  const right = Math.max(...items.map(item => item.x + item.width));
-  svg.setAttribute('width', right);
-  svg.setAttribute('height', Math.max(...items.map(item => item.y)) + ROW);
-  canvas.prepend(svg);
-  canvas.style.width = `${right}px`;
 }
 
 function highlighted(text, ranges = []) {
@@ -300,74 +282,47 @@ function pathLabel(node) {
   return names.join(' / ');
 }
 
+function countTitle(model, id) {
+  const below = model.size.get(id);
+  return plural(model.total.get(id), 'coded passage') + (below ? `, with the ${plural(below, 'code')} below it` : '');
+}
+
+function nameControl(node, model, {handlers, nameHighlights}) {
+  if (renaming?.id === node.id) return renameInput(node, handlers);
+  return h('button', {type: 'button', class: 'map-name', 'data-focus': `name:${node.id}`,
+    title: `${pathLabel(node)} · ${countTitle(model, node.id)}\nClick to read its passages · F2 to rename`,
+    onclick: () => handlers.onToggleOverview(node.id),
+    onkeydown: event => {
+      if (event.key === 'F2') {
+        event.preventDefault();
+        startRename(node.id);
+      }
+    }}, h('span', {class: 'map-name-text'}, ...highlighted(node.name, nameHighlights?.get(node.id))));
+}
+
+function swatch(node, handlers) {
+  return h('button', {type: 'button', class: 'map-swatch', 'data-focus': `color:${node.id}`,
+    title: 'Change color', 'aria-label': `Change color of ${node.name}`,
+    onclick: event => handlers.onOpenColorPicker(node.id, event.currentTarget)});
+}
+
 function actionButton(label, title, onclick, extraClass = '') {
   return h('button', {type: 'button', class: extraClass, title, 'aria-label': title, onclick}, label);
 }
 
-function makeItem(item, model, {handlers, visibleIds, nameHighlights}) {
-  const {id, node, depth} = item;
-  const total = model.total.get(id);
-  const below = model.size.get(id);
-  const kind = !node ? 'root' : depth === 1 ? 'category' : 'code';
-  const chip = h('div', {class: `map-node ${kind}${node && total === 0 ? ' unused' : ''}`});
-  const wrapper = h('div', {class: 'map-item', 'data-code-id': id}, chip);
-  wrapper.style.setProperty('--code-color', node ? getOverviewEffectiveColor(id) : '#5f6368');
-  if (visibleIds && node && !visibleIds.has(id)) wrapper.classList.add('dim');
-
-  if (kind === 'category') {
-    chip.append(h('button', {type: 'button', class: 'map-swatch', 'data-focus': `color:${id}`,
-      title: 'Change color', 'aria-label': `Change color of ${node.name}`,
-      onclick: event => handlers.onOpenColorPicker(id, event.currentTarget)}));
+function actions(node, model, handlers, extra = []) {
+  const bar = h('span', {class: 'map-actions'}, ...extra);
+  bar.append(actionButton('rename', `Rename ${node.name}`, () => startRename(node.id)));
+  bar.append(actionButton('+ child', `Add a code under ${node.name}`, () => {
+    folded.delete(node.id);
+    handlers.onAddChildCode(node.id);
+  }));
+  // Unused everywhere, its whole subtree included: the same rule as the sidebar.
+  if (model.total.get(node.id) === 0) {
+    bar.append(actionButton('delete', `Delete unused code ${node.name}`,
+      () => handlers.onDeleteCodeNode(node.id), 'delete'));
   }
-  if (!node) {
-    chip.append(h('span', {class: 'map-name', title: 'Drop a code here to make it a category'}, 'All codes'));
-  } else if (renaming?.id === id) {
-    chip.append(renameInput(node, handlers));
-  } else {
-    chip.append(h('button', {type: 'button', class: 'map-name', 'data-focus': `name:${id}`,
-      title: `${pathLabel(node)}\nClick to read its passages · F2 to rename`,
-      onclick: () => handlers.onToggleOverview(id),
-      onkeydown: event => {
-        if (event.key === 'F2') {
-          event.preventDefault();
-          startRename(id);
-        }
-      }}, ...highlighted(node.name, nameHighlights?.get(id))));
-  }
-  chip.append(h('span', {class: 'map-count', title: plural(total, 'coded passage')
-    + (below ? `, with the ${plural(below, 'code')} below it` : '')}, String(total)));
-
-  const actions = h('span', {class: 'map-actions'});
-  if (node) {
-    actions.append(actionButton('rename', `Rename ${node.name}`, () => startRename(id)));
-    actions.append(actionButton('+ child', `Add a code under ${node.name}`, () => {
-      folded.delete(id);
-      handlers.onAddChildCode(id);
-    }));
-    // Unused everywhere, its whole subtree included: the same rule as the sidebar.
-    if (total === 0) {
-      actions.append(actionButton('delete', `Delete unused code ${node.name}`,
-        () => handlers.onDeleteCodeNode(id), 'delete'));
-    }
-  } else {
-    actions.append(actionButton('+ category', 'Add a top-level code', () => handlers.onAddChildCode(null)));
-  }
-  chip.append(actions);
-
-  if (node && model.kids.get(id).length) {
-    wrapper.append(h('button', {type: 'button', class: `map-toggle${item.open ? '' : ' folded'}`,
-      'data-focus': `fold:${id}`, 'aria-expanded': String(item.open), disabled: item.held,
-      title: item.held ? 'Open while searching'
-        : item.open ? `Fold ${node.name}` : `Show the ${plural(below, 'code')} under ${node.name}`,
-      onclick: () => {
-        if (item.open) folded.add(id);
-        else folded.delete(id);
-        redraw();
-      }}, item.open ? '−' : `+${below}`));
-  }
-
-  attachDrag(chip, wrapper, item, handlers);
-  return wrapper;
+  return bar;
 }
 
 function startRename(id) {
@@ -411,24 +366,321 @@ function renameInput(node, handlers) {
   return input;
 }
 
-// --- drag and drop -------------------------------------------------------------
-// The middle of a code nests the dragged one inside it; its top or bottom edge
-// places it just before or after, as a sibling. Codes dragged from the sidebar
-// drop here too, and the other way round: both use state.draggedCodeId.
+function isDim(id, visibleIds) {
+  return Boolean(visibleIds) && id !== ALL && !visibleIds.has(id);
+}
 
-function dropZone(chip, item, event) {
-  if (!item.node) return 'inside';
+// --- grid ----------------------------------------------------------------------
+// Cards flow down, then across, in the sidebar's order; the browser balances
+// the columns. Bars share one scale across the grid, so cards compare.
+
+function drawGrid(container, model, options) {
+  const grid = h('div', {class: 'map-grid', role: 'group', 'aria-label': 'Codebook map'});
+  const codes = state.overviewCodeTree.filter(node => model.depth.get(node.id) > 1);
+  const scale = {
+    category: Math.max(1, ...model.kids.get(ALL).map(node => model.total.get(node.id))),
+    code: Math.max(1, ...codes.map(node => model.total.get(node.id))),
+  };
+  for (const category of model.kids.get(ALL)) grid.append(card(category, model, options, scale));
+  container.append(grid);
+}
+
+function held(id, model, visibleIds) {
+  return Boolean(visibleIds) && model.kids.get(id).some(child => visibleIds.has(child.id));
+}
+
+function card(category, model, options, scale) {
+  const {handlers, visibleIds} = options;
+  const element = h('section', {class: 'map-card', 'aria-label': category.name});
+  element.style.setProperty('--code-color', getOverviewEffectiveColor(category.id));
+  const top = row(category, model, options, {fill: model.total.get(category.id) / scale.category});
+  top.chip.prepend(swatch(category, handlers));
+  element.append(top.item);
+  if (top.open) {
+    const list = h('div', {class: 'map-rows'});
+    const walk = parent => {
+      for (const child of model.kids.get(parent.id)) {
+        const line = row(child, model, options, {fill: model.total.get(child.id) / scale.code});
+        list.append(line.item);
+        if (line.open) walk(child);
+      }
+    };
+    walk(category);
+    element.append(list);
+  }
+  if (isDim(category.id, visibleIds)) element.classList.add('dim');
+  return element;
+}
+
+function row(node, model, options, {fill}) {
+  const {handlers, visibleIds} = options;
+  const id = node.id;
+  const depth = model.depth.get(id);
+  const total = model.total.get(id);
+  const below = model.size.get(id);
+  const branch = model.kids.get(id).length > 0;
+  const isHeld = branch && held(id, model, visibleIds);
+  const open = branch && (isHeld || !folded.has(id));
+  const kind = depth === 1 ? 'category' : 'code';
+
+  const chip = h('div', {class: `map-node ${kind}${total === 0 ? ' unused' : ''}`});
+  const item = h('div', {class: `map-item map-row ${kind}`, 'data-code-id': id, 'data-depth': String(depth)}, chip);
+  item.style.setProperty('--depth', String(depth - 1));
+  item.style.setProperty('--fill', String(Math.min(1, fill)));
+  if (isDim(id, visibleIds)) item.classList.add('dim');
+
+  chip.append(h('span', {class: 'map-fill', 'aria-hidden': 'true'}));
+  chip.append(nameControl(node, model, options));
+  chip.append(h('span', {class: 'map-count', title: countTitle(model, id)}, String(total)));
+  if (branch) {
+    chip.append(h('button', {type: 'button', class: `map-toggle${open ? '' : ' folded'}`,
+      'data-focus': `fold:${id}`, 'aria-expanded': String(open), disabled: isHeld,
+      title: isHeld ? 'Open while searching'
+        : open ? `Fold ${node.name}` : `Show the ${plural(below, 'code')} under ${node.name}`,
+      onclick: () => {
+        if (open) folded.add(id);
+        else folded.delete(id);
+        redraw();
+      }}, open ? '−' : `+${below}`));
+  }
+  chip.append(actions(node, model, handlers));
+  attachDrag(chip, item, id);
+  attachDrop(chip, id, event => edgeZone(chip, event), handlers);
+  return {item, chip, open};
+}
+
+// The middle of a code nests the dragged one inside it; its top or bottom edge
+// places it just before or after, as a sibling.
+function edgeZone(chip, event) {
   const rect = chip.getBoundingClientRect();
   const at = (event.clientY - rect.top) / rect.height;
   return at < 0.28 ? 'before' : at > 0.72 ? 'after' : 'inside';
 }
 
-function dropMove(item, zone, handlers) {
+// --- treemap -------------------------------------------------------------------
+// Squarified (Bruls, Huizing & van Wijk): siblings heaviest first, laid in rows
+// along the shorter side, each row grown while it makes its tiles squarer.
+// A parent's own passages keep their share of its area, after its children.
+
+function squarify(entries, x, y, w, h) {
+  const out = [];
+  const sum = entries.reduce((total, entry) => total + entry.weight, 0);
+  if (sum <= 0 || w <= 0 || h <= 0) return out;
+  const scale = (w * h) / sum;
+  const rest = entries.map(entry => ({entry, area: entry.weight * scale}));
+  const worst = (row, rowArea, side) => {
+    const largest = Math.max(...row.map(cell => cell.area));
+    const smallest = Math.min(...row.map(cell => cell.area));
+    return Math.max(side * side * largest / (rowArea * rowArea), rowArea * rowArea / (side * side * smallest));
+  };
+  while (rest.length) {
+    const side = Math.min(w, h);
+    const row = [rest.shift()];
+    let rowArea = row[0].area;
+    while (rest.length
+        && worst([...row, rest[0]], rowArea + rest[0].area, side) <= worst(row, rowArea, side)) {
+      rowArea += rest[0].area;
+      row.push(rest.shift());
+    }
+    if (w >= h) {
+      const width = rest.length ? rowArea / h : w;
+      let top = y;
+      for (const cell of row) {
+        const height = cell.area / width;
+        out.push({entry: cell.entry, x, y: top, w: width, h: height});
+        top += height;
+      }
+      x += width;
+      w -= width;
+    } else {
+      const height = rest.length ? rowArea / w : h;
+      let left = x;
+      for (const cell of row) {
+        const width = cell.area / height;
+        out.push({entry: cell.entry, x: left, y, w: width, h: height});
+        left += width;
+      }
+      y += height;
+      h -= height;
+    }
+  }
+  return out;
+}
+
+function weightOf(id, model, byCodes) {
+  if (byCodes) return 1 + model.size.get(id);
+  return Math.max(model.total.get(id), UNUSED_WEIGHT);
+}
+
+// Tiles are laid out flat, parents before their children, so a child is drawn
+// above its parent and each tile takes its own pointer events.
+function layoutTreemap(model, width, height, byCodes) {
+  const tiles = [];
+  const lay = (parentId, x, y, w, h, level) => {
+    const children = model.kids.get(parentId);
+    const entries = children
+      .map(node => ({node, weight: weightOf(node.id, model, byCodes)}))
+      .sort((a, b) => b.weight - a.weight);
+    // Passages coded on the parent itself, not refined into a child.
+    const direct = parentId !== ALL && !byCodes ? model.own.get(parentId) : 0;
+    if (direct > 0) entries.push({node: null, weight: direct});
+    for (const cell of squarify(entries, x, y, w, h)) {
+      if (!cell.entry.node) {
+        tiles.push({direct: direct, parentId, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h});
+        continue;
+      }
+      const node = cell.entry.node;
+      const tile = {id: node.id, node, level, x: cell.x, y: cell.y, w: cell.w, h: cell.h, open: false};
+      tiles.push(tile);
+      const count = model.kids.get(node.id).length;
+      if (!count) continue;
+      const inner = {x: cell.x + TILE_PAD, y: cell.y + TILE_HEADER, w: cell.w - 2 * TILE_PAD,
+        h: cell.h - TILE_HEADER - TILE_PAD};
+      if (inner.w >= 40 && inner.h >= 24 && inner.w * inner.h / count >= MIN_CHILD_AREA) {
+        tile.open = true;
+        lay(node.id, inner.x, inner.y, inner.w, inner.h, level + 1);
+      }
+    }
+  };
+  lay(zoomId, 0, 0, width, height, 1);
+  return tiles;
+}
+
+function drawTreemap(container, model, options) {
+  const {handlers, visibleIds} = options;
+  container.append(breadcrumb(model, handlers));
+  const canvas = h('div', {class: 'map-treemap', role: 'group', 'aria-label': 'Codebook treemap'});
+  container.append(canvas);
+
+  // Fill what is left of the pane below the header, so the whole map is in view.
+  const pane = container.parentElement;
+  const paneRect = pane.getBoundingClientRect();
+  const top = canvas.getBoundingClientRect().top - paneRect.top + pane.scrollTop;
+  const bottom = parseFloat(getComputedStyle(pane).paddingBottom) || 0;
+  const width = canvas.clientWidth;
+  const height = Math.max(360, Math.floor(pane.clientHeight - top - bottom) - 1);
+  canvas.style.height = `${height}px`;
+
+  const byCodes = prefs.size === 'codes' || model.total.get(ALL) === 0;
+  for (const tile of layoutTreemap(model, width, height, byCodes)) {
+    canvas.append(tile.node ? makeTile(tile, model, options) : directTile(tile));
+  }
+  for (const tile of canvas.querySelectorAll('.map-tile')) {
+    if (isDim(tile.dataset.codeId, visibleIds)) tile.classList.add('dim');
+  }
+}
+
+function breadcrumb(model, handlers) {
+  const trail = [];
+  const seen = new Set();
+  for (let id = zoomId; id && !seen.has(id); id = state.overviewById.get(id)?.parentId || ALL) {
+    seen.add(id);
+    trail.unshift(state.overviewById.get(id));
+  }
+  const nav = h('nav', {class: 'map-crumbs', 'aria-label': 'Treemap zoom'});
+  [null, ...trail].forEach((node, index, all) => {
+    const id = node ? node.id : ALL;
+    const current = index === all.length - 1;
+    if (index) nav.append(h('span', {class: 'map-crumb-sep', 'aria-hidden': 'true'}, '›'));
+    const crumb = h('button', {type: 'button', class: 'map-crumb', 'data-focus': `zoom:${id}`,
+      'aria-current': current ? 'location' : false,
+      title: current ? (node ? countTitle(model, id) : 'Drop a code here to make it a category')
+        : `Zoom out to ${node ? node.name : 'All codes'}`,
+      onclick: () => { if (!current) { zoomId = id; redraw(); } }},
+      node ? node.name : 'All codes', h('span', {class: 'map-count'}, String(model.total.get(id))));
+    if (node) crumb.style.setProperty('--code-color', getOverviewEffectiveColor(id));
+    attachDrop(crumb, id, () => 'inside', handlers);
+    nav.append(crumb);
+  });
+  return nav;
+}
+
+function px(tile) {
+  const left = Math.round(tile.x);
+  const top = Math.round(tile.y);
+  return {left, top, width: Math.round(tile.x + tile.w) - left, height: Math.round(tile.y + tile.h) - top};
+}
+
+function place(element, tile) {
+  const {left, top, width, height} = px(tile);
+  Object.assign(element.style, {left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`});
+  return {width, height};
+}
+
+// Deeper tiles are more saturated, so nesting reads at a glance.
+function tint(level) {
+  return Math.min(60, 26 + (level - 1) * 12);
+}
+
+function makeTile(tile, model, options) {
+  const {handlers} = options;
+  const {id, node, level, open} = tile;
+  const total = model.total.get(id);
+  const below = model.size.get(id);
+  const branch = below > 0;
+  const kind = node.parentId ? 'code' : 'category';
+  const element = h('div', {class: `map-item map-tile ${kind}${open ? ' open' : ''}${branch ? ' branch' : ''}`
+    + `${total === 0 ? ' unused' : ''}`, 'data-code-id': id,
+    title: `${pathLabel(node)}\n${countTitle(model, id)}`});
+  element.style.setProperty('--code-color', getOverviewEffectiveColor(id));
+  element.style.setProperty('--tint', `${tint(level)}%`);
+  const {width, height} = place(element, tile);
+  if (width < LABEL_MIN[0] || height < LABEL_MIN[1]) {
+    element.classList.add('tiny');
+  } else {
+    const label = h('div', {class: 'map-label'});
+    if (!node.parentId && width >= (open ? 60 : 90)) label.append(swatch(node, handlers));
+    label.append(nameControl(node, model, options));
+    label.append(h('span', {class: 'map-count'}, String(total)));
+    if (branch && !open) {
+      label.append(h('button', {type: 'button', class: 'map-zoom folded', 'data-focus': `zoomin:${id}`,
+        title: `Zoom in to the ${plural(below, 'code')} under ${node.name}`,
+        'aria-label': `Zoom in to the ${plural(below, 'code')} under ${node.name}`,
+        onclick: () => zoomTo(id)}, `+${below}`));
+    }
+    // Room for a leaf's name to wrap onto further lines.
+    if (!open) label.style.setProperty('--lines', String(Math.max(1, Math.floor((height - 6) / 15))));
+    const zoom = branch && open
+      ? [actionButton('zoom in', `Zoom in to ${node.name}`, () => zoomTo(id))] : [];
+    // Beside the label, which clips to the tile, so the actions can float above it.
+    element.append(label, actions(node, model, handlers, zoom));
+  }
+  // A tile's open ground does what its name would, or zooms into a branch.
+  element.addEventListener('click', event => {
+    if (event.target.closest('button, input')) return;
+    if (branch) zoomTo(id);
+    else handlers.onToggleOverview(id);
+  });
+  attachDrag(element, element, id);
+  attachDrop(element, id, () => 'inside', handlers);
+  return element;
+}
+
+function directTile(tile) {
+  const element = h('div', {class: 'map-direct', 'aria-hidden': 'true'});
+  element.style.setProperty('--code-color', getOverviewEffectiveColor(tile.parentId));
+  const {width, height} = place(element, tile);
+  if (width >= 70 && height >= 18) element.textContent = `${tile.direct} direct`;
+  const parent = state.overviewById.get(tile.parentId);
+  element.title = `${plural(tile.direct, 'passage')} coded with ${parent?.name ?? 'this code'} itself`;
+  return element;
+}
+
+function zoomTo(id) {
+  zoomId = id;
+  redraw();
+}
+
+// --- drag and drop -------------------------------------------------------------
+// Codes dragged from the sidebar drop here too, and the other way round: both
+// use state.draggedCodeId.
+
+function dropMove(targetId, zone, handlers) {
   const dragged = state.overviewById.get(state.draggedCodeId);
   if (!dragged) return null;
   const from = dragged.parentId || null;
   if (zone === 'inside') {
-    const parentId = item.node ? item.id : null;
+    const parentId = targetId || null;
     if (parentId === dragged.id || from === parentId
         || (parentId && overviewIsDescendant(parentId, dragged.id))) return null;
     return () => {
@@ -437,11 +689,12 @@ function dropMove(item, zone, handlers) {
       handlers.onReparentOverviewCode(dragged.id, parentId);
     };
   }
-  if (item.id === dragged.id) return null;
-  const parentId = item.node.parentId || null;
+  const target = state.overviewById.get(targetId);
+  if (!target || target.id === dragged.id) return null;
+  const parentId = target.parentId || null;
   if (parentId && (parentId === dragged.id || overviewIsDescendant(parentId, dragged.id))) return null;
   const siblings = getOverviewChildren(parentId);
-  const index = siblings.findIndex(node => node.id === item.id) + (zone === 'after' ? 1 : 0);
+  const index = siblings.findIndex(node => node.id === target.id) + (zone === 'after' ? 1 : 0);
   if (from === parentId) {
     const current = siblings.findIndex(node => node.id === dragged.id);
     if (index === current || index === current + 1) return null;
@@ -452,40 +705,45 @@ function dropMove(item, zone, handlers) {
   };
 }
 
-function clearDropMarks(root = document) {
-  root.querySelectorAll('.map-node.drop-before, .map-node.drop-after, .map-node.drop-inside')
-    .forEach(chip => chip.classList.remove('drop-before', 'drop-after', 'drop-inside'));
+const DROP_MARKS = ['drop-before', 'drop-after', 'drop-inside'];
+
+function clearDropMarks() {
+  document.querySelectorAll('#codebook-map .drop-before, #codebook-map .drop-after, #codebook-map .drop-inside')
+    .forEach(element => element.classList.remove(...DROP_MARKS));
 }
 
-function attachDrag(chip, wrapper, item, handlers) {
-  if (item.node && renaming?.id !== item.id) {
-    chip.draggable = true;
-    chip.addEventListener('dragstart', event => {
-      state.draggedCodeId = item.id;
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', item.id);
-      // After the browser has taken its drag image, so that stays opaque.
-      setTimeout(() => {
-        if (state.draggedCodeId !== item.id) return;
-        wrapper.classList.add('dragged');
-        wrapper.closest('#codebook-map')?.classList.add('dragging');
-      });
+function attachDrag(handle, item, id) {
+  if (renaming?.id === id) return;
+  handle.draggable = true;
+  handle.addEventListener('dragstart', event => {
+    event.stopPropagation();
+    state.draggedCodeId = id;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', id);
+    // After the browser has taken its drag image, so that stays opaque.
+    setTimeout(() => {
+      if (state.draggedCodeId !== id) return;
+      item.classList.add('dragged');
+      item.closest('#codebook-map')?.classList.add('dragging');
     });
-  }
-  chip.addEventListener('dragover', event => {
-    const zone = dropZone(chip, item, event);
-    const move = dropMove(item, zone, handlers);
-    chip.classList.remove('drop-before', 'drop-after', 'drop-inside');
+  });
+}
+
+function attachDrop(target, id, zoneOf, handlers) {
+  target.addEventListener('dragover', event => {
+    const zone = zoneOf(event);
+    const move = dropMove(id, zone, handlers);
+    target.classList.remove(...DROP_MARKS);
     if (!move) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
-    chip.classList.add(`drop-${zone}`);
+    target.classList.add(`drop-${zone}`);
   });
-  chip.addEventListener('dragleave', event => {
-    if (!chip.contains(event.relatedTarget)) chip.classList.remove('drop-before', 'drop-after', 'drop-inside');
+  target.addEventListener('dragleave', event => {
+    if (!target.contains(event.relatedTarget)) target.classList.remove(...DROP_MARKS);
   });
-  chip.addEventListener('drop', event => {
-    const move = dropMove(item, dropZone(chip, item, event), handlers);
+  target.addEventListener('drop', event => {
+    const move = dropMove(id, zoneOf(event), handlers);
     clearDropMarks();
     if (!move) return;
     event.preventDefault();
@@ -498,7 +756,7 @@ function attachDrag(chip, wrapper, item, handlers) {
 // started in the sidebar.
 document.addEventListener('dragend', () => {
   clearDropMarks();
-  document.querySelectorAll('.map-item.dragged').forEach(item => item.classList.remove('dragged'));
+  document.querySelectorAll('#codebook-map .dragged').forEach(item => item.classList.remove('dragged'));
   document.getElementById('codebook-map')?.classList.remove('dragging');
   state.draggedCodeId = null;
 });
