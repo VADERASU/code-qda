@@ -195,9 +195,17 @@ and break whisperx. It also brings a second full CUDA runtime, and pulls
 IRB audio. None of that is needed to get a second transcript.
 
 `onnx-asr` runs the same Parakeet TDT model through ONNX Runtime with no torch
-at all, so it can live anywhere. It is the default backend for
-`second_opinion.py`. NeMo remains available via `--backend nemo` if you ever
-want it; install it in its own environment.
+at all, so it can live anywhere. It is the only backend `second_opinion.py`
+has. Running Parakeet under NeMo instead would need a new backend in that
+script and an environment of its own.
+
+The script uses Parakeet TDT 0.6B v2, NVIDIA's English model. It transcribes
+in 40-second windows that overlap by 8 seconds rather than in VAD segments:
+a VAD is one more model that can drop quiet speech, and every word it dropped
+would show up as a disagreement that isn't there. Each join between two
+windows goes in the widest silence both windows agree on, so no word is lost
+or counted twice. The first run downloads the model, a few GB, from Hugging
+Face.
 
 ### Run the second opinion at full precision
 
@@ -206,8 +214,9 @@ here. Measured on a 169-second span of ip1: int8 produced 181 words against
 full precision's 223, and it repeated Whisper's own error — both heard "common
 filter" where the participant said "Kalman filter", which full precision got
 right twice. A second opinion that shares the first one's mistakes finds
-nothing. Full precision runs at ~4x realtime on a 16-core CPU: about 20 minutes
-per 90-minute interview, once.
+nothing. Full precision ran at about 20x realtime on an 8-core i7-11700K
+(measured on a 9-minute recording): about 5 minutes per 90-minute interview,
+once.
 
 ## Getting the data
 
@@ -279,7 +288,7 @@ cd bescribe && set -a && . ./.env && set +a
 # 1. transcribe + diarize (automatically selects MLX on Apple Silicon)
 ./pipeline/transcribe.sh data/audio/*.m4a
 
-# 2. second opinion (needed for realignment) ~20 min per interview, CPU
+# 2. second opinion (needed for realignment) ~5 min per interview, CPU
 ../.venv-asr/bin/python pipeline/second_opinion.py data/raw/*.16k.wav
 
 # 3. realign, then build transcripts and install into md/
