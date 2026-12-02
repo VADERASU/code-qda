@@ -611,17 +611,58 @@ class E2E(unittest.TestCase):
             const bounds = label.getBoundingClientRect();
             const button = name.getBoundingClientRect();
             return first.top > last.bottom && Math.abs(button.left - bounds.left) < 0.5
-                && Math.abs(button.bottom - bounds.bottom) < 0.5;
-        })"""), "vertical names read from the bottom-left of their labels")
+                && Math.abs(button.top - bounds.top) < 0.5;
+        })"""), "vertical names read upward and align to the top-left corner")
         self.assertTrue(b.js("""(() => {
             const rail = document.querySelector('[data-code-id="c5-0"] .map-label').getBoundingClientRect();
             const child = document.querySelector('.map-tile[data-code-id="c5-0-x"]').getBoundingClientRect();
             return child.left >= rail.right;
         })()"""), "a branch's vertical label leaves room for its children")
-        self.assertIn("coded passages", b.js("document.querySelector('[data-code-id=\"c4-12\"] .map-name').title"))
+        self.assertEqual(b.js("""(() => {
+            const tile = document.querySelector('.map-tile[data-code-id="c4-12"]');
+            return [tile.title, tile.querySelector('.map-name').title];
+        })()"""), ["flickering", "flickering"])
         self.assertFalse(b.js("""[...document.querySelectorAll('.map-label:has(.map-count) .map-name')]
             .some(name => name.scrollWidth > name.clientWidth)"""), "a count crowds out a name")
         self.assertTrue(b.js("Boolean(document.querySelector('.map-tile:not(.open) > .map-label .map-zoom'))"))
+
+        # At the top and right edges, every menu button is visible and receives pointer events.
+        for code in ("cat5", "c5-13"):
+            tile = f"document.querySelector('.map-tile[data-code-id={json.dumps(code)}]')"
+            bar = f"{tile}.querySelector('.map-actions')"
+            point = b.js(f"""(() => {{
+                const r = {tile}.querySelector('.map-name').getBoundingClientRect();
+                return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
+            }})()""")
+            b.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+            b.wait_for(f"{bar}.matches(':popover-open')")
+            self.assertTrue(b.js(f"""(() => {{
+                const bar = {bar};
+                const r = bar.getBoundingClientRect();
+                return r.left >= 0 && r.right <= document.documentElement.clientWidth
+                    && [...bar.querySelectorAll('button')].every(button => {{
+                        const b = button.getBoundingClientRect();
+                        return button.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+                    }});
+            }})()"""), f"hover actions for {code} are clipped")
+            if code == "cat5":
+                self.assertTrue(b.js(f"{bar}.getBoundingClientRect().top < {tile}.parentElement.getBoundingClientRect().top"))
+            button_point = b.js(f"""(() => {{
+                const r = {bar}.querySelector('button').getBoundingClientRect();
+                return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
+            }})()""")
+            b.call("Input.dispatchMouseEvent", type="mouseMoved", **button_point)
+            self.assertTrue(b.js(f"{bar}.matches(':popover-open')"))
+            b.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=5)
+            b.wait_for(f"!{bar}.matches(':popover-open')")
+
+        b.js(f"{tile}.querySelector('.map-name').focus()")
+        self.assertTrue(b.js(f"{bar}.matches(':popover-open')"))
+        b.call("Input.dispatchKeyEvent", type="keyDown", key="Tab", code="Tab", windowsVirtualKeyCode=9)
+        b.call("Input.dispatchKeyEvent", type="keyUp", key="Tab", code="Tab", windowsVirtualKeyCode=9)
+        self.assertTrue(b.js(f"{bar}.contains(document.activeElement)"), "menu buttons are reachable by keyboard")
+        b.js("document.activeElement.blur()")
+
         moved = b.js("document.querySelector('.map-tile:not(.open) > .map-actions [data-focus^=\"zoomin:\"]')"
                      "?.closest('.map-tile').dataset.codeId")
         self.assertTrue(moved, "a branch too cramped for its zoom button")

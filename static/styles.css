@@ -638,7 +638,7 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 }
 .map-label.break-words .map-name-text { overflow-wrap: anywhere; hyphens: auto; }
 .map-label.vertical {
-  inset: 1px 0; height: auto; justify-content: flex-start; align-items: flex-end;
+  inset: 1px 0; height: auto; justify-content: flex-start; align-items: flex-start;
 }
 .map-label.vertical.rail { right: auto; width: 18px; }
 .map-label.vertical .map-name {
@@ -648,6 +648,12 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 .map-tile.category > .map-label { font-weight: 600; }
 .map-tile .map-swatch { align-self: center; }
 .map-tile .map-actions { left: 2px; bottom: calc(100% - 3px); }
+.map-tile > .map-actions[popover] {
+  position: fixed; inset: auto; margin: 0;
+  width: max-content; max-width: calc(100vw - 8px); flex-wrap: wrap;
+  visibility: visible; opacity: 1; transition: none;
+}
+.map-tile > .map-actions[popover]:not(:popover-open) { display: none; }
 .map-direct {
   pointer-events: none;
   display: flex; align-items: flex-end; justify-content: flex-end; padding: 3px 6px;

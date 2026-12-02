@@ -36,6 +36,7 @@ const LABEL_GAP = 4;      // between the name and its accessories
 const NAME_MIN = 28;      // below this width, a shortened name would only be a stub
 const UNUSED_WEIGHT = 0.4;   // so a code with no passages still shows, as a sliver
 const GROUP_PAD = 4;      // between a color group's frame and its tiles
+const ACTION_HOVER_DELAY = 350;
 
 const prefs = readPrefs();
 const folded = new Set(); // grid: branches whose codes are hidden
@@ -103,10 +104,19 @@ function paneSize(container) {
 }
 
 export function renderCodebookMap(container, options) {
-  if (!last && resizeObserver) {
+  if (!last) {
+    const pane = container.parentElement;
     // The pane for the window and the sidebar; the map itself for a scrollbar.
-    resizeObserver.observe(container);
-    if (container.parentElement) resizeObserver.observe(container.parentElement);
+    if (resizeObserver) {
+      resizeObserver.observe(container);
+      if (pane) resizeObserver.observe(pane);
+    }
+    if (typeof container.showPopover === 'function') {
+      pane?.addEventListener('scroll', () => {
+        const bar = container.querySelector('.map-actions:popover-open');
+        if (bar) positionTreemapActions(bar);
+      }, {passive: true});
+    }
   }
   last = {container, options};
   generation += 1;
@@ -302,25 +312,15 @@ function highlighted(text, ranges = []) {
   return parts;
 }
 
-function pathLabel(node) {
-  const names = [];
-  const seen = new Set();
-  for (let at = node; at && !seen.has(at.id); at = state.overviewById.get(at.parentId)) {
-    seen.add(at.id);
-    names.unshift(at.name);
-  }
-  return names.join(' / ');
-}
-
 function countTitle(model, id) {
   const below = model.size.get(id);
   return plural(model.total.get(id), 'coded passage') + (below ? `, with the ${plural(below, 'code')} below it` : '');
 }
 
-function nameControl(node, model, {handlers, nameHighlights}) {
+function nameControl(node, {handlers, nameHighlights}) {
   if (renaming?.id === node.id) return renameInput(node, handlers);
   return h('button', {type: 'button', class: 'map-name', 'data-focus': `name:${node.id}`,
-    title: `${pathLabel(node)} · ${countTitle(model, node.id)}\nClick to read its passages · F2 to rename`,
+    title: node.name, 'aria-keyshortcuts': 'F2',
     onclick: () => handlers.onToggleOverview(node.id),
     onkeydown: event => {
       if (event.key === 'F2') {
@@ -460,7 +460,7 @@ function row(node, model, options, {fill}) {
   if (isDim(id, visibleIds)) item.classList.add('dim');
 
   chip.append(h('span', {class: 'map-fill', 'aria-hidden': 'true'}));
-  chip.append(nameControl(node, model, options));
+  chip.append(nameControl(node, options));
   chip.append(h('span', {class: 'map-count', title: countTitle(model, id)}, String(total)));
   if (branch) {
     chip.append(h('button', {type: 'button', class: `map-toggle${open ? '' : ' folded'}`,
@@ -772,6 +772,49 @@ function tint(level) {
   return Math.min(60, 26 + (level - 1) * 12);
 }
 
+function positionTreemapActions(bar) {
+  const {left, top} = bar.parentElement.getBoundingClientRect();
+  const {clientWidth, clientHeight} = document.documentElement;
+  const {offsetWidth, offsetHeight} = bar;
+  const inset = 4;
+  const anchor = top + 2;
+  const above = anchor - offsetHeight;
+  const y = above >= inset ? above : anchor;
+  bar.style.left = `${Math.max(inset, Math.min(left + 2, clientWidth - offsetWidth - inset))}px`;
+  bar.style.top = `${Math.max(inset, Math.min(y, clientHeight - offsetHeight - inset))}px`;
+}
+
+function attachTreemapActions(tile, bar) {
+  if (typeof bar.showPopover !== 'function') return;
+  bar.popover = 'auto';
+  let timer;
+  const show = () => {
+    clearTimeout(timer);
+    if (!tile.isConnected || tile.closest('[hidden]') || state.draggedCodeId) return;
+    bar.showPopover();
+    positionTreemapActions(bar);
+  };
+  const hide = () => {
+    clearTimeout(timer);
+    if (bar.matches(':popover-open')) bar.hidePopover();
+  };
+  tile.addEventListener('pointerenter', () => { timer = setTimeout(show, ACTION_HOVER_DELAY); });
+  tile.addEventListener('pointerleave', () => {
+    clearTimeout(timer);
+    if (!tile.matches(':focus-within')) hide();
+  });
+  tile.addEventListener('focusin', event => {
+    if (!tile.contains(event.relatedTarget)) show();
+  });
+  tile.addEventListener('focusout', event => {
+    if (!tile.contains(event.relatedTarget) && !tile.matches(':hover')) hide();
+  });
+  tile.addEventListener('dragstart', hide);
+  bar.addEventListener('click', event => {
+    if (bar.isConnected && event.target.closest('button')) hide();
+  });
+}
+
 function makeTile(tile, model, options) {
   const {handlers} = options;
   const {id, node, level, open} = tile;
@@ -781,7 +824,7 @@ function makeTile(tile, model, options) {
   const kind = node.parentId ? 'code' : 'category';
   const element = h('div', {class: `map-item map-tile ${kind}${open ? ' open' : ''}${branch ? ' branch' : ''}`
     + `${total === 0 ? ' unused' : ''}`, 'data-code-id': id,
-    title: `${pathLabel(node)}\n${countTitle(model, id)}`});
+    title: node.name});
   element.style.setProperty('--code-color', getOverviewEffectiveColor(id));
   element.style.setProperty('--tint', `${tint(level)}%`);
   const {width, height} = place(element, tile);
@@ -793,7 +836,7 @@ function makeTile(tile, model, options) {
     if (shortSide < LABEL_LINE) label.classList.add('compact');
     if (open) label.style.setProperty('--header-height', `${tile.labelHeight}px`);
     if (!node.parentId && width >= (open ? 60 : 90)) label.append(swatch(node, handlers));
-    label.append(nameControl(node, model, options));
+    label.append(nameControl(node, options));
     if (renaming?.id !== id) label.append(h('span', {class: 'map-count'}, String(total)));
     if (branch && !open && renaming?.id !== id) {
       label.append(h('button', {type: 'button', class: 'map-zoom folded', 'data-focus': `zoomin:${id}`,
@@ -803,12 +846,13 @@ function makeTile(tile, model, options) {
     }
     const zoom = branch && (open || renaming?.id === id)
       ? [actionButton('zoom in', `Zoom in to ${node.name}`, () => zoomTo(id))] : [];
-    // Beside the label, which clips to the tile, so the actions can float above it.
-    element.append(label, actions(node, model, handlers, zoom));
+    const bar = actions(node, model, handlers, zoom);
+    element.append(label, bar);
+    attachTreemapActions(element, bar);
   }
   // A tile's open ground does what its name would, or zooms into a branch.
   element.addEventListener('click', event => {
-    if (event.target.closest('button, input')) return;
+    if (event.target.closest('button, input, .map-actions')) return;
     if (branch) zoomTo(id);
     else handlers.onToggleOverview(id);
   });
