@@ -648,6 +648,54 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js("""import('/static/offline-store.js')
             .then(module => module.offlineSession()).then(session => session === undefined)"""))
 
+    def test_deploy_reaches_open_pages(self):
+        b = self.browser
+        # A deploy changes files in static/; work on a copy.
+        static = Path(tempfile.mkdtemp(prefix="qda-static-"))
+        self.addCleanup(shutil.rmtree, static)
+        shutil.copytree(support.appmod.STATIC_DIR, static, dirs_exist_ok=True)
+        patch = mock.patch.object(support.appmod, "STATIC_DIR", static)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+        def deploy(build):
+            with (static / "app.js").open("a", encoding="utf-8") as app:
+                app.write(f"\nwindow.qdaBuild = {json.dumps(build)};\n")
+
+        env = support.hosted_setup(self)
+        port = env["server"].port
+        origin = f"http://localhost:{port}"
+        env["app"].public_origin = origin
+        env["app"].allowed_hosts = frozenset({f"localhost:{port}"})
+        b.go(f"{origin}/login?next=" + urllib.parse.quote("/p/alpha/"))
+        b.js(f"""(() => {{ const f = document.getElementById('login-form');
+            f.email.value = 'carol@example.edu';
+            f.password.value = {json.dumps(env['passwords']['carol@example.edu'])};
+            f.requestSubmit(); }})()""")
+        b.wait_for("location.pathname === '/p/alpha/' && navigator.serviceWorker.controller !== null")
+        b.wait_for("document.getElementById('offline-status')?.textContent === 'Available offline'")
+
+        # One reload is enough: the stale page it loads from the cache makes
+        # way for the new version by itself.
+        deploy("second")
+        b.call("Page.reload")
+        b.wait_for("window.qdaBuild === 'second'", timeout=15)
+        b.wait_for("document.querySelectorAll('.map-item').length > 0")
+
+        # A page someone has started using is left alone; their next visit
+        # gets the new version.
+        b.wait_for("document.getElementById('offline-status')?.textContent === 'Available offline'")
+        b.js("""window.stillHere = true;
+            navigator.serviceWorker.addEventListener('controllerchange', () => { window.replaced = true; });
+            document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Shift'}));""")
+        deploy("third")
+        b.js("navigator.serviceWorker.getRegistration().then(r => r.update())")
+        b.wait_for("window.replaced === true", timeout=15)
+        b.drain(1)
+        self.assertTrue(b.js("window.stillHere === true && window.qdaBuild === 'second'"))
+        b.call("Page.reload")
+        b.wait_for("window.qdaBuild === 'third'")
+
     def test_invite_and_admin_pages(self):
         b = self.browser
         env = support.hosted_setup(self)

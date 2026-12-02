@@ -1233,6 +1233,22 @@ export async function start() {
   offlineCoding?.sync();
 }
 
+// After a deploy, this page has already run the previous version's cached
+// files by the time the new service worker takes over. Load the new version
+// if nobody has started working here; otherwise the next visit gets it.
+let readerActed = false;
+for (const type of ['pointerdown', 'keydown', 'wheel']) {
+  addEventListener(type, () => { readerActed = true; }, {capture: true, once: true, passive: true});
+}
+
+function reloadForNewVersion() {
+  // A first install replaces nothing: this page came from the network.
+  if (!navigator.serviceWorker.controller) return;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!readerActed) location.reload();
+  }, {once: true});
+}
+
 async function setupCodingSession() {
   let me;
   try {
@@ -1264,7 +1280,10 @@ async function setupCodingSession() {
   try {
     if (!disconnected) await rememberSession(me, project);
     offlineCoding = createOfflineCoding(me.email, project, onCodingSync);
-    if (!disconnected) navigator.serviceWorker.register('/offline-worker.js').catch(() => {});
+    if (!disconnected) {
+      reloadForNewVersion();
+      navigator.serviceWorker.register('/offline-worker.js').catch(() => {});
+    }
     navigator.serviceWorker.ready.then(() => {
       shellReady = true;
       refreshOfflineControls();

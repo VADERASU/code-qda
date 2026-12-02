@@ -344,9 +344,15 @@ the project and the file.
 |---|---|
 | Logs | `journalctl --user -u code-qda -f` |
 | Restart after `git pull` | `systemctl --user restart code-qda` |
+| Site unreachable, server running | If `tailscale status` lists this machine as `offline`, run `sudo systemctl restart tailscaled` |
 | **Take it offline now** | `tailscale funnel reset` (the tailnet keeps access through `serve`, if enabled) |
 | Stop everything | `tailscale funnel reset; systemctl --user stop code-qda` |
 | Who did what | `~/.local/share/code-qda/audit.log` (JSON lines: logins, failures, invites, membership, every write) |
+
+**Updates reach browsers on their next load.** Pages keep a copy of the app
+for offline use. After a deploy, the first reload gets the new version: the
+page reloads once by itself, unless someone has already clicked, typed or
+scrolled in it. In that case it keeps the old version until it is next opened.
 
 **Backups.** Back up the state directory and the registered project data
 directories to approved private storage. The state directory contains the

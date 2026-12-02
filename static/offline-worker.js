@@ -1,6 +1,9 @@
 // The server supplies the cache version and the list of public page assets.
+// A new version takes over as soon as its files are cached. Waiting for every
+// tab to close would keep reloads on the previous version's cached files.
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
