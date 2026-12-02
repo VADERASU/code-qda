@@ -25,8 +25,7 @@ const SEG_PAD = 0.15;
 // even if its words are fine, and stepping only between flags then skips the
 // very rows you meant to hear.
 const SCOPES = [
-  {id: 'queue', label: 'Needs review', match: s => s.speaker_review_pending
-    || (isFlagged(s) && (s.status === 'unreviewed' || s.speaker_suggestion))},
+  {id: 'queue', label: 'Needs review', match: needsReview},
   {id: 'edited', label: 'Edited', match: s => s.status === 'edited'},
   {id: 'all', label: 'Every row', match: () => true}
 ];
@@ -120,6 +119,13 @@ function updatePlaybackControls() {
 
 function isFlagged(segment) {
   return (segment.flags || []).includes('queue');
+}
+
+// A row still waiting on a person: a flag nobody has judged, or a speaker
+// question nobody has answered. Mirrors txfmt.queue().
+function needsReview(segment) {
+  return segment.speaker_review_pending
+    || (isFlagged(segment) && (segment.status === 'unreviewed' || segment.speaker_suggestion));
 }
 
 function isChecked(segment) {
@@ -1140,6 +1146,12 @@ function rowHtml(segment) {
     <button data-speaker-decision="accept">Use suggested speaker</button>
     <button data-speaker-decision="keep">Keep current speaker</button>
   </div>` : '';
+  // Only where there is something to decide. On every other row a Confirm
+  // button would be a question nobody asked; Enter and the speaker keys still
+  // confirm any row, for listening to the whole interview.
+  const confirmButton = needsReview(segment)
+    ? '<button class="vf-ok-btn" title="Confirm and play the next row (Enter)">Confirm</button>'
+    : '';
   return `
     <button class="vf-play" data-time="${time}" aria-label="Play row at ${time}" ${canPlay() ? '' : 'disabled'}>▶</button>
     <div class="vf-meta">
@@ -1155,7 +1167,7 @@ function rowHtml(segment) {
     <div class="vf-actions">
       <button class="vf-edit-btn" title="Edit this text (E)">Edit</button>
       ${splittable(segment) ? '<button class="vf-split-btn" title="Split this row at the playhead or at a word you choose">Split</button>' : ''}
-      <button class="vf-ok-btn" title="Confirm and play the next row (Enter)">Confirm</button>
+      ${confirmButton}
     </div>`;
 }
 

@@ -1285,6 +1285,9 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("[...document.querySelectorAll('.vf-row[data-id=\"s0003\"] .vf-heard-other')]"
                               ".map(x => x.textContent)"), ["copy", "them", "over."])
         self.assertEqual(b.js("document.querySelectorAll('.vf-row:not([data-id=\"s0003\"]) .vf-heard-other').length"), 0)
+        # Confirm only where there is something to decide: the flagged rows.
+        confirmable = "[...document.querySelectorAll('.vf-ok-btn')].map(x => x.closest('.vf-row').dataset.id).join()"
+        self.assertEqual(b.js(confirmable), "s0001,s0003,s0005")
 
         # Played to its end, s0001 stays the current row though the audio has
         # stopped where s0002 begins — so Enter confirms s0001, not s0002.
@@ -1294,6 +1297,7 @@ class E2E(unittest.TestCase):
         wait_saved(lambda s: s["s0001"]["status"] == "ok")
         self.assertEqual(saved()["s0002"]["status"], "unreviewed")
         b.wait_for(f"{active} === 's0003'")    # Needs review: on to the next flag
+        b.wait_for(f"{confirmable} === 's0003,s0005'")   # nothing left to decide on s0001
 
         # Every row: the row right after, flagged or not.
         b.js("[...document.querySelectorAll('.vf-tab')].find(x => x.textContent === 'Every row').click()")
@@ -1303,6 +1307,7 @@ class E2E(unittest.TestCase):
         key("2")                                   # wrong speaker: fix, then move on
         wait_saved(lambda s: s["s0004"]["speaker"] == B and s["s0004"]["status"] == "edited")
         b.wait_for(f"{active} === 's0005'")
+        self.assertEqual(b.js(confirmable), "s0005")   # keys confirm unflagged rows too
         self.assertIn("PARTICIPANT", b.js("document.querySelector('.vf-row[data-id=\"s0004\"] .vf-spk').textContent"))
         # Its words still carry the machine's INTERVIEWER label, but a person
         # has now overruled that: no underline repeating it.

@@ -36,7 +36,7 @@ appear.
 | double-click elsewhere in the text, or **E** | correct it in place |
 | click the speaker name, or **S** | reassign that segment to another speaker |
 | **1**–**9**, or a name under **Said by** | confirm the segment as said by that speaker, reassigning it if needed, and play the next segment in the selected group |
-| **Confirm**, or Enter with the transcript focused | confirm as correct and play the next segment in the selected group |
+| **Confirm**, or Enter with the transcript focused | confirm as correct and play the next segment in the selected group. The button appears only on rows in Needs review; Enter confirms any row. |
 | **Save** / **Cancel**, or Enter / Esc in the text editor | save or discard the draft. Playback controls are available while you edit. |
 | **Split** beside a row | open a draft with a break at the playhead. **Save split** makes a row from each line. |
 | **Split here**, or Shift+Enter, in the text editor | start a new row at the cursor |
