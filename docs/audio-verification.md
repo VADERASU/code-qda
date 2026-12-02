@@ -38,7 +38,8 @@ appear.
 | **1**–**9**, or a name under **Said by** | confirm the segment as said by that speaker, reassigning it if needed, and play the next segment in the selected group |
 | **✓**, or Enter outside the editor | confirm as correct, and play the next segment in the selected group |
 | Enter / Esc in the text editor | save / cancel the correction |
-| Shift+Enter in the text editor | start a new row at the caret: each line is saved as a row of its own |
+| **split** beside a row | open the editor with a new row starting at the word playing (or paused on); each line is saved as a row of its own |
+| **Split here**, or Shift+Enter, in the text editor | start a new row at the cursor |
 | ↑ ↓ | previous / next segment (adjacent, not next flag) |
 | space | play / pause |
 | `[` `]` | slower / faster (0.5×–1.5×) |
@@ -186,8 +187,12 @@ reassigning it as a whole: split it.
 
 A Whisper segment ends at a pause, not at a change of speaker, so one row can
 hold two people. The usual case is an interjection in the middle of an answer.
-In the editor, Shift+Enter starts a new line, and saving makes each line a row
-of its own (`txfmt.split_segment`). The break is placed by aligning the typed
+Pause where the second voice starts and click **split** beside the row: the
+editor opens with a line break before the word that was playing. Move it if
+you paused late, or add more with **Split here** (or Shift+Enter) at the
+cursor. With the audio somewhere else, the editor opens without a break and
+waits for you to place one. Saving makes each line a row of its own
+(`txfmt.split_segment`). The break is placed by aligning the typed
 words to the row's ASR words by word order, the same way the second opinion is
 aligned. It lands on the right word even when the text around it has been
 corrected, and each piece keeps the recorded words under it, so word clicks

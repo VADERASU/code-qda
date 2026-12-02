@@ -46,6 +46,7 @@ const view = {
   playingId: null,    // segment whose ▶ is currently showing as pause
   boundedId: null,    // segment playback is confined to, when looping
   editingId: null,
+  splitHere: null,
   speakerId: null,    // segment whose speaker picker is open
   rows: new Map(),    // segment id -> row element
   ticks: new Map(),   // segment id -> tick element on the timeline
@@ -647,7 +648,9 @@ function selectedRange(body, segment) {
 // `select` is a {from, to} range in segment.text to put the caret on; without
 // one the caret goes to the end, which is where you want it when the edit was
 // opened from the keyboard or the button rather than at a particular word.
-function startEdit(segment, select) {
+// With `split`, the editor opens to split the row: a line break goes in at
+// `select` if there is one, and otherwise the hint asks where.
+function startEdit(segment, select, {split = false} = {}) {
   const editSession = session;
   const row = view.rows.get(segment.id);
   if (!row || view.editingId === segment.id) {
@@ -661,24 +664,80 @@ function startEdit(segment, select) {
   area.rows = Math.max(2, Math.ceil(segment.text.length / 90));
   // A line break splits the row: each line becomes a row of its own, with the
   // words under it. That is how one row holding two people is fixed.
-  const hint = document.createElement('div');
+  const tools = document.createElement('div');
+  tools.className = 'vf-edit-tools';
+  const splitButton = document.createElement('button');
+  splitButton.type = 'button';
+  splitButton.className = 'vf-split-here';
+  splitButton.textContent = 'Split here';
+  splitButton.title = 'Start a new row at the cursor, for when someone else speaks partway through (Shift+Enter)';
+  const hint = document.createElement('span');
   hint.className = 'vf-edit-hint';
+  tools.append(splitButton, hint);
   const lines = () => area.value.split('\n').map(line => line.trim()).filter(Boolean);
+  let note = '';
   const describe = () => {
     const n = lines().length;
-    hint.textContent = n > 1
-      ? `Saving splits this into ${n} rows, one per line. Then give each one its speaker.`
-      : 'Shift+Enter starts a new row here, for when someone else speaks partway through.';
+    hint.textContent = note + (n > 1
+      ? `Enter saves this as ${n} rows, one per line; then give each its speaker. Esc cancels.`
+      : split
+        ? 'Click where the other person starts speaking, then press Split here.'
+        : 'Someone else speaking partway through? Put the cursor where they start and press Split here.');
   };
-  describe();
-  area.addEventListener('input', describe);
-  body.replaceChildren(area, hint);
+  area.addEventListener('input', () => {
+    note = '';
+    describe();
+  });
+  body.replaceChildren(area, tools);
   area.focus();
   const end = area.value.length;
   area.setSelectionRange(
     Math.min(select ? select.from : end, end),
     Math.min(select ? select.to : end, end)
   );
+
+  // The break goes before the word the cursor is in, and takes the place of
+  // the spaces around it. Never into a word, never over selected text.
+  const splitHere = () => {
+    const text = area.value;
+    let from = area.selectionStart;
+    while (from > 0 && from < text.length && !/\s/.test(text[from - 1]) && !/\s/.test(text[from])) {
+      from -= 1;      // inside a word: back to its start
+    }
+    let to = from;
+    while (from > 0 && text[from - 1] === ' ') {
+      from -= 1;
+    }
+    while (to < text.length && text[to] === ' ') {
+      to += 1;
+    }
+    if (!text.slice(0, from).trim() || !text.slice(to).trim()) {
+      note = '';
+      hint.textContent = 'Put the cursor between two words first: the new row starts there.';
+      return false;
+    }
+    area.setRangeText('\n', from, to, 'end');
+    area.rows = Math.max(area.rows, area.value.split('\n').length + 1);
+    return true;
+  };
+  // Pressing it must not take focus from the text: the blur would save.
+  splitButton.addEventListener('mousedown', event => event.preventDefault());
+  splitButton.addEventListener('click', event => {
+    event.stopPropagation();
+    note = '';
+    if (splitHere()) {
+      describe();
+    }
+    area.focus();
+  });
+  // The row's own split button, while this editor is open, means "here".
+  view.splitHere = {id: segment.id, run: () => splitButton.click()};
+
+  if (split && select && splitHere()) {
+    const word = area.value.slice(area.selectionStart).split(/\s/)[0];
+    note = `New row starts at “${word}”, where the audio was. Move the break if they started elsewhere. `;
+  }
+  describe();
 
   const finish = async (commit) => {
     if (editSession !== session || view.editingId !== segment.id) {
@@ -941,6 +1000,45 @@ function flagsHtml(segment) {
   return chips.join('');
 }
 
+// Each piece of a split needs a word with a time, to have a place in the audio.
+function splittable(segment) {
+  return (segment.words || []).filter(w => typeof w.t0 === 'number').length > 1;
+}
+
+// Where in segment.text the audio is: the start of the word being spoken, or
+// of the next one if the playhead is between words. Null unless that is inside
+// the row's clickable words and after the first, the only places a new row
+// can start. Read off the spans, like selectedRange, so it is a caret position
+// in the text the editor will hold.
+function playheadOffset(segment) {
+  const body = view.rows.get(segment.id)?.querySelector('.vf-body');
+  if (!audio || !body || body.textContent !== segment.text) {
+    return null;
+  }
+  const time = audio.currentTime;
+  const words = wordsOf(segment.id);
+  let i = words.findLastIndex(word => word.t0 <= time);
+  if (i >= 0 && time >= words[i].t1) {
+    i += 1;
+  }
+  if (i <= 0 || i >= words.length) {
+    return null;
+  }
+  const before = document.createRange();
+  before.selectNodeContents(body);
+  before.setEndBefore(words[i].el);
+  return before.toString().length;
+}
+
+function startSplit(segment) {
+  if (view.editingId === segment.id && view.splitHere?.id === segment.id) {
+    view.splitHere.run();
+    return;
+  }
+  const at = playheadOffset(segment);
+  startEdit(segment, at === null ? null : {from: at, to: at}, {split: true});
+}
+
 function rowHtml(segment) {
   const alt = segment.alt && segment.alt !== segment.text
     ? `<div class="vf-alt" title="What the second ASR model heard">2nd: ${esc(segment.alt)}</div>`
@@ -966,6 +1064,7 @@ function rowHtml(segment) {
     </div>
     <div class="vf-actions">
       <button class="vf-edit-btn" title="Edit this text (E)">edit</button>
+      ${splittable(segment) ? '<button class="vf-split-btn" title="Someone else speaks partway through? Split this row where they start: at the word playing or paused on, or wherever you click in the text.">split</button>' : ''}
       <button class="vf-ok-btn" title="Confirm as correct (Enter)">✓</button>
     </div>`;
 }
@@ -1131,7 +1230,7 @@ function chrome() {
     <section class="vf-hint" aria-label="How to review this transcript">
       <ol>
         <li><strong>Listen:</strong> click ▶ beside a row to play that segment, or click a word to play from there.</li>
-        <li><strong>Correct:</strong> double-click the text or click <b>edit</b>. Press <kbd>Enter</kbd> to save or <kbd>Esc</kbd> to cancel. Click a speaker name to change it.</li>
+        <li><strong>Correct:</strong> double-click the text or click <b>edit</b>. Press <kbd>Enter</kbd> to save or <kbd>Esc</kbd> to cancel. Click a speaker name to change it. Two people in one row? Pause where the second one starts and click <b>split</b>.</li>
         <li><strong>Confirm:</strong> press <kbd>Enter</kbd> (or click <b>✓</b>) if the row is right, or the number of the person who actually said it.
           Either one saves the row and plays the next one.</li>
       </ol>
@@ -1339,6 +1438,8 @@ export function initVerify(container, exitHandler) {
       }
     } else if (event.target.closest('.vf-edit-btn')) {
       startEdit(segment);
+    } else if (event.target.closest('.vf-split-btn')) {
+      startSplit(segment);
     } else if (event.target.closest('.vf-ok-btn')) {
       confirmSegment(segment);
     } else if (event.target.closest('.vf-spk')) {
@@ -1353,6 +1454,14 @@ export function initVerify(container, exitHandler) {
         seekTo(Number(word.dataset.t0), segment);
       }
       setActive(segment.id, false);
+    }
+  };
+  // The split button of the row being edited acts in that editor, so it must
+  // not take focus from the text: the blur would save and close it.
+  list.onmousedown = event => {
+    const row = event.target.closest('.vf-row');
+    if (row && row.dataset.id === view.editingId && event.target.closest('.vf-split-btn')) {
+      event.preventDefault();
     }
   };
   list.ondblclick = event => {

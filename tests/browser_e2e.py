@@ -1324,20 +1324,37 @@ class E2E(unittest.TestCase):
         b.wait_for("document.querySelectorAll('.vf-row').length === 5")
         self.assertEqual(b.js("document.querySelector('.vf-tab-on').textContent"), "Every row")
 
+    def press(self, selector):
+        """A real left click, so focus moves the way it does under a mouse."""
+        b = self.browser
+        b.js(f"document.querySelector({json.dumps(selector)}).scrollIntoView({{block: 'center'}})", settle=0.2)
+        point = b.js(f"""(() => {{
+            const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
+            return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
+        }})()""")
+        b.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+        for kind in ("mousePressed", "mouseReleased"):
+            b.call("Input.dispatchMouseEvent", type=kind, button="left", clickCount=1, **point)
+        b.drain(0.1)
+
     def test_verify_split_row(self):
-        """A line break in the editor splits a row that holds two people; each
-        piece is then a row of its own, for its own speaker."""
+        """The editor's Split here button splits a row that holds two people;
+        each piece is then a row of its own, for its own speaker."""
         b = self.browser
         v = self.open_verify_demo()
         b.js("[...document.querySelectorAll('.vf-tab')].find(x => x.textContent === 'Every row').click()")
         b.js("document.querySelector('.vf-row[data-id=\"s0003\"] .vf-time').click()")
         v.key("e")
         b.wait_for("!!document.querySelector('.vf-edit')")
-        self.assertIn("Shift+Enter", b.js("document.querySelector('.vf-edit-hint').textContent"))
-        b.js("""(() => { const area = document.querySelector('.vf-edit');
-            area.value = 'Then I\\ncopy them over.';
-            area.dispatchEvent(new Event('input')); })()""")
+        self.assertIn("Split here", b.js("document.querySelector('.vf-edit-hint').textContent"))
+        # The cursor inside "copy": the break goes before the word, not into it.
+        b.js("document.querySelector('.vf-edit').setSelectionRange(9, 9)")
+        self.press(".vf-split-here")
+        # Pressing the button left the text focused, so nothing saved yet.
+        self.assertEqual(b.js("document.activeElement?.className"), "vf-edit")
+        self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I\ncopy them over.")
         self.assertIn("2 rows", b.js("document.querySelector('.vf-edit-hint').textContent"))
+        self.assertEqual(v.saved()["s0003"]["text"], "Then I copy them over.")
         b.js("document.querySelector('.vf-edit').dispatchEvent("
              "new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}))")
         b.wait_for("document.querySelectorAll('.vf-row').length === 6")
@@ -1364,6 +1381,52 @@ class E2E(unittest.TestCase):
         v.wait_saved(lambda s: s["s0003-2"]["speaker"] == v.A)
         b.wait_for(f"{v.active} === 's0004'")
         self.assertEqual(saved["s0003"]["speaker"], v.B)
+
+    def test_verify_split_button_starts_at_the_audio(self):
+        """The row's split button puts the break before the word playing; with
+        the audio elsewhere it asks where. Pressed again in the open editor, it
+        splits at the cursor there."""
+        b = self.browser
+        v = self.open_verify_demo()
+        row = '.vf-row[data-id="s0003"]'
+        # A one-word row has nowhere to split.
+        self.assertFalse(b.js("!!document.querySelector('.vf-row[data-id=\"s0004\"] .vf-split-btn')"))
+        self.assertTrue(b.js(f"!!document.querySelector({json.dumps(row + ' .vf-split-btn')})"))
+
+        # Audio in another row: no break, and the hint says what to do.
+        b.js("document.querySelector('.vf-row[data-id=\"s0001\"] .vf-word').click()")
+        self.press(f"{row} .vf-split-btn")
+        b.wait_for("!!document.querySelector('.vf-edit')")
+        self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I copy them over.")
+        self.assertIn("Click where", b.js("document.querySelector('.vf-edit-hint').textContent"))
+        b.js("document.querySelector('.vf-edit').dispatchEvent("
+             "new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+        b.wait_for("!document.querySelector('.vf-edit')")
+
+        # Clicking "copy" plays from it; split, pressed then, starts there.
+        b.js(f"""(() => {{
+            const row = document.querySelector({json.dumps(row)});
+            [...row.querySelectorAll('.vf-word')].find(w => w.textContent === 'copy').click();
+            row.querySelector('.vf-split-btn').click();
+        }})()""")
+        b.wait_for("!!document.querySelector('.vf-edit')")
+        self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I\ncopy them over.")
+        self.assertIn("“copy”", b.js("document.querySelector('.vf-edit-hint').textContent"))
+
+        # The same button, with the editor open, splits again at the cursor —
+        # and leaves the editor open, rather than saving on the way.
+        b.js("(() => { const a = document.querySelector('.vf-edit'); a.setSelectionRange(a.value.length - 2, a.value.length - 2); })()")
+        self.press(f"{row} .vf-split-btn")
+        self.assertEqual(b.js("document.activeElement?.className"), "vf-edit")
+        self.assertEqual(b.js("document.querySelector('.vf-edit').value"), "Then I\ncopy them\nover.")
+        self.assertIn("3 rows", b.js("document.querySelector('.vf-edit-hint').textContent"))
+
+        # Esc gives it all back; nothing was saved.
+        b.js("document.querySelector('.vf-edit').dispatchEvent("
+             "new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")
+        b.wait_for("!document.querySelector('.vf-edit')")
+        self.assertEqual(b.js("document.querySelectorAll('.vf-row').length"), 5)
+        self.assertEqual(v.saved()["s0003"]["text"], "Then I copy them over.")
 
     def test_recording_to_verified_transcript(self):
         from unittest import mock

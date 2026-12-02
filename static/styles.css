@@ -1433,7 +1433,17 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   resize: vertical;
   background: #fff;
 }
-.vf-edit-hint { color: #777; font-size: 12px; margin-top: 3px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+.vf-edit-tools {
+  display: flex; align-items: baseline; gap: 8px; margin-top: 4px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+.vf-split-here {
+  flex: none;
+  border: 1px solid #1a73e8; background: #fff; color: #14508f;
+  border-radius: 4px; padding: 2px 8px; font-size: 12px; cursor: pointer;
+}
+.vf-split-here:hover { background: #e6f0ff; }
+.vf-edit-hint { color: #777; font-size: 12px; }
 .vf-overwrite {
   max-width: 460px;
   padding: 24px;
