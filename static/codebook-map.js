@@ -28,6 +28,9 @@ const TILE_HEADER = 20;   // the label strip of a tile that shows its children
 const TILE_PAD = 3;       // between a parent's edge and its children
 const MIN_CHILD_AREA = 1600; // a branch opens only if its children average this much
 const LABEL_MIN = [44, 17];   // the smallest tile that is labelled: narrower ones only fragment words
+const LABEL_LINE = 15;    // a label's line height, as in the stylesheet
+const LEADING = 1.5;      // of a label's line, holding no ink: text may spill into it
+const NAME_MIN = 28;      // a name cut shorter than this reads as nothing
 const UNUSED_WEIGHT = 0.4;   // so a code with no passages still shows, as a sliver
 const GROUP_PAD = 4;      // between a color group's frame and its tiles
 
@@ -610,6 +613,67 @@ function drawTreemap(container, model, options) {
   for (const tile of canvas.querySelectorAll('.map-tile')) {
     if (isDim(tile.dataset.codeId, visibleIds)) tile.classList.add('dim');
   }
+  fitLabels(canvas);
+}
+
+// A leaf's label wraps: its name over the lines the tile's height allows, then
+// its count and zoom button, which can land below the tile's foot. Once drawn,
+// a label that spills gives up room until it fits: the name's last lines, then
+// the wrapping (one line, the name cut short). On one line the name keeps a few
+// letters, before the zoom button, which moves to the actions above the tile,
+// and then the count, which the tile's title still gives. Each pass measures
+// every label before changing any, so a pass lays the page out once.
+function fitLabels(canvas) {
+  let pending = [...canvas.querySelectorAll('.map-tile:not(.open) > .map-label')]
+    .filter(label => !label.querySelector('.map-rename'));
+  while (pending.length) {
+    pending = pending.map(label => [label, spill(label)])
+      .filter(([label, by]) => (by.below > 0 || by.right > 0 || by.cramped) && giveRoom(label, by))
+      .map(([label]) => label);
+  }
+}
+
+// How far a label's pieces reach past its tile, in px: text's leading aside,
+// and half a pixel of rounding. And whether its name is cut to a stub.
+function spill(label) {
+  const box = label.getBoundingClientRect();
+  let below = 0;
+  let right = 0;
+  for (const piece of label.children) {
+    const rect = piece.getBoundingClientRect();
+    const slack = piece.matches('.map-name, .map-count') ? LEADING : 0.5;
+    below = Math.max(below, rect.bottom - box.bottom - slack);
+    right = Math.max(right, rect.right - box.right - 0.5);
+  }
+  const name = label.querySelector('.map-name');
+  return {below, right, cramped: name.clientWidth < Math.min(NAME_MIN, name.scrollWidth)};
+}
+
+// One step towards fitting; false once there is nothing left to give.
+function giveRoom(label, {below, cramped}) {
+  const oneLine = label.classList.contains('one-line');
+  const lines = Number(label.style.getPropertyValue('--lines')) || 1;
+  if (below > 0 && !oneLine && lines > 1) {
+    label.style.setProperty('--lines', String(Math.max(1, lines - Math.ceil(below / LABEL_LINE))));
+    return true;
+  }
+  if (below > 0 && !oneLine) {
+    label.classList.add('one-line');
+    return true;
+  }
+  const zoom = label.querySelector('.map-zoom');
+  if (zoom) {
+    const id = label.parentElement.dataset.codeId;
+    const action = actionButton('zoom in', zoom.title, () => zoomTo(id));
+    action.dataset.focus = zoom.dataset.focus;
+    zoom.remove();
+    label.parentElement.querySelector('.map-actions')?.prepend(action);
+    return true;
+  }
+  const count = label.querySelector('.map-count');
+  if (!count || !cramped) return false;
+  count.remove();
+  return true;
 }
 
 function breadcrumb(model, handlers) {
@@ -681,7 +745,7 @@ function makeTile(tile, model, options) {
         onclick: () => zoomTo(id)}, `+${below}`));
     }
     // Room for a leaf's name to wrap onto further lines.
-    if (!open) label.style.setProperty('--lines', String(Math.max(1, Math.floor((height - 6) / 15))));
+    if (!open) label.style.setProperty('--lines', String(Math.max(1, Math.floor((height - 6) / LABEL_LINE))));
     const zoom = branch && open
       ? [actionButton('zoom in', `Zoom in to ${node.name}`, () => zoomTo(id))] : [];
     // Beside the label, which clips to the tile, so the actions can float above it.

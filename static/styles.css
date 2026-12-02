@@ -601,11 +601,18 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 }
 .map-tile.open > .map-label { bottom: auto; height: 20px; flex-wrap: nowrap; align-items: center; padding: 1px 5px 0; }
 .map-tile.open > .map-label .map-name { flex: 0 1 auto; }
-.map-tile:not(.open) > .map-label .map-name { white-space: normal; overflow: visible; }
-.map-tile:not(.open) > .map-label .map-name-text {
+.map-tile:not(.open) > .map-label:not(.one-line) .map-name { white-space: normal; overflow: visible; }
+.map-tile:not(.open) > .map-label:not(.one-line) .map-name-text {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 1); overflow: hidden;
   overflow-wrap: break-word; hyphens: auto;
 }
+/* Too short for the count to wrap below the name: one line, as in an open
+   tile's header, the name cut short to leave the count room. */
+.map-tile:not(.open) > .map-label.one-line {
+  bottom: auto; height: 100%; max-height: 21px; padding-block: 0;
+  flex-wrap: nowrap; align-items: center;
+}
+.map-label.one-line .map-name { flex: 0 1 auto; }
 .map-tile.category > .map-label { font-weight: 600; }
 .map-tile .map-swatch { align-self: center; }
 .map-tile .map-actions { left: 2px; bottom: calc(100% - 3px); }

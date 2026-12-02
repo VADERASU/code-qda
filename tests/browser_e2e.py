@@ -521,6 +521,54 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js(frame("#1a73e8")))
         self.assertFalse(b.js(frame("#e31a1c")))
 
+    def test_treemap_labels_fit(self):
+        """In a crowded treemap no label is cut off at its tile's edge: where a
+        name, its count and its zoom button would spill, the label gives up
+        room instead, and a zoom button it drops moves to the tile's actions."""
+        b = self.browser
+        b.call("Emulation.setDeviceMetricsOverride", width=1024, height=700, deviceScaleFactor=1, mobile=False)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        template = json.loads((md / "alpha.annot.json").read_text())[0]
+        names = ["segmentation", "force and torque", "keyframes", "server", "retargeting", "object localization"]
+        codes, annotations = [], []
+        for c in range(6):
+            codes.append({"id": f"cat{c}", "name": f"Category {c}", "parentId": None, "order": c})
+            for i in range(14):
+                code = f"c{c}-{i}"
+                codes.append({"id": code, "name": f"{names[i % len(names)]} {i}", "parentId": f"cat{c}", "order": i})
+                if i % 3 == 0:
+                    codes.append({"id": f"{code}-x", "name": "detail", "parentId": code, "order": 0})
+                annotations += [dict(template, id=f"ann-{code}-{n}", codeId=code) for n in range(1 + (i * 7 + c) % 6)]
+        (md / "codes.json").write_text(json.dumps(codes), encoding="utf-8")
+        (md / "alpha.annot.json").write_text(json.dumps(annotations))
+
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("document.querySelectorAll('#codebook-map .map-tile').length > 80")
+        # Text may reach into its line's leading, which holds no ink; a
+        # button's border may not reach past the tile.
+        spills = b.js("""[...document.querySelectorAll('.map-tile > .map-label')].flatMap(label => {
+            const box = label.getBoundingClientRect();
+            return [...label.children].filter(piece => {
+                const r = piece.getBoundingClientRect(), slack = piece.matches('.map-name, .map-count') ? 1.5 : 0.5;
+                return r.bottom > box.bottom + slack || r.right > box.right + 0.5;
+            }).map(piece => `${label.parentElement.dataset.codeId}: ${piece.className}`);
+        })""")
+        self.assertEqual(spills, [], "labels cut off at their tile's edge")
+        # Names are shortened, never to a stub.
+        self.assertEqual(b.js("""[...document.querySelectorAll('.map-tile:not(.open) > .map-label .map-name')]
+            .filter(name => name.clientWidth < Math.min(28, name.scrollWidth)).length"""), 0)
+        self.assertTrue(b.js("Boolean(document.querySelector('.map-label.one-line'))"))
+        self.assertTrue(b.js("Boolean(document.querySelector('.map-tile:not(.open) > .map-label .map-zoom'))"))
+        moved = b.js("document.querySelector('.map-tile:not(.open) > .map-actions [data-focus^=\"zoomin:\"]')"
+                     "?.closest('.map-tile').dataset.codeId")
+        self.assertTrue(moved, "a branch too cramped for its zoom button")
+        b.js(f"document.querySelector('.map-tile[data-code-id={json.dumps(moved)}] > .map-actions "
+             "[data-focus^=\"zoomin:\"]').click()")
+        b.wait_for(f"document.querySelector('.map-crumb[aria-current]')?.dataset.focus === {json.dumps('zoom:' + moved)}")
+
     def test_hosted_flow(self):
         b = self.browser
         env = support.hosted_setup(self)
