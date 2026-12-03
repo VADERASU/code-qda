@@ -8,6 +8,13 @@
 </head>
 <body>
 
+<button id="sidebar-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Files and codes" title="Files and codes">
+  <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+    <path d="M3 4.5h12M3 9h12M3 13.5h12"/>
+  </svg>
+</button>
+<div id="sidebar-backdrop"></div>
+
 <div id="sidebar">
   <div id="session-bar" class="sidebar-section" hidden></div>
   <div id="files-panel" class="sidebar-section">
@@ -116,6 +123,11 @@
   </div>
   <div id="code-suggestions" hidden></div>
   <div id="code-choice-hint" hidden>Choose a code, or select + Create new code.</div>
+</div>
+
+<div id="selection-bar" role="group" aria-label="Selected passage" hidden>
+  <span id="selection-bar-text"></span>
+  <button id="selection-code-btn" type="button">Code selection</button>
 </div>
 
 <div id="color-picker" hidden>

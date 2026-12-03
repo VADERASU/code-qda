@@ -4,6 +4,8 @@ import {createAnnotationResizer} from './annotation-resize.js';
 import {createAnnotationInspector} from './annotation-inspector.js';
 import {lineRects} from './text-geometry.js';
 import {renderCodebookMap} from './codebook-map.js';
+import {isTouch, onPress, pointerKind, visibleViewport} from './touch.js';
+import {closeSidebarDrawer} from './sidebar-drawer.js';
 import {
   PALETTE,
   state,
@@ -33,6 +35,9 @@ const dom = {
   codeSuggestions: document.getElementById('code-suggestions'),
   codeChoiceHint: document.getElementById('code-choice-hint'),
   codeSave: document.getElementById('code-save'),
+  selectionBar: document.getElementById('selection-bar'),
+  selectionBarText: document.getElementById('selection-bar-text'),
+  selectionCode: document.getElementById('selection-code-btn'),
   colorPicker: document.getElementById('color-picker'),
   cpTitle: document.getElementById('cp-title'),
   cpGrid: document.getElementById('cp-grid'),
@@ -103,6 +108,7 @@ function makeInstance(annotation, depth, handlers) {
   instance.addEventListener('click', () => {
     const element = document.querySelector(`.coded[data-ids~="${annotation.id}"]`);
     if (element) {
+      closeSidebarDrawer();
       element.scrollIntoView({behavior: 'smooth', block: 'center'});
     }
   });
@@ -535,6 +541,7 @@ const annotationResizer = createAnnotationResizer({
 
 function beginAnnotationResize(annotationId) {
   hidePopover();
+  hideSelectionBar();
   annotationInspector?.hide();
   state.pendingSelection = null;
   annotationResizer.begin(annotationId);
@@ -542,6 +549,7 @@ function beginAnnotationResize(annotationId) {
 
 export function cancelAnnotationResize() {
   annotationResizer.cancel();
+  hideSelectionBar();
   annotationInspector?.reset();
   hidePopover();
 }
@@ -554,6 +562,8 @@ let highlightIndex = -1;
 // (the callback then resolves/creates from the input value).
 let popoverOnPick = () => {};
 let popoverAnchor = null;
+// Phones get the code popover as a sheet; keep in step with styles.css.
+const PHONE = matchMedia('(max-width: 600px)');
 
 function positionCodePopover() {
   if (dom.popover.hidden || !popoverAnchor) return;
@@ -572,14 +582,37 @@ function positionCodePopover() {
     hidePopover();
     return;
   }
+  const view = visibleViewport();
+  const sheet = PHONE.matches;
+  dom.popover.classList.toggle('is-sheet', sheet);
+  if (sheet) {
+    // A phone has no room beside the passage. Dock along the bottom of what
+    // is visible, which is just above the keyboard once it opens.
+    const height = Math.round(Math.min(300, view.height / 2));
+    const sheetTop = view.bottom - height - gap;
+    Object.assign(dom.popover.style, {left: `${view.left + gap}px`, top: `${sheetTop}px`,
+      width: `${view.width - 2 * gap}px`, height: `${height}px`});
+    if (range && performance.now() < popoverAnchor.revealUntil) revealAbove(range, sheetTop - gap, visibleTop);
+    return;
+  }
+  dom.popover.style.width = dom.popover.style.height = '';
   const {width, height} = dom.popover.getBoundingClientRect();
   const {left, top, bottom} = anchor;
   let y = bottom + gap;
-  if (y + height > window.innerHeight - gap) {
+  if (y + height > view.bottom - gap) {
     y = top - height - gap;
   }
-  dom.popover.style.left = `${Math.max(gap, Math.min(left, window.innerWidth - width - gap))}px`;
-  dom.popover.style.top = `${Math.max(gap, Math.min(y, window.innerHeight - height - gap))}px`;
+  dom.popover.style.left = `${Math.max(view.left + gap, Math.min(left, view.right - width - gap))}px`;
+  dom.popover.style.top = `${Math.max(view.top + gap, Math.min(y, view.bottom - height - gap))}px`;
+}
+
+// Scroll the transcript so the passage being coded ends above `limit` (the
+// top of the sheet), without pushing its first line under the file bar.
+function revealAbove(range, limit, visibleTop) {
+  const lines = lineRects(range);
+  if (!lines.length) return;
+  const shift = Math.min(lines.at(-1).bottom - limit, lines[0].top - visibleTop);
+  if (shift > 0) document.getElementById('main').scrollTop += shift;
 }
 
 function highlightedHtml(label, ranges = []) {
@@ -718,8 +751,11 @@ function openCodePopover({rect, range = null, anchorRange = null, initialText = 
   // fresh selection, the live caret range follows the end of the user's drag.
   const lineIndex = lines.reduce((best, line, i) =>
     Math.abs(line.top - rect.top) < Math.abs(lines[best].top - rect.top) ? i : best, 0);
+  // The keyboard takes a moment to open and shrink the view: keep the
+  // passage clear of the sheet until it has, then let the reader scroll.
   popoverAnchor = {rect: {left: rect.left, top: rect.top ?? rect.bottom, bottom: rect.bottom},
-    range, anchorRange, lineIndex, file: state.currentFile, text: state.rawText};
+    range, anchorRange, lineIndex, file: state.currentFile, text: state.rawText,
+    revealUntil: performance.now() + 1000};
   dom.popover.hidden = false;
   dom.codeInput.value = initialText;
   renderCodeSuggestions(initialText);
@@ -729,14 +765,20 @@ function openCodePopover({rect, range = null, anchorRange = null, initialText = 
   if (initialText) dom.codeInput.select();
 }
 
-function openPopoverForSpan({start, end, text}, rect, anchorRange = null) {
+function rangeForOffsets(start, end) {
   const runs = textRuns();
   const from = runs.find(run => start < run.start + run.node.length);
   const to = runs.find(run => end <= run.start + run.node.length);
-  if (!from || !to) return;
+  if (!from || !to) return null;
   const range = document.createRange();
   range.setStart(from.node, start - from.start);
   range.setEnd(to.node, end - to.start);
+  return range;
+}
+
+function openPopoverForSpan({start, end, text}, rect, anchorRange = null) {
+  const range = rangeForOffsets(start, end);
+  if (!range) return;
   // A selected word or short phrase makes a useful starting query. Keep the
   // whole passage unchanged, and leave longer passages ready for a code name.
   const query = text.trim();
@@ -754,6 +796,87 @@ export function openMovePopover(annotationId, rect) {
     rect,
     onPick: codeId => uiHandlers.onMoveAnnotation(annotationId, codeId)
   });
+}
+
+// The selection in the transcript as character offsets into rawText, or null.
+function spanFromSelection() {
+  if (state.currentFile === null || state.navigating) return null;
+  const selection = window.getSelection();
+  if (!selection || !selection.rangeCount || selection.isCollapsed || !selection.toString().trim()) {
+    return null;
+  }
+  const range = selection.getRangeAt(0);
+  if (!dom.textDisplay.contains(range.commonAncestorContainer)) {
+    return null;
+  }
+  const start = charOffset(dom.textDisplay, range.startContainer, range.startOffset);
+  const end = charOffset(dom.textDisplay, range.endContainer, range.endOffset);
+  if (start < 0 || end < 0 || start >= end) {
+    return null;
+  }
+  return {start, end, text: selection.toString(), selection, range};
+}
+
+// --- coding a finger's selection ---------------------------------------------
+// A long press on iOS selects text with the system's own handles and never
+// sends mouseup, so nothing would open the code popover. Once a selection made
+// that way settles, a bar along the bottom of the transcript offers to code
+// it. The bottom keeps it clear of the system's Copy menu and the handles,
+// which sit next to the selection.
+
+let barSpan = null;
+let barPressed = false;
+let selectionTimer = null;
+
+function hideSelectionBar() {
+  dom.selectionBar.hidden = true;
+  barSpan = null;
+}
+
+function positionSelectionBar() {
+  if (dom.selectionBar.hidden) return;
+  const view = visibleViewport();
+  const main = document.getElementById('main').getBoundingClientRect();
+  const left = Math.max(main.left, view.left) + 12;
+  const right = Math.min(main.right, view.right) - 12;
+  dom.selectionBar.style.maxWidth = `${Math.max(0, right - left)}px`;
+  const {width, height} = dom.selectionBar.getBoundingClientRect();
+  dom.selectionBar.style.left = `${left + Math.max(0, (right - left - width) / 2)}px`;
+  dom.selectionBar.style.top = `${Math.min(main.bottom, view.bottom) - height - 12}px`;
+}
+
+function updateSelectionBar() {
+  const span = pointerKind() !== 'mouse' && dom.popover.hidden && !annotationResizer.active
+    ? spanFromSelection() : null;
+  if (!span) {
+    // Tapping the bar can clear the selection before the tap's click arrives.
+    if (barPressed) selectionTimer = setTimeout(updateSelectionBar, 300);
+    else hideSelectionBar();
+    return;
+  }
+  // The selection, not an earlier tap's card, is what the reader is on now.
+  annotationInspector?.hide();
+  barSpan = {start: span.start, end: span.end, text: span.text, file: state.currentFile, rawText: state.rawText};
+  const preview = span.text.replace(/\s+/g, ' ').trim();
+  dom.selectionBarText.textContent = `“${preview.length > 40 ? `${preview.slice(0, 40).trimEnd()}…` : preview}”`;
+  dom.selectionBar.hidden = false;
+  positionSelectionBar();
+}
+
+function codeBarSelection() {
+  barPressed = false;
+  const span = barSpan;
+  hideSelectionBar();
+  if (!span || span.file !== state.currentFile || span.rawText !== state.rawText || !dom.popover.hidden) return;
+  const range = rangeForOffsets(span.start, span.end);
+  if (!range) return;
+  // Drop the system selection, with its handles and menu; the popover's own
+  // highlight shows the passage. Open right here, inside the tap: iOS raises
+  // the keyboard only for a focus() that the tap itself causes.
+  window.getSelection().removeAllRanges();
+  const anchorRange = range.cloneRange();
+  anchorRange.collapse(false);
+  openPopoverForSpan(span, anchorRange.getBoundingClientRect(), anchorRange);
 }
 
 function setupAnnotationInspector() {
@@ -779,6 +902,12 @@ export function bindUiEvents(handlers) {
   uiHandlers = handlers;
   setupAnnotationInspector();
   window.addEventListener('resize', positionCodePopover);
+  window.addEventListener('resize', positionSelectionBar);
+  // The iOS keyboard resizes and pans only the visual viewport.
+  window.visualViewport?.addEventListener('resize', positionCodePopover);
+  window.visualViewport?.addEventListener('scroll', positionCodePopover);
+  window.visualViewport?.addEventListener('resize', positionSelectionBar);
+  window.visualViewport?.addEventListener('scroll', positionSelectionBar);
   document.addEventListener('scroll', event => {
     if (dom.popover.hidden || dom.popover.contains(event.target)) return;
     if (event.target === document || document.getElementById('main').contains(event.target)) {
@@ -791,31 +920,32 @@ export function bindUiEvents(handlers) {
   layoutObserver.observe(dom.textDisplay);
   document.getElementById('main').addEventListener('readingchange', positionCodePopover);
   dom.textDisplay.addEventListener('mouseup', () => {
+    // A finger's selection goes through the selection bar instead.
+    if (isTouch()) return;
     requestAnimationFrame(() => {
       if (state.currentFile === null || state.navigating) return;
       if (annotationResizer.active) {
         annotationResizer.useSelection();
         return;
       }
-      const selection = window.getSelection();
-      if (!selection || !selection.rangeCount || selection.isCollapsed || !selection.toString().trim()) {
-        return;
-      }
-      const range = selection.getRangeAt(0);
-      if (!dom.textDisplay.contains(range.commonAncestorContainer)) {
-        return;
-      }
-      const start = charOffset(dom.textDisplay, range.startContainer, range.startOffset);
-      const end = charOffset(dom.textDisplay, range.endContainer, range.endOffset);
-      if (start < 0 || end < 0 || start >= end) {
-        return;
-      }
-      const anchorRange = range.cloneRange();
-      anchorRange.setStart(selection.focusNode, selection.focusOffset);
+      const span = spanFromSelection();
+      if (!span) return;
+      const anchorRange = span.range.cloneRange();
+      anchorRange.setStart(span.selection.focusNode, span.selection.focusOffset);
       anchorRange.collapse(true);
-      openPopoverForSpan({start, end, text: selection.toString()}, anchorRange.getBoundingClientRect(), anchorRange);
+      openPopoverForSpan(span, anchorRange.getBoundingClientRect(), anchorRange);
     });
   });
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(updateSelectionBar, 150);
+  });
+  dom.selectionCode.addEventListener('pointerdown', () => { barPressed = true; });
+  dom.selectionCode.addEventListener('pointercancel', () => { barPressed = false; });
+  dom.selectionCode.addEventListener('pointerup', () => {
+    setTimeout(() => { barPressed = false; }, 500);
+  });
+  dom.selectionCode.addEventListener('click', codeBarSelection);
 
   dom.codeSave.addEventListener('click', () => {
     if (highlightIndex >= 0) chooseSuggestion(highlightIndex);
@@ -844,7 +974,7 @@ export function bindUiEvents(handlers) {
     }
   });
 
-  document.addEventListener('mousedown', event => {
+  onPress(document, event => {
     if (!dom.popover.hidden && !dom.popover.contains(event.target)) {
       hidePopover();
       state.pendingSelection = null;

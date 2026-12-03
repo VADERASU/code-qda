@@ -8,6 +8,7 @@ import {initRecordings, loadRecordings} from './recordings.js';
 import {toTop} from './place.js';
 import {closeVerify, initVerify, isVerifying, openVerify} from './verify.js';
 import {revealInCodebookMap} from './codebook-map.js';
+import {closeSidebarDrawer, openSidebarDrawer} from './sidebar-drawer.js';
 import {
   compareColors,
   compareNodes,
@@ -178,6 +179,8 @@ function navigateToInstance(annotationId) {
     return;
   }
   document.getElementById('code-search').value = '';
+  // On a phone the codebook is tucked away; this is an explicit request for it.
+  openSidebarDrawer();
   // Expand the code and any collapsed ancestors so the instance is rendered.
   let node = getCodeById(annot.codeId);
   while (node) {
@@ -272,6 +275,7 @@ async function loadOverview() {
 
 async function loadFile(name, {resume = true, updateUrl = true} = {}) {
   cancelAnnotationResize();
+  closeSidebarDrawer();
   const requestedName = name;
   // Keep existing bookmarks usable after removing the audio-preparation suffix.
   if (!availableFiles.has(name) && name.endsWith('.16k.md')) {
@@ -487,6 +491,7 @@ async function renderOverviewInstancesFor(codeId) {
 }
 
 async function showOverviewInstances(codeId) {
+  closeSidebarDrawer();
   if (state.currentOverviewCode === codeId) {
     state.currentOverviewCode = null;
     revealInCodebookMap(codeId);
@@ -1382,7 +1387,10 @@ async function setupCodingSession() {
   const sidebar = document.getElementById('sidebar');
   let startX, startWidth;
 
-  handle.addEventListener('mousedown', e => {
+  // Pointer events, so a finger can drag it on an iPad too.
+  handle.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
     startX = e.clientX;
     startWidth = sidebar.offsetWidth;
     handle.classList.add('dragging');
@@ -1397,10 +1405,12 @@ async function setupCodingSession() {
       handle.classList.remove('dragging');
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onUp);
     }
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
   });
 })();

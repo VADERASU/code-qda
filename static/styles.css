@@ -10,6 +10,9 @@ body {
   font-size: 14px;
   display: flex;
   height: 100vh;
+  /* 100vh on iOS reaches behind the browser's toolbars and hides the end of
+     the transcript; the dynamic height is the part actually on screen. */
+  height: 100dvh;
   overflow: hidden;
   background: #fafafa;
   color: #222;
@@ -189,6 +192,7 @@ body {
   flex-shrink: 0;
   position: relative;
   z-index: 10;
+  touch-action: none;
 }
 #resize-handle:hover,
 #resize-handle.dragging {
@@ -952,6 +956,40 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   gap: 6px;
   z-index: 100;
 }
+/* On a phone, a sheet along the bottom of the visible area (render.js). */
+#popover.is-sheet { border-radius: 10px; box-shadow: 0 -2px 24px rgba(0,0,0,0.18); }
+
+/* Offers to code a passage selected with a finger (render.js). */
+#selection-bar {
+  position: fixed;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid #aac8f2;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 3px 14px #0002;
+  color: #555;
+  font-size: 14px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#selection-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#selection-code-btn {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 6px;
+  background: #1a73e8;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 #popover-main-row {
   display: flex;
   gap: 5px;
@@ -1478,9 +1516,63 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   body:has(#verify-view:not([hidden])) { height: 100dvh; }
   body:has(#verify-view:not([hidden])) > :is(#sidebar, #resize-handle) { display: none; }
 }
+/* Phones: the sidebar slides over the transcript (sidebar-drawer.js). */
+#sidebar-toggle, #sidebar-backdrop { display: none; }
 @media (max-width: 600px) {
-  #sidebar { max-width: 36vw; min-width: 0; }
+  #sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 300;
+    width: 320px;
+    max-width: min(85vw, 320px);
+    min-width: 0;
+    box-shadow: 0 0 24px #0003;
+    transform: translateX(-100%);
+    visibility: hidden;
+    transition: transform 0.2s ease, visibility 0s 0.2s;
+  }
+  body.sidebar-open #sidebar { transform: none; visibility: visible; transition: transform 0.2s ease; }
+  body.sidebar-open #sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 290; background: #0004; }
+  /* The sidebar's own move and color actions open these over it. */
+  body.sidebar-open :is(#popover, #color-picker) { z-index: 310; }
   #resize-handle { display: none; }
+  #sidebar-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: fixed;
+    top: 6px;
+    left: 6px;
+    z-index: 30;                /* over the pinned file bar */
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 1px solid #d4d4d4;
+    border-radius: 6px;
+    background: #fff;
+    color: #333;
+    cursor: pointer;
+  }
+  body:has(#verify-view:not([hidden])) #sidebar-toggle { display: none; }
+  /* Leave the toggle its corner. */
+  #file-bar-inner, .map-header, .instance-list-back { margin-left: 40px; }
+}
+@media (max-width: 600px) and (prefers-reduced-motion: reduce) {
+  #sidebar, body.sidebar-open #sidebar { transition: none; }
+}
+@media (pointer: coarse) {
+  /* iOS zooms the whole page into a field under 16px when it gets focus. */
+  input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea:not(.vf-edit) {
+    font-size: 16px !important;
+  }
+  /* [type] outranks the card's own #annotation-card .annotation-* sizes. */
+  #code-input, #code-save, .suggestion-item, #annotation-card button[type="button"],
+  .annotation-resize-bar button { min-height: 44px; }
+  /* Wider targets for a finger without changing what is drawn. */
+  .annotation-resize-handle::before { content: ''; position: absolute; inset: -6px -10px; }
+  #resize-handle::before { content: ''; position: absolute; inset: 0 -8px; }
 }
 @container (max-width: 570px) {
   .vf-bar { padding-block: 8px; }

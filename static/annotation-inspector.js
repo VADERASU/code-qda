@@ -1,5 +1,6 @@
 import {state, getCodeById, getCodePathLabel, getEffectiveColor} from './state.js';
 import {lineRects} from './text-geometry.js';
+import {isTouch, onPress} from './touch.js';
 
 // Overlays stay outside the transcript so DOM text offsets still match rawText.
 export function createAnnotationInspector({textDisplay, main, fileBar, isResizing,
@@ -285,7 +286,7 @@ export function createAnnotationInspector({textDisplay, main, fileBar, isResizin
     }
     const hint = document.createElement('div');
     hint.className = 'annotation-card-hint';
-    hint.textContent = 'Click a name to find it in Codes.';
+    hint.textContent = `${isTouch() ? 'Tap' : 'Click'} a name to find it in Codes.`;
     card.append(hint);
   }
 
@@ -320,6 +321,9 @@ export function createAnnotationInspector({textDisplay, main, fileBar, isResizin
   }
 
   function preview(event) {
+    // iOS treats content that appears on mouseover as a hover menu and keeps
+    // the tap's click back for a second tap. A tap pins the card directly.
+    if (isTouch()) return;
     const span = event.target.closest('.coded[data-ids]');
     if (!span || span === dismissedSpan || pinned || isResizing() || event.buttons
         || window.getSelection()?.toString()) return;
@@ -364,8 +368,8 @@ export function createAnnotationInspector({textDisplay, main, fileBar, isResizin
   card.addEventListener('focusout', event => {
     if (!card.contains(event.relatedTarget)) scheduleHide();
   });
-  document.addEventListener('mousedown', event => {
-    if (!card.contains(event.target) && !event.target.closest('.coded[data-ids]')) hide();
+  onPress(document, event => {
+    if (!card.contains(event.target) && !event.target.closest?.('.coded[data-ids]')) hide();
   });
   // Touch and mouse selection take precedence over any hover preview.
   textDisplay.addEventListener('mousedown', () => hide());

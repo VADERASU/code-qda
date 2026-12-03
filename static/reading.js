@@ -1,5 +1,6 @@
 import {readingOffset, scrollToOffset} from './render.js';
 import {clearPlace} from './place.js';
+import {onPress} from './touch.js';
 
 const STORAGE_KEY = 'code-qda.reading';
 const DEFAULTS = {font: 'system', size: '20', spacing: '1.6', theme: 'light', marks: 'color'};
@@ -53,7 +54,7 @@ export function initReading() {
     preferences = {...DEFAULTS};
     save();
   });
-  document.addEventListener('mousedown', event => {
+  onPress(document, event => {
     if (!menu.contains(event.target)) menu.open = false;
   });
   menu.addEventListener('keydown', event => {

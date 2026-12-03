@@ -253,6 +253,112 @@ class E2E(unittest.TestCase):
         self.assertIn("simulator", b.js("document.querySelector('#text-display .coded').textContent"))
         self.assertTrue(b.js("location.search.includes('file=alpha.md')"))
 
+    def tap(self, selector=None, point=None):
+        """A finger tap. Chromium turns the touches into pointer events and a click.
+        It lands on the first line box: a wrapped span's middle may be off its text."""
+        b = self.browser
+        if point is None:
+            point = b.js(f"""(() => {{
+                const r = document.querySelector({json.dumps(selector)}).getClientRects()[0];
+                return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
+            }})()""")
+        b.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[point])
+        b.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        b.drain(0.2)
+
+    def test_touch_coding(self):
+        """Coding on a phone. iOS selects text with its own handles and sends no
+        mouseup afterwards; here the selection is set in script, with no mouseup,
+        which is what the page sees there. Emulation cannot reproduce the
+        gestures themselves: those still need a real device."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        server = support.local_server(self, project)
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("document.querySelectorAll('.file-item').length === 1")
+
+        # The sidebar waits off screen and the transcript has the full width.
+        sidebar = "document.getElementById('sidebar')"
+        self.assertEqual(b.js(f"getComputedStyle({sidebar}).visibility"), "hidden")
+        self.tap("#sidebar-toggle")
+        b.wait_for(f"{sidebar}.getBoundingClientRect().left === 0")
+        self.assertEqual(b.js("document.getElementById('sidebar-toggle').getAttribute('aria-expanded')"), "true")
+        self.tap(".file-item")
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 1")
+        self.assertFalse(b.js("document.body.classList.contains('sidebar-open')"))
+        self.assertEqual(b.js("document.getElementById('main').getBoundingClientRect().width"), 390)
+        # Fields are 16px, or iOS zooms the page into them.
+        self.assertEqual(b.js("getComputedStyle(document.getElementById('code-input')).fontSize"), "16px")
+
+        # One tap on a coded passage pins its card; a tap on blank space closes it.
+        card = "document.getElementById('annotation-card')"
+        self.tap("#text-display .coded")
+        b.wait_for(f"!{card}.hidden && {card}.classList.contains('is-pinned')")
+        self.tap(point={"x": 195, "y": 800})
+        b.wait_for(f"{card}.hidden")
+
+        # A selection with no mouseup offers the bar, not the popover.
+        b.js("""(() => {
+            const nodes = document.createTreeWalker(document.querySelector('#text-display'), NodeFilter.SHOW_TEXT);
+            const phrase = 'Tell me more about that.';
+            let node;
+            while ((node = nodes.nextNode()) && !node.textContent.includes(phrase)) {}
+            const start = node.textContent.indexOf(phrase);
+            window.getSelection().setBaseAndExtent(node, start, node, start + phrase.length);
+        })()""")
+        bar = "document.getElementById('selection-bar')"
+        b.wait_for(f"!{bar}.hidden")
+        self.assertIn("Tell me more about that.", b.js(f"{bar}.textContent"))
+        self.assertTrue(b.js("document.getElementById('popover').hidden"))
+        self.assertTrue(b.js(f"""(() => {{ const r = {bar}.getBoundingClientRect();
+            return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }})()"""))
+
+        # The bar opens the popover as a sheet along the bottom, focused for typing.
+        self.tap("#selection-code-btn")
+        b.wait_for("!document.getElementById('popover').hidden")
+        self.assertTrue(b.js(f"{bar}.hidden"))
+        self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        self.assertTrue(b.js("""(() => { const popover = document.getElementById('popover');
+            const r = popover.getBoundingClientRect();
+            return popover.classList.contains('is-sheet') && r.width === innerWidth - 16
+                && Math.abs(r.bottom - (visualViewport.height - 8)) < 1; })()"""))
+        b.js("""(() => {
+            const input = document.getElementById('code-input');
+            input.value = 'Follow-up';
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+        })()""")
+        self.tap("#code-save")
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 2")
+        self.assertIn("Tell me more about that.", b.js(
+            "[...document.querySelectorAll('#text-display .coded')].map(s => s.textContent).join('|')"))
+        self.assertTrue(b.js(f"{bar}.hidden"))
+
+        # Back on a wide screen with a mouse: mouseup opens the popover itself,
+        # beside the passage, and the bar stays away.
+        b.call("Emulation.setTouchEmulationEnabled", enabled=False)
+        b.call("Emulation.setDeviceMetricsOverride", width=1024, height=700, deviceScaleFactor=1, mobile=False)
+        b.wait_for("innerWidth === 1024")
+        self.press("#file-bar-name")
+        b.js("""(() => {
+            const display = document.querySelector('#text-display');
+            const nodes = document.createTreeWalker(display, NodeFilter.SHOW_TEXT);
+            const phrase = 'How do you use';
+            let node;
+            while ((node = nodes.nextNode()) && !node.textContent.includes(phrase)) {}
+            const start = node.textContent.indexOf(phrase);
+            window.getSelection().setBaseAndExtent(node, start, node, start + phrase.length);
+            display.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+        })()""")
+        b.wait_for("!document.getElementById('popover').hidden")
+        b.drain(0.3)
+        self.assertTrue(b.js(f"{bar}.hidden"))
+        self.assertFalse(b.js("document.getElementById('popover').classList.contains('is-sheet')"))
+        self.assertEqual(b.js("getComputedStyle(document.getElementById('sidebar')).position"), "static")
+
     def test_retries_failed_app_download(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))

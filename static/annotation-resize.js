@@ -1,5 +1,6 @@
 import {state} from './state.js';
 import {lineRects} from './text-geometry.js';
+import {isTouch} from './touch.js';
 
 // Keep every control and preview outside the transcript: DOM text offsets
 // must continue to match the saved Markdown exactly, even across overlaps.
@@ -17,7 +18,6 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
   bar.setAttribute('aria-label', 'Resize coded span');
   const title = document.createElement('strong');
   const hint = document.createElement('span');
-  hint.textContent = 'Drag either handle or select the new span. Enter to save · Esc to cancel.';
   const save = document.createElement('button');
   save.type = 'button';
   save.textContent = 'Save span';
@@ -277,6 +277,8 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
         start: annotation.start, end: annotation.end,
         originalStart: annotation.start, originalEnd: annotation.end};
       title.textContent = `Resize: ${codeLabel(annotation.codeId)}`;
+      hint.textContent = isTouch() ? 'Drag either handle, or select the new span.'
+        : 'Drag either handle or select the new span. Enter to save · Esc to cancel.';
       title.title = title.textContent;
       window.getSelection().removeAllRanges();
       main.classList.add('resizing-annotation');

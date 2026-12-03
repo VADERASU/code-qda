@@ -48,6 +48,12 @@ and accepts requests from this computer only.
   exact name is selected automatically. When no existing codes match, Enter or
   **Apply** creates the typed code. Otherwise, choose **+ Create new code**.
   Use `Parent / Child` to create nested codes.
+- **On a phone or tablet**, long-press to select a passage and drag the
+  handles to adjust it. A **Code selection** bar then appears at the bottom
+  of the transcript; tap it to open the same popover. Tap a highlight to pin
+  its card. On a phone, the code popover sits along the bottom of the screen
+  above the keyboard, and the sidebar is hidden: tap the ☰ button at the
+  top left to open Files and Codes.
 - **Drag a code onto another** in the sidebar to nest it. Drop between codes
   to place it at that level, including promoting a subcategory between roots.
   A blue line shows the insertion point. Child codes inherit their parent's
