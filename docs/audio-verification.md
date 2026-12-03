@@ -318,6 +318,17 @@ the same request. An annotation whose own text you edited is marked `stale`
 rather than silently relocated onto words nobody chose — the coding view still
 shows it, and you re-check it.
 
+A corrected row still lights up word by word and seeks by word. Its stored
+`words` keep describing what the ASR heard (`apply_timings.py` and splitting
+both depend on that), so `txfmt.text_timings` aligns the corrected text back
+onto them by word order each time the transcript is served, as `text_words`.
+A word kept as it was, give or take case and punctuation, keeps its own time.
+Retyped words take the time of the words they replaced: one for one when the
+count matches, and otherwise the replaced words' whole span, shared out by
+length ("Hugging Face." → "HuggingFace." covers both). A word typed where the
+ASR heard nothing gets no time and shows as plain text. Nothing new is stored,
+so rows corrected before this existed light up too.
+
 ### Audio
 
 If you have the original recording and a saved transcript, follow the

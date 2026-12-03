@@ -113,6 +113,15 @@ def audio_available(project, tx):
     return bool(name and (project.audio_dir / name).is_file())
 
 
+def served_piece(piece, spans):
+    """A split's row as /api/tx would serve it: with its span and timings."""
+    out = dict(piece, span=spans.get(piece["id"]))
+    timings = txfmt.text_timings(piece)
+    if timings is not None:
+        out["text_words"] = timings
+    return out
+
+
 def transcript_name(project, name):
     """Resolve old transcript links without creating separate coding files."""
     for suffix in (".md", ".tx.json"):
@@ -1143,6 +1152,9 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
         _md, spans = txfmt.render_md(tx)
         for seg in tx.get("segments", []):
             seg["span"] = spans.get(seg["id"])
+            timings = txfmt.text_timings(seg)
+            if timings is not None:
+                seg["text_words"] = timings
         tx["audioAvailable"] = audio_available(self.project, tx)
         self._json(tx)
 
@@ -1254,10 +1266,11 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
                                     "speakerReviewPending": bool(seg.get('speaker_review_pending')),
                                     "flags": seg.get('flags', []),
                                     "dropped": bool(seg.get("dropped")),
-                                    "wordsStale": bool(seg.get("words_stale"))},
+                                    "wordsStale": bool(seg.get("words_stale")),
+                                    "textWords": txfmt.text_timings(seg)},
                         "speakers": tx.get("speakers") or {},
                         # A split's rows, whole: the view inserts the new ones.
-                        "pieces": [dict(p, span=new_spans.get(p["id"])) for p in pieces]
+                        "pieces": [served_piece(p, new_spans) for p in pieces]
                                   if pieces else None,
                         "span": new_spans.get(seg_id),
                         # Every offset after the edit has moved, and the
@@ -1427,6 +1440,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
             tx.pop("audioAvailable", None)       # added by /api/tx, not stored
             for seg in tx["segments"]:
                 seg.pop("span", None)
+                seg.pop("text_words", None)      # likewise
             if not tx.get("title"):
                 tx["title"] = stem
             md, _spans = txfmt.render_md(tx)

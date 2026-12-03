@@ -877,6 +877,7 @@ async function postEdit(segmentId, body, editSession = session, showError = mess
     segment.speaker_review_pending = result.segment.speakerReviewPending;
     segment.flags = result.segment.flags || segment.flags;
     segment.words_stale = result.segment.wordsStale;
+    segment.text_words = result.segment.textWords;
     segment.dropped = Boolean(result.segment.dropped);
   }
   if (result.speakers && view.tx) {
@@ -1324,10 +1325,7 @@ function flash(message, sticky = false) {
 
 function wordsHtml(segment) {
   const words = segment.words || [];
-  // After an edit the stored words describe the old text, so showing them as
-  // clickable would be a lie about which word is which. The segment still
-  // seeks correctly as a whole.
-  if (!words.length || segment.words_stale || segment.text !== segment.orig) {
+  if (!words.length) {
     return esc(segment.text);
   }
   // A Whisper segment is one row with one speaker, but diarization labels each
@@ -1339,18 +1337,49 @@ function wordsHtml(segment) {
   // inherits its speaker, so there the words' own labels are still news.
   const mixed = new Set(words.map(w => w.speaker).filter(Boolean)).size > 1;
   const evidence = mixed || !view.decided.has(segment.id);
-  return words.map(w => {
-    if (typeof w.t0 !== 'number') {
-      return esc(w.w);
+  if (segment.words_stale || segment.text !== segment.orig) {
+    return typedWordsHtml(segment, evidence);
+  }
+  return words.map(w => wordHtml(segment, w, evidence)).join(' ');
+}
+
+// After an edit the stored words describe what the ASR heard, not the text.
+// The server aligns the text back onto them (txfmt.text_timings): a word
+// kept or retyped in place has a time, and one typed where the ASR heard
+// nothing does not, so it stays plain text rather than borrow a neighbour's
+// time. Each word is found in the text in order, and everything between them
+// is kept as typed, so the row's text is still exactly segment.text — which
+// selectedRange and playheadOffset rely on.
+function typedWordsHtml(segment, evidence) {
+  const text = segment.text;
+  const timed = segment.text_words;
+  if (!Array.isArray(timed)) {
+    return esc(text);       // the row still seeks as a whole
+  }
+  let html = '';
+  let at = 0;
+  for (const w of timed) {
+    const from = text.indexOf(w.w, at);
+    if (!w.w || from < 0) {
+      return esc(text);
     }
-    // Word confidence is shown, never used to flag: it is an alignment
-    // posterior, and function words score near zero while being correct.
-    const faint = typeof w.p === 'number' && w.p < 0.25 ? ' vf-faint' : '';
-    const other = evidence && w.speaker && w.speaker !== segment.speaker
-      ? ` vf-heard-other ${speakerClass(w.speaker)}` : '';
-    const title = other ? ` title="Diarization heard ${esc(speakerName(w.speaker))} say this"` : '';
-    return `<span class="vf-word${faint}${other}"${title} data-t0="${w.t0}" data-t1="${w.t1}">${esc(w.w)}</span>`;
-  }).join(' ');
+    html += esc(text.slice(at, from)) + wordHtml(segment, w, evidence);
+    at = from + w.w.length;
+  }
+  return html + esc(text.slice(at));
+}
+
+function wordHtml(segment, w, evidence) {
+  if (typeof w.t0 !== 'number' || typeof w.t1 !== 'number') {
+    return esc(w.w);
+  }
+  // Word confidence is shown, never used to flag: it is an alignment
+  // posterior, and function words score near zero while being correct.
+  const faint = typeof w.p === 'number' && w.p < 0.25 ? ' vf-faint' : '';
+  const other = evidence && w.speaker && w.speaker !== segment.speaker
+    ? ` vf-heard-other ${speakerClass(w.speaker)}` : '';
+  const title = other ? ` title="Diarization heard ${esc(speakerName(w.speaker))} say this"` : '';
+  return `<span class="vf-word${faint}${other}"${title} data-t0="${w.t0}" data-t1="${w.t1}">${esc(w.w)}</span>`;
 }
 
 function flagsHtml(segment) {

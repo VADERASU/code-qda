@@ -1610,6 +1610,43 @@ class E2E(unittest.TestCase):
         v.key(" ")
         self.assertEqual([t for t in b.js("window.__heard") if 1.2 < t < 1.9], [])
 
+    def test_verify_corrected_row_lights_up_word_by_word(self):
+        """A corrected row still plays word by word: kept and retyped words
+        take the recorded words' times, and a word the ASR never heard stays
+        plain text."""
+        b = self.browser
+        v = self.open_verify_demo()
+        row = '.vf-row[data-id="s0003"]'
+        b.js(f"document.querySelector({json.dumps(row + ' .vf-time')}).click()")
+        v.key("e")
+        b.wait_for("!!document.querySelector('.vf-edit')")
+        b.js("""(() => {
+            const area = document.querySelector('.vf-edit');
+            area.value = 'So then I  copied them over.';
+            area.dispatchEvent(new Event('input', {bubbles: true}));
+        })()""")
+        self.press(".vf-edit-save")
+        v.wait_saved(lambda s: s["s0003"]["text"] == "So then I  copied them over.")
+        b.wait_for(f"!document.querySelector({json.dumps(row + ' .vf-edit')})")
+        # Exactly the typed text, double space included, so a double-click
+        # still lands on the word under it.
+        self.assertEqual(b.js(f"document.querySelector({json.dumps(row + ' .vf-body')}).textContent"),
+                         "So then I  copied them over.")
+        self.assertEqual(b.js(f"[...document.querySelectorAll({json.dumps(row + ' .vf-word')})]"
+                              ".map(w => w.textContent)"), ["then", "I", "copied", "them", "over."])
+        b.js(f"""(() => {{
+            window.__lit = [];
+            const sample = () => {{
+                const word = document.querySelector({json.dumps(row + ' .vf-now')})?.textContent;
+                if (word && window.__lit.at(-1) !== word) window.__lit.push(word);
+                if (window.__lit.length < 50) requestAnimationFrame(sample);
+            }};
+            requestAnimationFrame(sample);
+        }})()""")
+        v.play_to_end("s0003")
+        self.assertEqual(b.js("window.__lit"), ["then", "I", "copied", "them", "over."])
+        self.assertNotIn("text_words", v.saved()["s0003"])
+
     def test_verify_skips_silence(self):
         """Playing jumps over a stretch with no words and no voice, keeps the
         voice diarization heard inside it, and plays everything when off."""

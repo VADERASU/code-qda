@@ -475,6 +475,77 @@ def apply_edit(tx, seg_id, new_text, author="", method="human"):
     return edit
 
 
+def _timed(word):
+    return isinstance(word.get("t0"), (int, float)) and isinstance(word.get("t1"), (int, float))
+
+
+def _token_key(token):
+    return "".join(_norm_words(token)) or token.lower()
+
+
+def text_timings(seg):
+    """Times for the words of a corrected row's text; None for a row as heard.
+
+    A row's "words" are what the ASR heard, and stay that: apply_timings
+    matches them by position across the file, and a split cuts by them. Once
+    a person retypes the row, its text is aligned back onto them by word
+    order, as _split_cuts aligns a split's lines, so each word can still be
+    clicked to hear it and lights up as it plays:
+
+      - a word kept as it was, give or take case and punctuation, keeps its
+        own time;
+      - retyped words take the time of the words they replaced: one for one
+        when there are as many, and otherwise the replaced words' whole span,
+        shared out by length ("Hugging Face." -> "HuggingFace." takes both);
+      - a word typed where the ASR heard nothing gets no time. It shows as
+        plain text, not with a neighbour's time.
+
+    Returns one {"w", "t0", "t1", "p", "speaker"} per whitespace-separated
+    word of the text, in order, carrying only the fields that are known.
+    Confidence ("p") comes only with a word kept as it was: the ASR scored
+    its own word, not the one typed over it. Derived on every read and never
+    stored, since it follows from the text and the words.
+    """
+    words = seg.get("words") or []
+    text = seg.get("text") or ""
+    if not words or (text == (seg.get("orig") or "") and not seg.get("words_stale")):
+        return None
+    typed = text.split()
+    out = [{"w": token} for token in typed]
+    matcher = difflib.SequenceMatcher(
+        a=[_token_key(w.get("w") or "") for w in words],
+        b=[_token_key(token) for token in typed], autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal" or (tag == "replace" and i2 - i1 == j2 - j1):
+            for k in range(j2 - j1):
+                word, mine = words[i1 + k], out[j1 + k]
+                if not _timed(word):
+                    continue
+                mine.update(t0=word["t0"], t1=word["t1"])
+                if word.get("speaker"):
+                    mine["speaker"] = word["speaker"]
+                if tag == "equal" and isinstance(word.get("p"), (int, float)):
+                    mine["p"] = word["p"]
+        elif tag == "replace":
+            under = [w for w in words[i1:i2] if _timed(w)]
+            if not under:
+                continue
+            t0, t1 = under[0]["t0"], under[-1]["t1"]
+            speakers = {w.get("speaker") for w in under}
+            speaker = speakers.pop() if len(speakers) == 1 else None
+            sizes = [len(token) for token in typed[j1:j2]]
+            total, done = sum(sizes), 0
+            for mine, size in zip(out[j1:j2], sizes):
+                mine["t0"] = round(t0 + (t1 - t0) * done / total, 3)
+                done += size
+                mine["t1"] = round(t0 + (t1 - t0) * done / total, 3)
+                if speaker:
+                    mine["speaker"] = speaker
+        # "insert": typed where the ASR heard nothing — no time to give.
+        # "delete": words the person removed — nothing to show them on.
+    return out
+
+
 def add_speaker(tx, name):
     """Register a speaker who is not in the diarization. Returns their key.
 
