@@ -356,6 +356,15 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("document.getElementById('main').getBoundingClientRect().width"), 390)
         # Fields are 16px, or iOS zooms the page into them.
         self.assertEqual(b.js("getComputedStyle(document.getElementById('code-input')).fontSize"), "16px")
+        # The file bar is one row, its buttons as tall as the toggle beside it.
+        self.assertTrue(b.js("""(() => {
+            const rows = ['#sidebar-toggle', '#reading-settings summary', '#verify-btn']
+                .map(selector => document.querySelector(selector).getBoundingClientRect());
+            return rows.every(r => r.top === rows[0].top && r.height === rows[0].height)
+                && rows.at(-1).right <= innerWidth
+                && document.getElementById('file-bar').getBoundingClientRect().height < 56;
+        })()"""), "the file bar wraps on a phone")
+        self.assertEqual(b.js("document.getElementById('verify-btn').innerText.trim()"), "Verify")
 
         # One tap on a coded passage pins its card; a tap on blank space closes it.
         card = "document.getElementById('annotation-card')"

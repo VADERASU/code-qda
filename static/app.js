@@ -986,6 +986,7 @@ function refreshOfflineControls() {
   const available = Boolean(shellReady && loadedCoding?.cached);
   offlineStatus.hidden = !available;
   offlineStatus.textContent = disconnected ? 'Offline' : 'Available offline';
+  offlineStatus.dataset.state = disconnected ? 'offline' : 'ready';
   downloadDraft.hidden = !loadedCoding?.recovery;
   verifyButton.disabled = disconnected || loadingFile;
   verifyButton.title = disconnected ? 'Connect to verify against audio' : 'Check the transcript against the audio';

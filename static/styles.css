@@ -1632,8 +1632,31 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
     cursor: pointer;
   }
   body:has(#verify-view:not([hidden])) #sidebar-toggle { display: none; }
+  /* Over a transcript, the toggle wears the reading theme like the bar's buttons. */
+  body:has(#main[data-reading-theme="warm"] #file-bar:not([hidden])) #sidebar-toggle { background: #fffcf6; }
+  body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar-toggle {
+    border-color: #656d76;
+    background: #2d333b;
+    color: #edf0f2;
+  }
   /* Leave the toggle its corner. */
   #file-bar-inner, .map-header, .instance-list-back { margin-left: 40px; }
+  /* One row, as tall as the toggle beside it. */
+  #file-bar { padding: 6px 10px; }
+  #file-bar-inner { flex-wrap: nowrap; gap: 6px; }
+  #file-bar-name { min-width: 0; font-size: 13px; }
+  #reading-settings summary, #verify-btn {
+    display: flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 6px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .file-bar-wide { display: none; }
+  /* Only say so when it matters: the transcript is open without a connection. */
+  #offline-status[data-state="ready"] { display: none; }
 }
 @media (max-width: 600px) and (prefers-reduced-motion: reduce) {
   #sidebar, body.sidebar-open #sidebar { transition: none; }
