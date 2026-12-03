@@ -1,8 +1,22 @@
-// A DOM Range returns separate (and sometimes duplicate) rectangles for the
-// elements and text nodes on a line. Overlap boundaries are rendering details,
-// so passage overlays merge those fragments back into one rectangle per line.
+// Measure text within a passage so a range crossing Markdown blocks does not
+// pick up the blocks' full widths. Merge fragments sharing a line.
 export function lineRects(range) {
-  const rects = [...range.getClientRects()]
+  const {startContainer, endContainer, startOffset, endOffset} = range;
+  const fragments = [];
+  if (startContainer === endContainer) {
+    fragments.push(...range.getClientRects());
+  } else {
+    const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+    const part = document.createRange();
+    walker.currentNode = startContainer;
+    for (let node = startContainer; node; node = walker.nextNode()) {
+      part.setStart(node, node === startContainer ? startOffset : 0);
+      part.setEnd(node, node === endContainer ? endOffset : node.length);
+      fragments.push(...part.getClientRects());
+      if (node === endContainer) break;
+    }
+  }
+  const rects = fragments
     .filter(rect => rect.width > 0 && rect.height > 0)
     .sort((a, b) => a.top - b.top || a.left - b.left);
   const lines = [];

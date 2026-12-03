@@ -152,6 +152,23 @@ export function getCodePathLabel(codeId) {
   return getCodePath(codeId).join(' / ');
 }
 
+// Every code below `codeId`, at any depth.
+export function getCodesUnder(codeId) {
+  const found = [];
+  const seen = new Set([codeId]);
+  const pending = [codeId];
+  while (pending.length) {
+    const parentId = pending.pop();
+    for (const node of state.codeTree) {
+      if (node.parentId !== parentId || seen.has(node.id)) continue;
+      seen.add(node.id);
+      found.push(node);
+      pending.push(node.id);
+    }
+  }
+  return found;
+}
+
 export function uid() {
   return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
 }

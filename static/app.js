@@ -16,6 +16,7 @@ import {
   getChildren,
   getCodeById,
   getCodePathLabel,
+  getCodesUnder,
   getEffectiveColor,
   getOverviewChildren,
   getOverviewEffectiveColor,
@@ -32,6 +33,7 @@ import {
   cancelAnnotationResize,
   clearOverview,
   getCodeInputValue,
+  getCodeScopeId,
   hideColorPicker,
   hidePopover,
   markOffsets,
@@ -771,6 +773,7 @@ async function addEmptyCode(parentId = null) {
 // Find-or-create a code from the combobox. When the user picks an existing
 // suggestion we get its id directly; otherwise we resolve the typed text,
 // supporting "Parent / Child" path notation to find or create nested codes.
+// When the popover is open inside a code, the text names codes below it.
 function resolveCodeFromInput() {
   const rawName = getCodeInputValue();
   if (!rawName) {
@@ -782,8 +785,14 @@ function resolveCodeFromInput() {
     return null;
   }
 
+  const scopeId = getCodeScopeId();
+  if (scopeId && !getCodeById(scopeId)) {
+    return null;
+  }
+
   // Exact full-path match wins (case-insensitive).
-  const fullPath = segments.join(' / ').toLowerCase();
+  const prefix = scopeId ? `${getCodePathLabel(scopeId)} / ` : '';
+  const fullPath = (prefix + segments.join(' / ')).toLowerCase();
   const exactPath = state.codeTree.find(n => getCodePathLabel(n.id).toLowerCase() === fullPath);
   if (exactPath) {
     return exactPath;
@@ -791,14 +800,15 @@ function resolveCodeFromInput() {
 
   // A bare name that uniquely matches an existing code reuses it.
   if (segments.length === 1) {
-    const sameName = state.codeTree.filter(n => n.name.toLowerCase() === segments[0].toLowerCase());
+    const candidates = scopeId ? getCodesUnder(scopeId) : state.codeTree;
+    const sameName = candidates.filter(n => n.name.toLowerCase() === segments[0].toLowerCase());
     if (sameName.length === 1) {
       return sameName[0];
     }
   }
 
   // Walk the path, creating any missing levels.
-  let parentId = null;
+  let parentId = scopeId;
   let node = null;
   for (const segment of segments) {
     node = state.codeTree.find(entry =>

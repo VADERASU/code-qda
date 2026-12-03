@@ -755,7 +755,6 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
 #text-display {
   max-width: min(68ch, 800px);
   margin: 0;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--reading-font);
   line-height: max(calc(var(--reading-size) * var(--reading-spacing)), calc(var(--reading-size) * 1.3 + var(--annotation-stack-height, 4px) + 2px));
@@ -763,6 +762,30 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
   font-weight: 400;
   cursor: text;
 }
+#text-display :is(p, h1, h2, h3, h4, h5, h6, pre) { white-space: pre-wrap; }
+#text-display > :first-child { margin-top: 0; }
+#text-display :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1em 0 0.5em;
+  line-height: 1.3;
+}
+#text-display h1 { font-size: 1.55em; }
+#text-display h2 { font-size: 1.3em; }
+#text-display h3 { font-size: 1.15em; }
+#text-display :is(h4, h5, h6) { font-size: 1em; }
+#text-display :is(p, ul, ol, pre, blockquote) { margin: 0 0 1em; }
+#text-display :is(ul, ol) { padding-inline-start: 1.5em; }
+#text-display :is(li, blockquote) > :last-child { margin-bottom: 0; }
+#text-display blockquote {
+  padding-inline-start: 0.8em;
+  border-inline-start: 3px solid var(--reading-border);
+}
+#text-display pre {
+  padding: 0.5em 0.8em;
+  border: 1px solid var(--reading-border);
+  background: var(--reading-control);
+}
+#text-display a[href] { color: inherit; text-underline-offset: 0.15em; }
+#text-display hr { border: 0; border-top: 1px solid var(--reading-border); }
 .coded {
   /* These are fragments of passages, so shared edges must join squarely. */
   border-radius: 0;
@@ -1052,6 +1075,59 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .suggestion-item .suggestion-sep { color: #bbb; }
 .suggestion-path mark { color: inherit; font-weight: 500; }
 .suggestion-item.is-create { border-top: 1px solid #eee; }
+/* Browsing a level: the open code, then the codes inside it. */
+.suggestion-item.is-scope { border-bottom: 1px solid #eee; }
+.suggestion-item.is-child { padding-left: 23px; }
+/* Opens a code to list and add the codes inside it (render.js). */
+.suggestion-open {
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 34px;
+  margin: -7px -9px -7px 0;
+  padding: 0 10px 0 6px;
+  border: none;
+  border-left: 1px solid #f0f0f0;
+  background: none;
+  color: #8a939c;
+  font: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.suggestion-open:hover { background: #dce7f7; color: #1a73e8; }
+.suggestion-count { font-size: 11px; }
+#code-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 2px;
+  font-size: 12px;
+  color: #737d87;
+}
+#code-scope button {
+  padding: 2px 5px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: #1a73e8;
+  font: inherit;
+  cursor: pointer;
+}
+#code-scope button:hover { background: #eaf1fb; }
+#code-scope [aria-current] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  color: #333;
+  font-weight: 600;
+}
+#code-scope .suggestion-swatch { margin-top: 0; }
+.code-scope-sep { color: #bbb; }
 .suggestion-create { display: block; color: #188038; font-size: 11px; font-weight: 600; margin-bottom: 2px; }
 #code-save {
   flex: none;
@@ -1570,6 +1646,10 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   /* [type] outranks the card's own #annotation-card .annotation-* sizes. */
   #code-input, #code-save, .suggestion-item, #annotation-card button[type="button"],
   .annotation-resize-bar button { min-height: 44px; }
+  .suggestion-item { align-items: center; }
+  .suggestion-swatch { margin-top: 0; }
+  .suggestion-open { min-width: 52px; justify-content: center; padding: 0 10px; }
+  #code-scope button, #code-scope [aria-current] { min-height: 36px; padding: 0 8px; font-size: 14px; }
   /* Wider targets for a finger without changing what is drawn. */
   .annotation-resize-handle::before { content: ''; position: absolute; inset: -6px -10px; }
   #resize-handle::before { content: ''; position: absolute; inset: 0 -8px; }

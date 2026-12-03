@@ -253,6 +253,69 @@ class E2E(unittest.TestCase):
         self.assertIn("simulator", b.js("document.querySelector('#text-display .coded').textContent"))
         self.assertTrue(b.js("location.search.includes('file=alpha.md')"))
 
+    def test_markdown_transcript_coding(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        source = ("# Interview\n\n**Speaker:** The **first** and *second* idea.\n\n"
+                  "- List item\n\n`Inline code` and [a link](https://example.org/).\n\n"
+                  "An &amp; entity and <b>literal HTML</b>.\n")
+        (project.md_dir / "alpha.tx.json").unlink()
+        (project.md_dir / "alpha.md").write_text(source, encoding="utf-8")
+        path = project.md_dir / "alpha.annot.json"
+        saved_text = "first** and *second"
+        start = source.index(saved_text)
+        end = start + len(saved_text)
+        path.write_text(json.dumps([{"id": "ann-1", "codeId": "code-root1", "text": saved_text,
+                                    "start": start, "end": end}]), encoding="utf-8")
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelector('#text-display h1')?.textContent === 'Interview'")
+        self.assertEqual(b.js("""Array.from(document.querySelectorAll(
+            '#text-display strong, #text-display em, #text-display li, #text-display code, #text-display a'
+            ), el => el.textContent)"""),
+                         ["Speaker:", "first", "second", "List item", "Inline code", "a link"])
+        self.assertTrue(b.js("getComputedStyle(document.querySelector('#text-display strong')).fontWeight >= 600"))
+        self.assertTrue(b.js("document.querySelector('#text-display').textContent.includes('An & entity and <b>literal HTML</b>.')"))
+        self.assertEqual(b.js("Array.from(document.querySelectorAll('#text-display .coded'), el => el.textContent)"),
+                         ["first", " and ", "second"])
+
+        # Resize through the closing emphasis marker using the visible text.
+        b.js("document.querySelector('.code-resize').click()")
+        b.wait_for("!document.getElementById('annotation-resize').hidden")
+        self.send_key("ArrowRight", "ArrowRight", 39)
+        b.js("document.querySelector('.annotation-resize-save').click()")
+        b.wait_for("document.getElementById('save-status').textContent === 'saved'")
+        [annotation] = json.loads(path.read_text())
+        self.assertEqual((annotation["start"], annotation["end"], annotation["text"]),
+                         (start, end + 2, saved_text + "* "))
+
+        # A selection whose endpoints are elements still saves source offsets.
+        b.js("""(() => {
+            const display = document.querySelector('#text-display');
+            const range = document.createRange();
+            range.setStart(display.querySelectorAll('strong')[1], 0);
+            const italic = display.querySelector('em');
+            range.setEnd(italic, italic.childNodes.length);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            display.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+        })()""")
+        b.wait_for("!document.getElementById('popover').hidden")
+        # Apply the suggested existing code through its normal input handler.
+        b.js("""(() => {
+            const input = document.getElementById('code-input');
+            input.value = 'Tools';
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+            document.getElementById('code-save').click();
+        })()""")
+        deadline = time.monotonic() + 8
+        while len(annotations := json.loads(path.read_text())) < 2 and time.monotonic() < deadline:
+            b.drain(0.2)
+        self.assertEqual(len(annotations), 2)
+        self.assertEqual((annotations[-1]["start"], annotations[-1]["end"], annotations[-1]["text"]),
+                         (start, end, saved_text))
+
     def tap(self, selector=None, point=None):
         """A finger tap. Chromium turns the touches into pointer events and a click.
         It lands on the first line box: a wrapped span's middle may be off its text."""
@@ -326,6 +389,11 @@ class E2E(unittest.TestCase):
             const r = popover.getBoundingClientRect();
             return popover.classList.contains('is-sheet') && r.width === innerWidth - 16
                 && Math.abs(r.bottom - (visualViewport.height - 8)) < 1; })()"""))
+        # Tapping › opens a code; the keyboard stays up for a name to add inside it.
+        self.tap('.suggestion-item[data-code-id="code-root1"] .suggestion-open')
+        b.wait_for("!document.getElementById('code-scope').hidden")
+        self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        self.assertGreaterEqual(b.js("document.querySelector('.suggestion-item.is-scope').getBoundingClientRect().height"), 44)
         b.js("""(() => {
             const input = document.getElementById('code-input');
             input.value = 'Follow-up';
@@ -333,6 +401,7 @@ class E2E(unittest.TestCase):
         })()""")
         self.tap("#code-save")
         b.wait_for("document.querySelectorAll('#text-display .coded').length === 2")
+        self.assertEqual(self.wait_for_code(project, "Follow-up")["parentId"], "code-root1")
         self.assertIn("Tell me more about that.", b.js(
             "[...document.querySelectorAll('#text-display .coded')].map(s => s.textContent).join('|')"))
         self.assertTrue(b.js(f"{bar}.hidden"))
@@ -358,6 +427,112 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js(f"{bar}.hidden"))
         self.assertFalse(b.js("document.getElementById('popover').classList.contains('is-sheet')"))
         self.assertEqual(b.js("getComputedStyle(document.getElementById('sidebar')).position"), "static")
+
+    def wait_for_code(self, project, name):
+        """The saved codebook entry called `name`, once the page has saved it."""
+        end = time.time() + 8
+        while time.time() < end:
+            found = [n for n in json.loads(project.codes_file.read_text()) if n["name"] == name]
+            if found:
+                return found[0]
+            self.browser.drain(0.2)
+        raise AssertionError(f"{name} never saved")
+
+    def test_code_popover_opens_levels(self):
+        """In the code popover, › opens a code to list the codes inside it, and
+        a name typed there becomes a code under it, in its color."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        project.codes_file.write_text(json.dumps([
+            {"id": "code-root1", "name": "Tools", "parentId": None, "order": 0, "color": "#1a73e8"},
+            {"id": "code-sim", "name": "Simulator", "parentId": "code-root1", "order": 0},
+            {"id": "code-phys", "name": "Physics", "parentId": "code-sim", "order": 0},
+            {"id": "code-root2", "name": "Feelings", "parentId": None, "order": 1, "color": "#d93025"},
+        ]), encoding="utf-8")
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("document.querySelectorAll('.file-item').length === 1")
+        b.js("document.querySelector('.file-item').click()")
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 1")
+
+        def select(phrase):
+            b.js(f"""(() => {{
+                const display = document.querySelector('#text-display');
+                const nodes = document.createTreeWalker(display, NodeFilter.SHOW_TEXT);
+                let node;
+                while ((node = nodes.nextNode()) && !node.textContent.includes({json.dumps(phrase)})) {{}}
+                const start = node.textContent.indexOf({json.dumps(phrase)});
+                window.getSelection().setBaseAndExtent(node, start, node, start + {len(phrase)});
+                display.dispatchEvent(new MouseEvent('mouseup', {{bubbles: true}}));
+            }})()""")
+            b.wait_for("!document.getElementById('popover').hidden")
+
+        def listed():
+            return b.js("""[...document.querySelectorAll('#code-suggestions .suggestion-item')]
+                .map(el => [el.dataset.codeId || 'create', el.classList.contains('is-scope') ? 'scope'
+                    : el.classList.contains('is-child') ? 'child' : ''])""")
+
+        def type_code(text):
+            b.js(f"""(() => {{
+                const input = document.getElementById('code-input');
+                input.value = {json.dumps(text)};
+                input.dispatchEvent(new Event('input', {{bubbles: true}}));
+            }})()""")
+
+        trail = "document.getElementById('code-scope')"
+        open_button = '.suggestion-item[data-code-id="{}"] .suggestion-open'
+
+        # With nothing typed, the popover lists the top-level codes.
+        select("Tell me more about that.")
+        self.assertTrue(b.js(f"{trail}.hidden"))
+        self.assertEqual(sorted(listed()), [["code-root1", ""], ["code-root2", ""]])
+
+        # › opens a code: the code itself, then the codes inside it.
+        self.press(open_button.format("code-root1"))
+        self.assertFalse(b.js("document.getElementById('popover').hidden"))
+        self.assertEqual(listed(), [["code-root1", "scope"], ["code-sim", "child"]])
+        self.assertEqual(b.js(f"{trail}.textContent"), "All codes›Tools")
+        self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        self.assertEqual(b.js(f"document.querySelector({json.dumps(open_button.format('code-sim'))}).textContent"), "1›")
+        self.press(open_button.format("code-sim"))
+        self.assertEqual(listed(), [["code-sim", "scope"], ["code-phys", "child"]])
+        self.assertEqual(b.js(f"{trail}.textContent"), "All codes›Tools›Simulator")
+
+        # The trail goes back up. A new name is created inside the open code, in its color.
+        b.js(f"[...{trail}.querySelectorAll('button')].find(el => el.textContent === 'Tools').click()")
+        self.assertEqual(listed(), [["code-root1", "scope"], ["code-sim", "child"]])
+        type_code("Haptics")
+        self.assertEqual(listed(), [["create", ""]])
+        self.assertIn("+ Create under Tools", b.js("document.querySelector('.suggestion-item.is-create').textContent"))
+        self.assertEqual(b.js("getComputedStyle(document.querySelector('.is-create .suggestion-swatch')).backgroundColor"),
+                         "rgb(26, 115, 232)")
+        self.send_key("Enter", "Enter", 13)
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 2")
+        haptics = self.wait_for_code(project, "Haptics")
+        self.assertEqual(haptics["parentId"], "code-root1")
+        self.assertNotIn("color", haptics)
+
+        # Keyboard: Tab opens the code a search found, Backspace goes back up,
+        # and searches inside a code look only below it.
+        select("How do you use the robot?")
+        type_code("Sim")
+        self.send_key("Tab", "Tab", 9)
+        self.assertEqual(b.js(f"{trail}.querySelector('[aria-current]').textContent"), "Simulator")
+        self.assertEqual(b.js("document.getElementById('code-input').value"), "")
+        self.send_key("Backspace", "Backspace", 8)
+        self.assertEqual(b.js(f"{trail}.querySelector('[aria-current]').textContent"), "Tools")
+        type_code("Feel")
+        self.assertEqual(listed(), [["create", ""]])
+        type_code("Physics")
+        self.assertEqual(listed(), [["code-phys", ""]])
+        self.assertTrue(b.js("document.querySelector('.suggestion-item.active')?.dataset.codeId === 'code-phys'"))
+        self.send_key("Enter", "Enter", 13)
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 3")
+
+        # The next popover starts at the top level again.
+        select("Tell me more about that.")
+        self.assertTrue(b.js(f"{trail}.hidden"))
+        self.assertEqual(b.js("document.getElementById('code-input').placeholder"), "search or create a code…")
 
     def test_retries_failed_app_download(self):
         b = self.browser

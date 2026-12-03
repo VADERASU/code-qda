@@ -2,8 +2,7 @@ import {state, getCodeById, getCodePathLabel, getEffectiveColor} from './state.j
 import {lineRects} from './text-geometry.js';
 import {isTouch, onPress} from './touch.js';
 
-// Overlays stay outside the transcript so DOM text offsets still match rawText.
-export function createAnnotationInspector({textDisplay, main, fileBar, isResizing,
+export function createAnnotationInspector({textDisplay, transcriptText, main, fileBar, isResizing,
   onInspect, onLocate, onResize, onMove, onAddCode, onRemove}) {
   const card = document.createElement('div');
   card.id = 'annotation-card';
@@ -46,21 +45,8 @@ export function createAnnotationInspector({textDisplay, main, fileBar, isResizin
     });
     const annotation = state.annotations.find(a => a.id === id);
     if (!annotation || !valid()) return;
-    const walker = document.createTreeWalker(textDisplay, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    let node, at = 0, foundStart = false;
-    while ((node = walker.nextNode())) {
-      if (!foundStart && annotation.start < at + node.length) {
-        range.setStart(node, annotation.start - at);
-        foundStart = true;
-      }
-      if (foundStart && annotation.end <= at + node.length) {
-        range.setEnd(node, annotation.end - at);
-        break;
-      }
-      at += node.length;
-    }
-    if (!node || !foundStart) return;
+    const range = transcriptText.rangeFor(annotation.start, annotation.end);
+    if (!range) return;
     const b = bounds();
     scope.style.clipPath = `inset(${b.top}px ${innerWidth - b.right}px ${innerHeight - b.bottom}px ${b.left}px)`;
     for (const r of lineRects(range)) {
@@ -345,7 +331,10 @@ export function createAnnotationInspector({textDisplay, main, fileBar, isResizin
   textDisplay.addEventListener('focusout', leave);
   textDisplay.addEventListener('click', event => {
     const span = event.target.closest('.coded[data-ids]');
-    if (span) show(span, event, true);
+    if (span) {
+      event.preventDefault();
+      show(span, event, true);
+    }
   });
   textDisplay.addEventListener('keydown', event => {
     const span = event.target.closest('.coded[data-ids]');

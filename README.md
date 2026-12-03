@@ -47,7 +47,12 @@ and accepts requests from this computer only.
   or select one with the arrow keys and press Enter or **Apply**. An unambiguous,
   exact name is selected automatically. When no existing codes match, Enter or
   **Apply** creates the typed code. Otherwise, choose **+ Create new code**.
-  Use `Parent / Child` to create nested codes.
+- **To file a new code under an existing one**, open the popover with nothing
+  typed and press **›** beside a code, then go deeper the same way. The trail
+  above the field goes back up; Tab on a highlighted code opens it, and
+  Backspace in the empty field goes up a level. Inside a code, search looks
+  only below it, and a name you type becomes a code there, in its color.
+  `Parent / Child` typed in the field still works too.
 - **On a phone or tablet**, long-press to select a passage and drag the
   handles to adjust it. A **Code selection** bar then appears at the bottom
   of the transcript; tap it to open the same popover. Tap a highlight to pin

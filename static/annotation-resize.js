@@ -2,9 +2,8 @@ import {state} from './state.js';
 import {lineRects} from './text-geometry.js';
 import {isTouch} from './touch.js';
 
-// Keep every control and preview outside the transcript: DOM text offsets
-// must continue to match the saved Markdown exactly, even across overlaps.
-export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, onSave}) {
+export function createAnnotationResizer({textDisplay, transcriptText, main, fileBar, codeLabel, onSave}) {
+  const {rangeFor, offsetAt, step} = transcriptText;
   const layer = document.createElement('div');
   layer.id = 'annotation-resize';
   layer.hidden = true;
@@ -35,35 +34,6 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
   let scrollFrame = null;
   const handles = {};
 
-  function boundaryAt(offset) {
-    const walker = document.createTreeWalker(textDisplay, NodeFilter.SHOW_TEXT);
-    let node;
-    let remaining = offset;
-    while ((node = walker.nextNode())) {
-      if (remaining <= node.length) return {node, offset: remaining};
-      remaining -= node.length;
-    }
-    return null;
-  }
-
-  function rangeFor(start, end) {
-    const from = boundaryAt(start);
-    const to = boundaryAt(end);
-    if (!from || !to) return null;
-    const range = document.createRange();
-    range.setStart(from.node, from.offset);
-    range.setEnd(to.node, to.offset);
-    return range;
-  }
-
-  function offsetAt(node, offset) {
-    if (!node || !textDisplay.contains(node)) return null;
-    const range = document.createRange();
-    range.selectNodeContents(textDisplay);
-    range.setEnd(node, offset);
-    return range.toString().length;
-  }
-
   function validContext() {
     return editing && editing.file === state.currentFile && editing.rawText === state.rawText
       && state.annotations.some(a => a.id === editing.id
@@ -83,18 +53,16 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
     bar.style.right = `${Math.max(12, innerWidth - bounds.right + 12)}px`;
     const range = rangeFor(editing.start, editing.end);
     boxes.replaceChildren();
-    for (const rect of lineRects(range)) {
+    for (const rect of range ? lineRects(range) : []) {
       const box = document.createElement('div');
       box.className = 'annotation-resize-box';
       Object.assign(box.style, {left: `${rect.left}px`, top: `${rect.top}px`,
         width: `${rect.width}px`, height: `${rect.height}px`});
       boxes.appendChild(box);
     }
-    // Use a single character at each endpoint, not the hovered overlap fragment.
-    const first = rangeFor(editing.start, Math.min(editing.start + 1, editing.end)).getClientRects()[0];
-    const lastRects = rangeFor(Math.max(editing.start, editing.end - 1), editing.end).getClientRects();
-    const last = lastRects[lastRects.length - 1];
-    for (const [edge, rect] of [['start', first], ['end', last]]) {
+    const first = rangeFor(editing.start, Math.min(step(editing.start, 1), editing.end))?.getClientRects()[0];
+    const last = rangeFor(Math.max(editing.start, step(editing.end, -1)), editing.end)?.getClientRects();
+    for (const [edge, rect] of [['start', first], ['end', last?.[last.length - 1]]]) {
       const handle = handles[edge];
       handle.hidden = !rect;
       if (rect) Object.assign(handle.style, {
@@ -106,14 +74,16 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
       handle.setAttribute('aria-valuemin', String(edge === 'start' ? 0 : editing.start + 1));
       handle.setAttribute('aria-valuemax', String(edge === 'start' ? editing.end - 1 : state.rawText.length));
     }
-    save.disabled = !state.rawText.slice(editing.start, editing.end).trim()
+    save.disabled = !range || !state.rawText.slice(editing.start, editing.end).trim()
       || (editing.start === editing.originalStart && editing.end === editing.originalEnd);
   }
 
   function setBoundary(edge, offset) {
     if (!editing) return;
-    editing[edge] = edge === 'start' ? Math.max(0, Math.min(offset, editing.end - 1))
-      : Math.max(editing.start + 1, Math.min(offset, state.rawText.length));
+    const start = edge === 'start' ? Math.max(0, Math.min(offset, editing.end - 1)) : editing.start;
+    const end = edge === 'end' ? Math.max(editing.start + 1, Math.min(offset, state.rawText.length)) : editing.end;
+    if (!rangeFor(start, end)) return;
+    Object.assign(editing, {start, end});
     draw();
   }
 
@@ -135,7 +105,7 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
     } finally {
       layer.style.visibility = '';
     }
-    const at = offsetAt(node, offset);
+    const at = offsetAt(node, offset, drag.edge);
     if (at !== null) setBoundary(drag.edge, at);
   }
 
@@ -189,10 +159,7 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
     handle.addEventListener('keydown', event => {
       if (!editing || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
       event.preventDefault();
-      let offset = editing[edge];
-      if (event.key === 'ArrowRight') offset += String.fromCodePoint(state.rawText.codePointAt(offset) ?? 0).length;
-      else offset -= offset >= 2 && /[\uDC00-\uDFFF]/.test(state.rawText[offset - 1]) ? 2 : 1;
-      setBoundary(edge, offset);
+      setBoundary(edge, step(editing[edge], event.key === 'ArrowRight' ? 1 : -1));
     });
     handles[edge] = handle;
     preview.appendChild(handle);
@@ -211,9 +178,9 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
     const selection = window.getSelection();
     if (!selection.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
-    const start = offsetAt(range.startContainer, range.startOffset);
-    const end = offsetAt(range.endContainer, range.endOffset);
-    if (start !== null && end !== null && start < end) {
+    const start = offsetAt(range.startContainer, range.startOffset, 'start');
+    const end = offsetAt(range.endContainer, range.endOffset, 'end');
+    if (start !== null && end !== null && rangeFor(start, end)) {
       editing.start = start;
       editing.end = end;
       draw();
@@ -273,6 +240,7 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
           || !Number.isInteger(annotation.start) || !Number.isInteger(annotation.end)
           || annotation.start < 0 || annotation.end > state.rawText.length
           || annotation.start >= annotation.end) return;
+      const endRange = rangeFor(Math.max(annotation.start, step(annotation.end, -1)), annotation.end);
       editing = {id, file: state.currentFile, rawText: state.rawText,
         start: annotation.start, end: annotation.end,
         originalStart: annotation.start, originalEnd: annotation.end};
@@ -285,15 +253,15 @@ export function createAnnotationResizer({textDisplay, main, fileBar, codeLabel, 
       layer.hidden = false;
       // A sidebar entry can represent many screens of text. Bring the end
       // into view so extending it does not begin with an invisible handle.
-      const rects = rangeFor(annotation.end - 1, annotation.end).getClientRects();
-      const last = rects[rects.length - 1];
+      const rects = endRange?.getClientRects();
+      const last = rects?.[rects.length - 1];
       const bounds = main.getBoundingClientRect();
       const top = fileBar.hidden ? bounds.top : fileBar.getBoundingClientRect().bottom;
       if (last && (last.top < top || last.bottom > bounds.bottom - 110)) {
         main.scrollTop += last.top - (top + (bounds.bottom - top) / 2);
       }
       draw();
-      handles.end.focus({preventScroll: true});
+      (handles.end.hidden ? cancelButton : handles.end).focus({preventScroll: true});
     }
   };
 }

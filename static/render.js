@@ -3,6 +3,7 @@ import {searchCodes} from './code-search.js';
 import {createAnnotationResizer} from './annotation-resize.js';
 import {createAnnotationInspector} from './annotation-inspector.js';
 import {lineRects} from './text-geometry.js';
+import {createTranscriptText} from './transcript-text.js';
 import {renderCodebookMap} from './codebook-map.js';
 import {isTouch, onPress, pointerKind, visibleViewport} from './touch.js';
 import {closeSidebarDrawer} from './sidebar-drawer.js';
@@ -13,6 +14,7 @@ import {
   getChildren,
   getCodeById,
   getCodePathLabel,
+  getCodesUnder,
   getEffectiveColor,
   hashColor,
   getOverviewChildren,
@@ -31,6 +33,7 @@ const dom = {
   codebookMap: document.getElementById('codebook-map'),
   textDisplay: document.getElementById('text-display'),
   popover: document.getElementById('popover'),
+  codeScope: document.getElementById('code-scope'),
   codeInput: document.getElementById('code-input'),
   codeSuggestions: document.getElementById('code-suggestions'),
   codeChoiceHint: document.getElementById('code-choice-hint'),
@@ -51,14 +54,7 @@ const dom = {
 
 const TREE_INDENT_PX = 7;
 const INSTANCE_OFFSET_PX = 16;
-
-function charOffset(container, node, offset) {
-  if (!container.contains(node)) return -1;
-  const range = document.createRange();
-  range.selectNodeContents(container);
-  range.setEnd(node, offset);
-  return range.toString().length;
-}
+const transcriptText = createTranscriptText(dom.textDisplay);
 
 function makeInstance(annotation, depth, handlers) {
   const instance = document.createElement('div');
@@ -533,6 +529,7 @@ let uiHandlers = {};
 let annotationInspector = null;
 const annotationResizer = createAnnotationResizer({
   textDisplay: dom.textDisplay,
+  transcriptText,
   main: document.getElementById('main'),
   fileBar: dom.fileBar,
   codeLabel: getCodePathLabel,
@@ -562,6 +559,9 @@ let highlightIndex = -1;
 // (the callback then resolves/creates from the input value).
 let popoverOnPick = () => {};
 let popoverAnchor = null;
+// The code the popover is open inside, or null for the top level. Searches
+// and new codes stay below it, so a new code takes its parent's color.
+let codeScopeId = null;
 // Phones get the code popover as a sheet; keep in step with styles.css.
 const PHONE = matchMedia('(max-width: 600px)');
 
@@ -654,20 +654,73 @@ function chooseSuggestion(index) {
   }
 }
 
-// Fill the input with the highlighted suggestion without applying, so the user
-// can keep typing (e.g. append "/ child" to nest under it).
-function completeWithHighlight() {
-  const item = suggestionItems[highlightIndex];
-  if (!item || item.isCreate) return;
-  dom.codeInput.value = item.label;
-  dom.codeInput.setSelectionRange(item.label.length, item.label.length);
-  renderCodeSuggestions(item.label);
+export function getCodeScopeId() {
+  return codeScopeId;
+}
+
+// Open a level of the codebook: list the codes inside `codeId` (null for the
+// top level), and make anything typed next search and create there.
+function setCodeScope(codeId) {
+  codeScopeId = codeId;
+  dom.codeInput.value = '';
+  renderCodeSuggestions('');
+  dom.codeSuggestions.scrollTop = 0;
+  dom.codeInput.focus({preventScroll: true});
+}
+
+function scopeAncestry(codeId) {
+  const chain = [];
+  const seen = new Set();
+  let current = getCodeById(codeId);
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    chain.unshift(current);
+    current = current.parentId ? getCodeById(current.parentId) : null;
+  }
+  return chain;
+}
+
+// The trail back up from the open level: All codes › Parent › Code.
+function renderCodeScope(scope) {
+  const trail = dom.codeScope;
+  trail.replaceChildren();
+  trail.hidden = !scope;
+  dom.codeInput.placeholder = scope ? `search or add under ${scope.name}…` : 'search or create a code…';
+  dom.codeInput.setAttribute('aria-label',
+    scope ? `Search or add a code under ${scope.name}` : 'Search or create a code');
+  if (!scope) return;
+  const levels = [{id: null, name: 'All codes'}, ...scopeAncestry(scope.id)];
+  levels.forEach((level, i) => {
+    if (i) {
+      const separator = document.createElement('span');
+      separator.className = 'code-scope-sep';
+      separator.setAttribute('aria-hidden', 'true');
+      separator.textContent = '›';
+      trail.appendChild(separator);
+    }
+    if (level.id === scope.id) {
+      const current = document.createElement('span');
+      current.setAttribute('aria-current', 'location');
+      current.innerHTML = `<span class="suggestion-swatch" style="background:${esc(String(getEffectiveColor(scope.id)))}"></span>`;
+      current.append(level.name);
+      trail.appendChild(current);
+      return;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = level.name;
+    // Keep the caret in the field under a mouse.
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('click', () => setCodeScope(level.id));
+    trail.appendChild(button);
+  });
 }
 
 // Color a not-yet-created code will get once committed, mirroring
 // resolveCodeFromInput: nested codes inherit their root's color; a new
 // top-level code gets a deterministic hashColor of its name.
 function previewCreateColor(label) {
+  if (codeScopeId) return getEffectiveColor(codeScopeId);
   const firstSegment = label.split('/').map(s => s.trim()).filter(Boolean)[0] || label;
   const existingRoot = state.codeTree.find(n =>
     n.parentId === null && n.name.toLowerCase() === firstSegment.toLowerCase());
@@ -679,24 +732,41 @@ function renderCodeSuggestions(query) {
   list.innerHTML = '';
   suggestionItems = [];
   highlightIndex = -1;
+  if (codeScopeId && !getCodeById(codeScopeId)) codeScopeId = null;
+  const scope = codeScopeId ? getCodeById(codeScopeId) : null;
+  renderCodeScope(scope);
   const q = query.trim();
+  const childCounts = new Map();
+  for (const node of state.codeTree) childCounts.set(node.parentId, (childCounts.get(node.parentId) || 0) + 1);
 
-  const matches = searchCodes(state.codeTree, q);
-  const scored = matches.slice(0, 8);
-
-  scored.forEach(entry =>
-    suggestionItems.push({codeId: entry.node.id, label: entry.label, ranges: entry.ranges,
-      nameStart: entry.path.at(-1).start, parentEnd: entry.path.at(-2)?.end ?? 0}));
-
-  const exactPaths = matches.filter(entry => entry.exactPath);
-  const exactNames = matches.filter(entry => entry.exactName);
-  const exact = exactPaths.length === 1 ? exactPaths[0] : exactNames.length === 1 ? exactNames[0] : null;
-  if (q && !exact) {
-    suggestionItems.push({codeId: null, label: q, isCreate: true});
+  let exact = null;
+  let matchCount = 0;
+  if (!q) {
+    // Browsing: the open code itself, then the codes one level inside it.
+    if (scope) suggestionItems.push({codeId: scope.id, label: scope.name, ranges: [], isScope: true});
+    getChildren(codeScopeId).forEach(node =>
+      suggestionItems.push({codeId: node.id, label: node.name, ranges: [], isChild: Boolean(scope)}));
+  } else {
+    // Inside a code, search below it, with paths that start there.
+    const matches = searchCodes(scope ? getCodesUnder(scope.id) : state.codeTree, q);
+    matchCount = matches.length;
+    matches.slice(0, 8).forEach(entry =>
+      suggestionItems.push({codeId: entry.node.id, label: entry.label, ranges: entry.ranges,
+        nameStart: entry.path.at(-1).start, parentEnd: entry.path.at(-2)?.end ?? 0}));
+    const exactPaths = matches.filter(entry => entry.exactPath);
+    const exactNames = matches.filter(entry => entry.exactName);
+    exact = exactPaths.length === 1 ? exactPaths[0] : exactNames.length === 1 ? exactNames[0] : null;
+    if (!exact) suggestionItems.push({codeId: null, label: q, isCreate: true});
   }
 
   dom.codeSave.disabled = true;
   dom.codeChoiceHint.hidden = false;
+  const verb = isTouch() ? 'tap' : 'click';
+  dom.codeChoiceHint.textContent = q ? 'Choose a code, or select + Create new code.'
+    : scope && !childCounts.get(scope.id) ? `Nothing under ${scope.name} yet. Type a name to add a code here.`
+    : scope ? `Choose a code, or type a name to add one under ${scope.name}.`
+    : state.codeTree.length ? `Choose a code, or ${verb} › to open it and add codes inside.`
+    : 'Type a name to create a code.';
   if (suggestionItems.length === 0) {
     list.hidden = true;
     positionCodePopover();
@@ -715,16 +785,34 @@ function renderCodeSuggestions(query) {
       item.ranges.filter(([from, to]) => from < end && to > start)
         .map(([from, to]) => [Math.max(from, start) - start, Math.min(to, end) - start]));
     const label = item.isCreate
-      ? '<span class="suggestion-create">+ Create new code</span>'
-        + `<span class="suggestion-name">${esc(item.label)}</span>`
-      : `<span class="suggestion-name">${part(item.nameStart, item.label.length)}</span>`
+      ? `<span class="suggestion-create">${scope ? `+ Create under ${esc(getCodePathLabel(scope.id))}`
+        : '+ Create new code'}</span><span class="suggestion-name">${esc(item.label)}</span>`
+      : `<span class="suggestion-name">${part(item.nameStart ?? 0, item.label.length)}</span>`
         + (item.parentEnd ? `<span class="suggestion-path">${part(0, item.parentEnd)
           .replace(/ \/ /g, ' <span class="suggestion-sep">/</span> ')}</span>` : '');
     el.classList.toggle('is-create', Boolean(item.isCreate));
+    el.classList.toggle('is-scope', Boolean(item.isScope));
+    el.classList.toggle('is-child', Boolean(item.isChild));
     el.innerHTML = swatch + `<span class="suggestion-label">${label}</span>`;
+    if (item.codeId && !item.isScope) {
+      const name = getCodeById(item.codeId).name;
+      const count = childCounts.get(item.codeId) || 0;
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'suggestion-open';
+      open.innerHTML = (count ? `<span class="suggestion-count">${count}</span>` : '')
+        + '<span aria-hidden="true">›</span>';
+      open.title = count ? `Open ${name}: ${count} ${count === 1 ? 'code' : 'codes'} inside`
+        : `Open ${name} to add a code inside it`;
+      open.setAttribute('aria-label', open.title);
+      // Act on click: under a mouse, the mousedown that closes the popover on
+      // an outside press must still find this button in the document.
+      open.addEventListener('click', () => setCodeScope(item.codeId));
+      el.appendChild(open);
+    }
     el.addEventListener('mousedown', event => {
       event.preventDefault();
-      chooseSuggestion(i);
+      if (!event.target.closest('.suggestion-open')) chooseSuggestion(i);
     });
     el.addEventListener('mouseenter', () => setHighlight(i, {scroll: false}));
     list.appendChild(el);
@@ -734,7 +822,7 @@ function renderCodeSuggestions(query) {
   if (exact) {
     const index = suggestionItems.findIndex(item => item.codeId === exact.node.id);
     if (index >= 0) setHighlight(index);
-  } else if (q && scored.length === 0) {
+  } else if (q && matchCount === 0) {
     // A new name has only the create option; make it ready to accept.
     setHighlight(0);
   }
@@ -757,6 +845,7 @@ function openCodePopover({rect, range = null, anchorRange = null, initialText = 
     range, anchorRange, lineIndex, file: state.currentFile, text: state.rawText,
     revealUntil: performance.now() + 1000};
   dom.popover.hidden = false;
+  codeScopeId = null;
   dom.codeInput.value = initialText;
   renderCodeSuggestions(initialText);
   if (dom.popover.hidden) return;
@@ -765,19 +854,8 @@ function openCodePopover({rect, range = null, anchorRange = null, initialText = 
   if (initialText) dom.codeInput.select();
 }
 
-function rangeForOffsets(start, end) {
-  const runs = textRuns();
-  const from = runs.find(run => start < run.start + run.node.length);
-  const to = runs.find(run => end <= run.start + run.node.length);
-  if (!from || !to) return null;
-  const range = document.createRange();
-  range.setStart(from.node, start - from.start);
-  range.setEnd(to.node, end - to.start);
-  return range;
-}
-
 function openPopoverForSpan({start, end, text}, rect, anchorRange = null) {
-  const range = rangeForOffsets(start, end);
+  const range = transcriptText.rangeFor(start, end);
   if (!range) return;
   // A selected word or short phrase makes a useful starting query. Keep the
   // whole passage unchanged, and leave longer passages ready for a code name.
@@ -787,7 +865,7 @@ function openPopoverForSpan({start, end, text}, rect, anchorRange = null) {
     initialText: anchorRange && query.split(/\s+/).length <= 2 ? query : '',
     onPick: codeId => uiHandlers.onApplyCode(codeId)
   });
-  if (!dom.popover.hidden) state.pendingSelection = {start, end, text};
+  if (!dom.popover.hidden) state.pendingSelection = {start, end, text: state.rawText.slice(start, end)};
 }
 
 // Open the same combobox to move an existing annotation to another code.
@@ -809,9 +887,9 @@ function spanFromSelection() {
   if (!dom.textDisplay.contains(range.commonAncestorContainer)) {
     return null;
   }
-  const start = charOffset(dom.textDisplay, range.startContainer, range.startOffset);
-  const end = charOffset(dom.textDisplay, range.endContainer, range.endOffset);
-  if (start < 0 || end < 0 || start >= end) {
+  const start = transcriptText.offsetAt(range.startContainer, range.startOffset, 'start');
+  const end = transcriptText.offsetAt(range.endContainer, range.endOffset, 'end');
+  if (start === null || end === null || start >= end) {
     return null;
   }
   return {start, end, text: selection.toString(), selection, range};
@@ -868,7 +946,7 @@ function codeBarSelection() {
   const span = barSpan;
   hideSelectionBar();
   if (!span || span.file !== state.currentFile || span.rawText !== state.rawText || !dom.popover.hidden) return;
-  const range = rangeForOffsets(span.start, span.end);
+  const range = transcriptText.rangeFor(span.start, span.end);
   if (!range) return;
   // Drop the system selection, with its handles and menu; the popover's own
   // highlight shows the passage. Open right here, inside the tap: iOS raises
@@ -883,6 +961,7 @@ function setupAnnotationInspector() {
   if (annotationInspector) return;
   annotationInspector = createAnnotationInspector({
     textDisplay: dom.textDisplay,
+    transcriptText,
     main: document.getElementById('main'),
     fileBar: dom.fileBar,
     isResizing: () => annotationResizer.active || !dom.popover.hidden,
@@ -930,9 +1009,10 @@ export function bindUiEvents(handlers) {
       }
       const span = spanFromSelection();
       if (!span) return;
-      const anchorRange = span.range.cloneRange();
-      anchorRange.setStart(span.selection.focusNode, span.selection.focusOffset);
-      anchorRange.collapse(true);
+      const anchorRange = transcriptText.rangeFor(span.start, span.end);
+      if (!anchorRange) return;
+      anchorRange.collapse(span.selection.focusNode === span.range.startContainer
+        && span.selection.focusOffset === span.range.startOffset);
       openPopoverForSpan(span, anchorRange.getBoundingClientRect(), anchorRange);
     });
   });
@@ -954,11 +1034,16 @@ export function bindUiEvents(handlers) {
     renderCodeSuggestions(dom.codeInput.value);
   });
   dom.codeInput.addEventListener('keydown', event => {
-    if (event.key === 'Tab' && !dom.codeSuggestions.hidden
-        && suggestionItems.length && !suggestionItems[Math.max(0, highlightIndex)].isCreate) {
+    // Tab opens the highlighted code (or the first one listed) to work
+    // inside it; Backspace in an empty field goes back up a level.
+    const openable = highlightIndex >= 0 ? suggestionItems[highlightIndex]
+      : suggestionItems.find(item => item.codeId && !item.isScope);
+    if (event.key === 'Tab' && !event.shiftKey && openable?.codeId && !openable.isScope) {
       event.preventDefault();
-      if (highlightIndex < 0) setHighlight(0);
-      completeWithHighlight();
+      setCodeScope(openable.codeId);
+    } else if (event.key === 'Backspace' && codeScopeId && !dom.codeInput.value) {
+      event.preventDefault();
+      setCodeScope(getCodeById(codeScopeId)?.parentId ?? null);
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       setHighlight(highlightIndex + 1);
@@ -1143,37 +1228,26 @@ export function renderText() {
     }
   }
 
-  let html = '';
-  let position = 0;
-  for (const group of groups) {
-    html += esc(state.rawText.slice(position, group.start));
-    const style = buildSpanStyle(group.annotations, lanes);
-    const title = group.annotations.map(a => getCodePathLabel(a.codeId)).join('\n');
-    const ids = group.annotations.map(a => a.id).join(' ');
-    html += `<span class="coded" tabindex="0" role="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="annotation-card" aria-label="${esc(`Inspect coding: ${title.replace(/\n/g, '; ')}`)}" data-id="${esc(String(group.annotations[0].id))}" data-ids="${esc(ids)}" style="${esc(style)}" data-title="${esc(title)}">${esc(state.rawText.slice(group.start, group.end))}</span>`;
-    position = group.end;
-  }
-  html += esc(state.rawText.slice(position));
-  dom.textDisplay.innerHTML = html;
-
+  transcriptText.render(state.rawText, groups, annotations => {
+    const mark = document.createElement('span');
+    const titles = annotations.map(a => getCodePathLabel(a.codeId));
+    mark.className = 'coded';
+    mark.tabIndex = 0;
+    mark.setAttribute('role', 'button');
+    mark.setAttribute('aria-haspopup', 'dialog');
+    mark.setAttribute('aria-expanded', 'false');
+    mark.setAttribute('aria-controls', 'annotation-card');
+    mark.setAttribute('aria-label', `Inspect coding: ${titles.join('; ')}`);
+    mark.dataset.id = annotations[0].id;
+    mark.dataset.ids = annotations.map(a => a.id).join(' ');
+    mark.dataset.title = titles.join('\n');
+    mark.style.cssText = buildSpanStyle(annotations, lanes);
+    return mark;
+  });
 }
 
 // --- keeping your place -----------------------------------------------------
-// #text-display holds state.rawText verbatim, so a character offset into the
-// .md is also a position in this DOM. That offset is what the verification
-// view is handed on the way in and hands back on the way out (see place.js).
-
-function textRuns() {
-  const walker = document.createTreeWalker(dom.textDisplay, NodeFilter.SHOW_TEXT);
-  const runs = [];
-  let at = 0;
-  let node;
-  while ((node = walker.nextNode())) {
-    runs.push({node, start: at});
-    at += node.length;
-  }
-  return runs;
-}
+// Verification and coding exchange source Markdown offsets (see place.js).
 
 // The file bar is pinned over the text, so the first line you can actually
 // read starts below it.
@@ -1199,7 +1273,7 @@ export function readingOffset() {
   if (dom.textDisplay.hidden || !state.rawText) {
     return null;
   }
-  const runs = textRuns();
+  const runs = transcriptText.runs;
   if (!runs.length) {
     return null;
   }
@@ -1218,7 +1292,7 @@ export function readingOffset() {
       lo = mid + 1;
     }
   }
-  const {node, start} = runs[lo];
+  const {node} = runs[lo];
   let from = 0;
   let to = node.length;
   while (from < to) {
@@ -1229,48 +1303,20 @@ export function readingOffset() {
       from = mid + 1;
     }
   }
-  return start + from;
+  return transcriptText.offsetAt(node, from, 'start');
 }
 
 // Flash the .md text between two offsets: the words the other view was showing.
 export function markOffsets(start, end) {
-  const from = locate(start);
-  const to = locate(end);
-  if (!from || !to) {
-    return;
-  }
-  const range = document.createRange();
-  range.setStart(from.node, from.index);
-  range.setEnd(to.node, to.index);
-  markPlace(lineRects(range));
-}
-
-// Put the character at `offset` back on the line it was read from.
-// The text node holding a .md offset, and where in it. Past the end of the
-// text, the last node's last character.
-function locate(offset) {
-  if (typeof offset !== 'number' || dom.textDisplay.hidden) {
-    return null;
-  }
-  const runs = textRuns().filter(run => run.node.length > 0);
-  if (!runs.length) {
-    return null;
-  }
-  const run = runs.find(r => offset < r.start + r.node.length) || runs[runs.length - 1];
-  return {
-    node: run.node,
-    index: Math.max(0, Math.min(offset - run.start, run.node.length - 1))
-  };
+  if (dom.textDisplay.hidden) return;
+  const range = transcriptText.rangeFor(start, end);
+  if (range) markPlace(lineRects(range));
 }
 
 export function scrollToOffset(offset) {
-  const at = locate(offset);
-  if (!at) {
-    return;
-  }
-  const range = document.createRange();
-  range.setStart(at.node, at.index);
-  range.setEnd(at.node, at.index + 1);
+  if (typeof offset !== 'number' || dom.textDisplay.hidden) return;
+  const range = transcriptText.characterAt(offset);
+  if (!range) return;
   const rect = range.getClientRects()[0] || range.getBoundingClientRect();
   placeAt(rect.top, readingLineHere(), dom.textDisplay);
 }
@@ -1617,6 +1663,7 @@ export function getCodeInputValue() {
 export function hidePopover() {
   dom.popover.hidden = true;
   popoverAnchor = null;
+  codeScopeId = null;
   state.pendingSelection = null;
   CSS.highlights?.delete('pending-code');
   dom.codeSuggestions.hidden = true;
