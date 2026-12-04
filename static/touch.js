@@ -7,6 +7,18 @@ addEventListener('pointerdown', event => {
   lastPointerType = event.pointerType;
 }, {capture: true, passive: true});
 
+// Nothing on the page reaches past the screen, but iOS scrolls the page itself
+// to lift a focused field above the keyboard and does not always scroll it
+// back when the keyboard closes. That leaves a blank band under the app and
+// sends swipes to the page instead of the panel under the finger. While a
+// field is focused the keyboard may still need the room; otherwise put it back.
+const typingField = 'input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"]), textarea, select, [contenteditable]';
+function resetPageScroll() {
+  if ((scrollX || scrollY) && !document.activeElement?.matches(typingField)) scrollTo(0, 0);
+}
+addEventListener('scroll', resetPageScroll, {passive: true});
+addEventListener('focusout', () => setTimeout(resetPageScroll, 100));
+
 export const pointerKind = () => lastPointerType;
 export const isTouch = () => lastPointerType === 'touch';
 

@@ -447,6 +447,36 @@ class E2E(unittest.TestCase):
             self.browser.drain(0.2)
         raise AssertionError(f"{name} never saved")
 
+    def test_page_itself_stays_put(self):
+        """The panels scroll and the page does not. iPadOS rubber-bands the page
+        when a swipe runs past a panel's end, and leaves it scrolled up after the
+        keyboard closes; Chromium does neither, so this checks the CSS that stops
+        the first and fakes the second with a page that has room to scroll."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        server = support.local_server(self, project)
+        b.call("Emulation.setDeviceMetricsOverride", width=820, height=1180, deviceScaleFactor=1, mobile=True)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 1")
+        for selector in ("html", "body"):
+            self.assertEqual(b.js(f"getComputedStyle(document.querySelector('{selector}')).overscrollBehaviorY"), "none")
+        for selector in ("#main", "#codes-panel", "#file-scroll"):
+            self.assertEqual(b.js(f"getComputedStyle(document.querySelector('{selector}')).overscrollBehaviorY"), "contain")
+
+        b.js("""(() => { const tall = document.createElement('div'); tall.id = 'tall';
+            tall.style.cssText = 'position:absolute;top:0;width:1px;height:3000px';
+            document.body.append(tall); })()""")
+        b.js("scrollTo(0, 500)")
+        b.wait_for("scrollY === 0")
+        # A focused field keeps the room the keyboard asked for, until it closes.
+        b.js("document.getElementById('code-search').focus(); scrollTo(0, 500)")
+        b.drain(0.3)
+        self.assertEqual(b.js("scrollY"), 500)
+        b.js("document.getElementById('code-search').blur()")
+        b.wait_for("scrollY === 0")
+        b.js("document.getElementById('tall').remove()")
+
     def test_code_popover_opens_levels(self):
         """In the code popover, › opens a code to list the codes inside it, and
         a name typed there becomes a code under it, in its color."""

@@ -17,6 +17,12 @@ body {
   background: #fafafa;
   color: #222;
 }
+/* The panels scroll; the page never should. A swipe that runs past the end
+   of a panel otherwise carries on to the page, which iPadOS rubber-bands to
+   show blank space below the app, and swipes go to the page instead of the
+   panel until it settles. */
+html, body { overscroll-behavior: none; }
+#main, #codes-panel, #file-scroll, #popover, .reading-panel { overscroll-behavior: contain; }
 
 /* sidebar */
 #sidebar {
