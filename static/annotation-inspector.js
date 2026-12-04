@@ -1,6 +1,6 @@
 import {state, getCodeById, getCodePathLabel, getEffectiveColor} from './state.js';
 import {lineRects} from './text-geometry.js';
-import {isTouch, onPress} from './touch.js';
+import {isTouch, layoutViewport, onPress} from './touch.js';
 
 export function createAnnotationInspector({textDisplay, transcriptText, main, fileBar, isResizing,
   onInspect, onLocate, onResize, onMove, onAddCode, onRemove}) {
@@ -32,9 +32,10 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
     && context.text === state.rawText && activeSpan?.isConnected && !textDisplay.hidden;
   const bounds = () => {
     const r = main.getBoundingClientRect();
-    return {left: r.left + 8, right: Math.min(innerWidth, r.right) - 8,
+    const page = layoutViewport();
+    return {left: r.left + 8, right: Math.min(page.width, r.right) - 8,
       top: Math.max(r.top, fileBar.hidden ? r.top : fileBar.getBoundingClientRect().bottom) + 8,
-      bottom: Math.min(innerHeight, r.bottom) - 8};
+      bottom: Math.min(page.height, r.bottom) - 8};
   };
 
   function drawScope(id) {
@@ -48,7 +49,8 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
     const range = transcriptText.rangeFor(annotation.start, annotation.end);
     if (!range) return;
     const b = bounds();
-    scope.style.clipPath = `inset(${b.top}px ${innerWidth - b.right}px ${innerHeight - b.bottom}px ${b.left}px)`;
+    const page = layoutViewport();
+    scope.style.clipPath = `inset(${b.top}px ${page.width - b.right}px ${page.height - b.bottom}px ${b.left}px)`;
     for (const r of lineRects(range)) {
       const box = document.createElement('div');
       box.className = 'annotation-scope-box';

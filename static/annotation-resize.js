@@ -1,6 +1,6 @@
 import {state} from './state.js';
 import {lineRects} from './text-geometry.js';
-import {isTouch} from './touch.js';
+import {isTouch, layoutViewport} from './touch.js';
 
 export function createAnnotationResizer({textDisplay, transcriptText, main, fileBar, codeLabel, onSave}) {
   const {rangeFor, offsetAt, step} = transcriptText;
@@ -48,9 +48,10 @@ export function createAnnotationResizer({textDisplay, transcriptText, main, file
     }
     const bounds = main.getBoundingClientRect();
     const top = fileBar.hidden ? bounds.top : Math.max(bounds.top, fileBar.getBoundingClientRect().bottom);
-    preview.style.clipPath = `inset(${top}px ${Math.max(0, innerWidth - bounds.right)}px ${Math.max(0, innerHeight - bounds.bottom)}px ${bounds.left}px)`;
+    const page = layoutViewport();
+    preview.style.clipPath = `inset(${top}px ${Math.max(0, page.width - bounds.right)}px ${Math.max(0, page.height - bounds.bottom)}px ${bounds.left}px)`;
     bar.style.maxWidth = `${Math.max(0, bounds.width - 24)}px`;
-    bar.style.right = `${Math.max(12, innerWidth - bounds.right + 12)}px`;
+    bar.style.right = `${Math.max(12, page.width - bounds.right + 12)}px`;
     const range = rangeFor(editing.start, editing.end);
     boxes.replaceChildren();
     for (const rect of range ? lineRects(range) : []) {

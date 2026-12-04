@@ -5,7 +5,7 @@ import {createAnnotationInspector} from './annotation-inspector.js';
 import {lineRects} from './text-geometry.js';
 import {createTranscriptText} from './transcript-text.js';
 import {renderCodebookMap} from './codebook-map.js';
-import {isTouch, onPress, pointerKind, visibleViewport} from './touch.js';
+import {isTouch, layoutViewport, onPress, pointerKind, visibleViewport} from './touch.js';
 import {closeSidebarDrawer} from './sidebar-drawer.js';
 import {
   PALETTE,
@@ -579,7 +579,7 @@ function positionCodePopover() {
     || (range ? lineRects(range)[lineIndex] : rect);
   const main = document.getElementById('main').getBoundingClientRect();
   const visibleTop = Math.max(main.top, dom.fileBar.hidden ? main.top : dom.fileBar.getBoundingClientRect().bottom);
-  if (!anchor || (range && (anchor.bottom < visibleTop || anchor.top > Math.min(main.bottom, innerHeight)))) {
+  if (!anchor || (range && (anchor.bottom < visibleTop || anchor.top > Math.min(main.bottom, layoutViewport().height)))) {
     hidePopover();
     return;
   }
@@ -1646,16 +1646,17 @@ export function openColorPicker(codeId, anchorElement, onApplyColor) {
   const rect = anchorElement.getBoundingClientRect();
   const pickerWidth = dom.colorPicker.offsetWidth || 148;
   const pickerHeight = dom.colorPicker.offsetHeight || 110;
+  const view = visibleViewport();
   let left = rect.right + 8;
-  if (left + pickerWidth > window.innerWidth - 8) {
+  if (left + pickerWidth > view.right - 8) {
     left = rect.left - pickerWidth - 8;
   }
   let top = rect.top - 4;
-  if (top + pickerHeight > window.innerHeight - 8) {
-    top = window.innerHeight - pickerHeight - 8;
+  if (top + pickerHeight > view.bottom - 8) {
+    top = view.bottom - pickerHeight - 8;
   }
-  dom.colorPicker.style.left = `${Math.max(8, left)}px`;
-  dom.colorPicker.style.top = `${Math.max(8, top)}px`;
+  dom.colorPicker.style.left = `${Math.max(view.left + 8, left)}px`;
+  dom.colorPicker.style.top = `${Math.max(view.top + 8, top)}px`;
 }
 
 export function shouldApplyColorInBulk() {

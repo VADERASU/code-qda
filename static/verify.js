@@ -14,6 +14,7 @@
 import {BASE, apiFetch, apiPost, apiUrl, sessionInfo, toSignIn} from './api.js';
 import {PAST, markPlace, placeAt, readingLine} from './place.js';
 import {esc} from './state.js';
+import {layoutViewport} from './touch.js';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
 // Most a segment's playback may reach outside its own word timings, so the
@@ -547,7 +548,7 @@ function tickOnce() {
 function needsScroll(row) {
   const box = row.getBoundingClientRect();
   const top = (root.querySelector('.vf-header')?.getBoundingClientRect().bottom) || 0;
-  return box.top < top + 8 || box.bottom > window.innerHeight - 8;
+  return box.top < top + 8 || box.bottom > layoutViewport().height - 8;
 }
 
 // Focus nobody put anywhere in particular: on a row, on the view itself, or

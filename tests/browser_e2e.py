@@ -496,6 +496,15 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("scrollY"), 500)
         b.js("document.getElementById('code-search').blur()")
         b.wait_for("scrollY === 0")
+        # Pinch-zoomed, Safari moves the page's scroll position as the reader
+        # pans; putting it back would yank the zoomed view on every frame.
+        # Chromium's pinch leaves scrollY alone, so fake the zoom and the pan.
+        b.js("Object.defineProperty(visualViewport, 'scale', {configurable: true, get: () => 2}); scrollTo(0, 500)")
+        b.drain(0.3)
+        self.assertEqual(b.js("scrollY"), 500)
+        # Zooming back out resizes the visual viewport; then the page goes back.
+        b.js("delete visualViewport.scale; visualViewport.dispatchEvent(new Event('resize'))")
+        b.wait_for("scrollY === 0")
         b.js("document.getElementById('tall').remove()")
 
     def test_code_popover_opens_levels(self):
