@@ -204,10 +204,11 @@ body {
   border-top: 1px solid #e0e0e0;
   flex-shrink: 0;
 }
+#code-search-wrap { position: relative; }
 #code-search {
   width: 100%;
   min-width: 0;
-  padding: 5px 7px;
+  padding: 5px 26px 5px 7px;
   border: 1px solid #ddd;
   border-radius: 4px;
   font: inherit;
@@ -220,6 +221,32 @@ body {
   border-color: #1a73e8;
   box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.12);
 }
+/* Our own clear button replaces Chrome's tiny hover-only one (Firefox has none). */
+#code-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+#code-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #888;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+#code-search-clear:hover { background: #eee; color: #333; }
+#code-search-clear:focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
+/* Tracks the value even when code clears it without firing input. */
+#code-search:placeholder-shown + #code-search-clear { display: none; }
 #save-status {
   padding: 5px 4px 0;
   font-size: 11px;
@@ -1676,6 +1703,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   /* Wider targets for a finger without changing what is drawn. */
   .annotation-resize-handle::before { content: ''; position: absolute; inset: -6px -10px; }
   #resize-handle::before { content: ''; position: absolute; inset: 0 -8px; }
+  #code-search-clear::before { content: ''; position: absolute; inset: -12px; }
 }
 @container (max-width: 570px) {
   .vf-bar { padding-block: 8px; }

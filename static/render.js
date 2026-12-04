@@ -26,6 +26,7 @@ const dom = {
   fileList: document.getElementById('file-list'),
   codeList: document.getElementById('code-list'),
   codeSearch: document.getElementById('code-search'),
+  codeSearchClear: document.getElementById('code-search-clear'),
   collapseCodesButton: document.getElementById('collapse-codes-btn'),
   saveStatus: document.getElementById('save-status'),
   emptyState: document.getElementById('empty-state'),
@@ -1082,6 +1083,11 @@ export function bindUiEvents(handlers) {
       dom.codeSearch.value = '';
       handlers.onSearchCodes();
     }
+  });
+  dom.codeSearchClear.addEventListener('click', () => {
+    dom.codeSearch.value = '';
+    handlers.onSearchCodes();
+    dom.codeSearch.focus();
   });
 }
 

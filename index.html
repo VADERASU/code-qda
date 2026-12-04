@@ -52,7 +52,10 @@
     <div id="code-list"></div>
   </div>
   <div id="sidebar-footer">
-    <input id="code-search" type="search" placeholder="Search codes…" aria-label="Search existing codes" aria-controls="code-list" autocomplete="off" spellcheck="false">
+    <div id="code-search-wrap">
+      <input id="code-search" type="search" placeholder="Search codes…" aria-label="Search existing codes" aria-controls="code-list" autocomplete="off" spellcheck="false">
+      <button id="code-search-clear" type="button" title="Clear search" aria-label="Clear code search" aria-controls="code-search">&times;</button>
+    </div>
     <div id="save-status" role="status"></div>
     <button id="retry-coding" type="button" hidden>Retry sync</button>
     <button id="download-coding-draft" type="button" hidden>Download draft</button>

@@ -834,6 +834,15 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js(frame("#1a73e8")))
         self.assertFalse(b.js(frame("#e31a1c")))
 
+        # The x in the search box clears it, undims the map and hides itself.
+        clear = "document.getElementById('code-search-clear')"
+        self.assertTrue(b.js(f"getComputedStyle({clear}).display !== 'none'"))
+        b.js(f"{clear}.click()")
+        self.assertEqual(b.js("document.getElementById('code-search').value"), "")
+        self.assertEqual(b.js("document.activeElement.id"), "code-search")
+        self.assertFalse(b.js(f"{item('code-root1')}.classList.contains('dim')"))
+        self.assertEqual(b.js(f"getComputedStyle({clear}).display"), "none")
+
         # The toolbar wraps inside a narrow pane, including with help open.
         b.call("Emulation.setDeviceMetricsOverride", width=520, height=800, deviceScaleFactor=1, mobile=False)
         b.js(f"{help_button}.click()")
