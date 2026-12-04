@@ -447,6 +447,27 @@ class E2E(unittest.TestCase):
             self.browser.drain(0.2)
         raise AssertionError(f"{name} never saved")
 
+    def test_sidebar_follows_reading_background(self):
+        """Warm and dark backgrounds reach the sidebar while a transcript is open;
+        the codebook map, which keeps its own light look, takes the sidebar back."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 1")
+        background = "getComputedStyle(document.getElementById('{}')).backgroundColor".format
+        self.assertEqual(b.js(background("sidebar")), "rgb(255, 255, 255)")
+        for theme in ("warm", "dark"):
+            b.js(f"""(() => {{ const select = document.getElementById('reading-theme');
+                select.value = '{theme}'; select.dispatchEvent(new Event('change')); }})()""")
+            self.assertEqual(b.js(background("sidebar")), b.js(background("main")))
+            self.assertEqual(b.js(background("codes-header")), b.js(background("main")))
+        self.assertEqual(b.js(background("sidebar")), "rgb(31, 35, 40)")
+        self.assertEqual(b.js("getComputedStyle(document.querySelector('.code-name')).color"), "rgb(237, 240, 242)")
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("document.querySelectorAll('.file-item').length === 1")
+        self.assertEqual(b.js(background("sidebar")), "rgb(255, 255, 255)")
+
     def test_page_itself_stays_put(self):
         """The panels scroll and the page does not. iPadOS rubber-bands the page
         when a swipe runs past a panel's end, and leaves it scrolled up after the
