@@ -447,6 +447,77 @@ class E2E(unittest.TestCase):
             self.browser.drain(0.2)
         raise AssertionError(f"{name} never saved")
 
+    def test_annotation_card_and_undo_notice(self):
+        """A passage under several codings opens on the most specific one, and
+        the undo notice clears itself unless a keyboard user is on it."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        codes = json.loads(project.codes_file.read_text())
+        codes += [{"id": f"code-{name}", "name": name, "parentId": None, "order": order, "color": color}
+                  for order, (name, color) in enumerate(
+                      [("Earlier", "#188038"), ("Later", "#d93025"), ("Wider", "#9334e6")], 1)]
+        project.codes_file.write_text(json.dumps(codes), encoding="utf-8")
+        text = (project.md_dir / "alpha.md").read_text(encoding="utf-8")
+
+        def coding(id, phrase):
+            start = text.index(phrase)
+            return {"id": id, "codeId": f"code-{id}", "text": phrase,
+                    "start": start, "end": start + len(phrase)}
+        # The fixture's ann-1 covers the whole answer. Of the two equally
+        # narrow codings, the later one sorts last in the card; the newest
+        # coding of all is wider than both.
+        path = project.md_dir / "alpha.annot.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) + [
+            coding("Earlier", "simulator"), coding("Later", "simulator"),
+            coding("Wider", "a simulator")]), encoding="utf-8")
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelectorAll('#text-display .coded').length > 1")
+        mark = "[...document.querySelectorAll('#text-display .coded')].find(s => s.textContent === 'simulator')"
+        card = "document.getElementById('annotation-card')"
+        selected = f"{card}.querySelector('.annotation-row.is-selected')?.dataset.id"
+
+        b.js(f"{mark}.dataset.probe = 'simulator'")
+        self.press("[data-probe=simulator]")
+        b.wait_for(f"!{card}.hidden && {card}.classList.contains('is-pinned')")
+        self.assertEqual(b.js(f"[...{card}.querySelectorAll('.annotation-row')].map(r => r.dataset.id)"),
+                         ["ann-1", "Wider", "Earlier", "Later"])
+        self.assertEqual(b.js(selected), "Later")
+        self.assertEqual(b.js("document.activeElement.closest('.annotation-row')?.dataset.id"), "Later")
+
+        # Removed with the mouse: the notice goes after three seconds.
+        notice = "document.getElementById('annotation-undo')"
+        self.press(".annotation-row.is-selected .annotation-more")
+        self.press(".annotation-row.is-selected .annotation-remove")
+        b.wait_for(f"!{notice}.hidden")
+        shown = time.monotonic()
+        self.assertIn("Later", b.js(f"{notice}.textContent"))
+        b.drain(2.0)
+        self.assertFalse(b.js(f"{notice}.hidden"), "the notice went before three seconds")
+        b.wait_for(f"{notice}.hidden", timeout=4)
+        self.assertLess(time.monotonic() - shown, 4.5)
+
+        # With one narrow coding left, it is the one selected. Removed from the
+        # keyboard, the notice waits on Undo until focus leaves it.
+        b.js(f"{mark}.focus()")
+        self.send_key("Enter", "Enter", 13)
+        b.wait_for(f"!{card}.hidden && {card}.classList.contains('is-pinned')")
+        self.assertEqual(b.js(selected), "Earlier")
+        b.js("document.querySelector('.annotation-row.is-selected .annotation-more').focus()")
+        self.send_key("Enter", "Enter", 13)
+        b.wait_for("!document.querySelector('.annotation-row.is-selected .annotation-actions').hidden")
+        b.js("document.querySelector('.annotation-row.is-selected .annotation-remove').focus()")
+        self.send_key("Enter", "Enter", 13)
+        b.wait_for(f"!{notice}.hidden")
+        self.assertTrue(b.js("document.activeElement.matches('.annotation-undo-action:focus-visible')"))
+        b.drain(3.5)
+        self.assertFalse(b.js(f"{notice}.hidden"), "the notice left while focused")
+        self.press("#file-bar-name")
+        b.drain(2.0)
+        self.assertFalse(b.js(f"{notice}.hidden"))
+        b.wait_for(f"{notice}.hidden", timeout=4)
+        self.assertEqual(sorted(a["id"] for a in json.loads(path.read_text())), ["Wider", "ann-1"])
+
     def test_sidebar_follows_reading_background(self):
         """Warm and dark backgrounds reach the sidebar while a transcript is open;
         the codebook map, which keeps its own light look, takes the sidebar back."""

@@ -2,6 +2,10 @@ import {state, getCodeById, getCodePathLabel, getEffectiveColor} from './state.j
 import {lineRects} from './text-geometry.js';
 import {isTouch, layoutViewport, onPress} from './touch.js';
 
+// The undo notice sits over the selection bar's Code button on a narrow
+// screen, so it gets out of the way on its own.
+const UNDO_NOTICE_MS = 3000;
+
 export function createAnnotationInspector({textDisplay, transcriptText, main, fileBar, isResizing,
   onInspect, onLocate, onResize, onMove, onAddCode, onRemove}) {
   const card = document.createElement('div');
@@ -21,13 +25,37 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
   let context = null;
   let previewId = null;
   let selectedId = null;
-  let showTimer, hideTimer, layoutFrame;
+  let showTimer, hideTimer, layoutFrame, noticeTimer;
   let dismissedSpan = null;
+
+  const hideNotice = () => {
+    clearTimeout(noticeTimer);
+    notice.hidden = true;
+  };
+  // Keyboard focus on Undo or × holds the notice, so it is never pulled out
+  // from under a keyboard user; it counts down again once focus leaves.
+  // Pointer hover does not hold it: the pointer may be on its way to the
+  // Code button underneath.
+  const armNotice = () => {
+    clearTimeout(noticeTimer);
+    if (notice.hidden || notice.querySelector(':focus-visible')) return;
+    noticeTimer = setTimeout(hideNotice, UNDO_NOTICE_MS);
+  };
+  notice.addEventListener('focusin', armNotice);
+  // Focus is between elements during focusout; check where it landed.
+  notice.addEventListener('focusout', () => setTimeout(armNotice));
 
   const annotationsFor = span => (span?.dataset.ids || '').split(' ')
     .map(id => state.annotations.find(a => a.id === id))
     .filter(a => a && getCodeById(a.codeId))
     .sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
+  // The most specific coding here: the narrowest span, and among equally
+  // narrow ones the one added last (annotations are kept in insertion order).
+  const mostSpecific = annotations => annotations.reduce((best, a) => {
+    const narrower = (a.end - a.start) - (best.end - best.start);
+    return narrower < 0 || (narrower === 0
+      && state.annotations.indexOf(a) > state.annotations.indexOf(best)) ? a : best;
+  });
   const valid = () => context && context.file === state.currentFile
     && context.text === state.rawText && activeSpan?.isConnected && !textDisplay.hidden;
   const bounds = () => {
@@ -141,7 +169,7 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
     message.setAttribute('role', 'status');
     message.textContent = `Removed coding: ${getCodePathLabel(annotation.codeId)}`;
     const undoButton = button('Undo', 'annotation-undo-action', () => {
-      notice.hidden = true;
+      hideNotice();
       if (undo()) {
         const trigger = [...textDisplay.querySelectorAll('.coded')]
           .find(span => span.dataset.ids.split(' ').includes(annotation.id));
@@ -152,9 +180,10 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
       }
     });
     notice.append(message, undoButton,
-      button('×', 'annotation-close', () => notice.hidden = true, 'Dismiss undo notice'));
+      button('×', 'annotation-close', hideNotice, 'Dismiss undo notice'));
     notice.hidden = false;
     if (returnFocus) undoButton.focus({preventScroll: true});
+    armNotice();
   }
 
   function selectAnnotation(id, {locate = true} = {}) {
@@ -303,8 +332,7 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
     if (pin) {
       dismissedSpan = null;
       onInspect();
-      if (annotations.length === 1) selectAnnotation(annotations[0].id, {locate: false});
-      else card.querySelector('.annotation-code-button')?.focus({preventScroll: true});
+      selectAnnotation(mostSpecific(annotations).id, {locate: false});
     }
   }
 
@@ -397,5 +425,5 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
   observer.observe(main);
   observer.observe(textDisplay);
 
-  return {hide, reset() { hide(); notice.hidden = true; dismissedSpan = null; }};
+  return {hide, reset() { hide(); hideNotice(); dismissedSpan = null; }};
 }
