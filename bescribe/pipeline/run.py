@@ -27,7 +27,7 @@ def main():
     args = ap.parse_args()
     args.outdir = args.outdir.resolve()
     args.install = args.install.resolve()
-    audio_dir = args.audio_dir or Path(os.environ.get("QDA_AUDIO_DIR", args.install / "audio"))
+    audio_dir = args.audio_dir or Path(os.environ.get("QDA_AUDIO_DIR") or args.install / "audio")
 
     # Validate the batch before doing expensive work. A basename is the shared
     # recording identity, so two different sources must not silently collide.

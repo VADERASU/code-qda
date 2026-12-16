@@ -382,7 +382,7 @@ class Auth:
         with self.store.locked():
             inv_doc = self.store.read(INVITES, EMPTY_INVITES, fresh=True)
             digest, invite = self._live_invite(inv_doc["invites"], token, now)
-            if invite is None:
+            if invite is None or digest is None:
                 raise AuthError("This link is invalid, expired, or already used.")
             users_doc = self.store.read(USERS, EMPTY_USERS, fresh=True)
             users = users_doc["users"]

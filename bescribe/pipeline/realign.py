@@ -129,7 +129,7 @@ def main():
     ap.add_argument("--force", action="store_true", help="recompute existing results")
     args = ap.parse_args()
 
-    align_model = None
+    alignment = None
     for name in args.json_files:
         src = pathlib.Path(name)
         out = src.parent / (src.stem + args.out_suffix)
@@ -140,11 +140,11 @@ def main():
         data = json.loads(src.read_text(encoding="utf-8"))
         remember_basis(data['segments'])
         alt = load_alt(src.parent / (src.stem + args.alt_suffix))
-        if align_model is None:
-            import whisperx
+        import whisperx
+        if alignment is None:
             args.device = torch_device(args.device)
-            align_model, metadata = whisperx.load_align_model(
-                language_code="en", device=args.device)
+            alignment = whisperx.load_align_model(language_code="en", device=args.device)
+        align_model, metadata = alignment
         audio = whisperx.load_audio(str(src.with_suffix(".wav")))
 
         words = flat_words(data["segments"])

@@ -1,0 +1,23 @@
+{
+    "executionEnvironments": [
+        {
+            "root": "bescribe/pipeline",
+            "extraPaths": [
+                ".",
+                ".venv-wx/lib/python3.13/site-packages",
+                ".venv-asr/lib/python3.13/site-packages",
+                ".venv-wx/lib/python3.12/site-packages",
+                ".venv-asr/lib/python3.12/site-packages",
+                ".venv-wx/lib/python3.11/site-packages",
+                ".venv-asr/lib/python3.11/site-packages",
+                ".venv-wx/lib/python3.10/site-packages",
+                ".venv-asr/lib/python3.10/site-packages"
+            ]
+        },
+        {
+            "root": "tests",
+            "extraPaths": [".", "bescribe/pipeline"]
+        },
+        { "root": "." }
+    ]
+}

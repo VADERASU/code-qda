@@ -362,6 +362,7 @@ class Registry:
         elif slug in RESERVED_SLUGS:
             raise ProjectError(f"The project ID {slug} is reserved.")
         name = (name or "").strip() or slug
+        assert name is not None
         if len(name) > 120:
             raise ProjectError("project name is too long")
 

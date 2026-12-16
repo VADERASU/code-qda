@@ -119,6 +119,7 @@ class Store:
                 if self._depth == 0:
                     import fcntl
                     fd, self._lock_fd = self._lock_fd, None
+                    assert fd is not None
                     fcntl.flock(fd, fcntl.LOCK_UN)
                     os.close(fd)
 

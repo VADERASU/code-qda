@@ -35,10 +35,16 @@ import traceback
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import txfmt
 from qda_hosted import HostedMixin
 from qda_projects import SANDBOX, Project, local_project, normalize_starter_colors
+
+if TYPE_CHECKING:
+    from qda_auth import Auth
+    from qda_projects import Registry
+    from qda_transcribe import Transcriber
 
 ROOT = Path(__file__).resolve().parent
 MD_DIR = ROOT / "md"
@@ -270,8 +276,9 @@ def clean_annotations(items):
         if not (isinstance(ann_id, str) and ID_RE.fullmatch(ann_id)
                 and isinstance(code_id, str) and ID_RE.fullmatch(code_id)):
             return None
-        if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0
-                   for v in (start, end)) or end < start:
+        if (not isinstance(start, int) or isinstance(start, bool)
+                or not isinstance(end, int) or isinstance(end, bool)
+                or not 0 <= start <= end):
             return None
         if not isinstance(text, str) or len(text) > MAX_TEXT_LENGTH:
             return None
@@ -379,8 +386,8 @@ class App:
     """What one server instance serves, and how strictly."""
     mode: str = "local"                 # "local" | "hosted"
     local: Project | None = None        # local mode's only project
-    auth: object = None                 # qda_auth.Auth (hosted)
-    registry: object = None             # qda_projects.Registry (hosted)
+    auth: Auth | None = None
+    registry: Registry | None = None
     public_origin: str | None = None    # e.g. https://host.tailnet.ts.net
     allowed_hosts: frozenset = frozenset()
     trust_forwarded: bool = False       # X-Forwarded-For is set by tailscaled
@@ -388,7 +395,7 @@ class App:
     max_upload: int = MAX_UPLOAD
     state_dir: Path | None = None
     roots: dict | None = None           # allowed roots for registering existing storage
-    transcriber: object = None          # qda_transcribe.Transcriber (hosted)
+    transcriber: Transcriber | None = None
 
 
 # (method, path under the project) -> (handler, writes?)
@@ -512,17 +519,38 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
     sys_version = ""
     timeout = REQUEST_TIMEOUT
 
+    @property
+    def app(self) -> App:
+        if not isinstance(self.server, (QDAServer, QDAUnixServer)):
+            raise RuntimeError("Handler requires a QDA server")
+        return self.server.app
+
     # --- per-request state ------------------------------------------------
     #
     # One Handler serves every request on a keep-alive connection, and behind
     # Tailscale one backend connection carries requests from different people.
     # Anything describing "this request" is reset before each one is parsed.
 
+    _project: Project | None
+    _body: dict | None
+
+    @property
+    def project(self) -> Project:
+        if self._project is None:
+            raise RuntimeError("No project selected for this request")
+        return self._project
+
+    @property
+    def body(self) -> dict:
+        if self._body is None:
+            raise RuntimeError("No JSON body parsed for this request")
+        return self._body
+
     def _reset(self):
         self.user = None
         self.session_digest = None
-        self.project = None
-        self.body = None
+        self._project = None
+        self._body = None
         self._body_length = 0
         self._body_pending = False
         self._responded = False
@@ -557,7 +585,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
 
     def client_ip(self):
         """The real client's address when a trusted proxy reported it."""
-        if not self.server.app.trust_forwarded:
+        if not self.app.trust_forwarded:
             return None
         headers = getattr(self, "headers", None)
         values = headers.get_all("X-Forwarded-For") if headers else None
@@ -588,7 +616,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
         for name, value in SECURITY_HEADERS:
             if name.lower() not in self._sent_headers:
                 self.send_header(name, value)
-        if self.server.app.mode == "hosted" and "strict-transport-security" not in self._sent_headers:
+        if self.app.mode == "hosted" and "strict-transport-security" not in self._sent_headers:
             self.send_header("Strict-Transport-Security", "max-age=31536000")
         if "cache-control" not in self._sent_headers:
             self.send_header("Cache-Control", "no-store")
@@ -642,7 +670,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
     def _redirect(self, code, location):
         self._status(code, headers=[("Location", location)])
 
-    def log_request(self, *args):
+    def log_request(self, code="-", size="-"):
         pass  # suppress per-request logs; errors still print
 
     # --- dispatch ---------------------------------------------------------
@@ -666,7 +694,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
             except ValueError:
                 self._status(400)
                 return
-            if self.server.app.mode == "hosted":
+            if self.app.mode == "hosted":
                 self._dispatch_hosted(split.path, params, split.query)
             else:
                 self._dispatch_local(split.path, params)
@@ -683,7 +711,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
 
     def _precheck(self):
         """Refuse malformed or misdirected requests before routing them."""
-        app = self.server.app
+        app = self.app
         if not self.path.startswith("/") or self.path.startswith("//"):
             self._status(400, close=True)
             return False
@@ -736,7 +764,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
         """
         origin = self.headers.get("Origin")
         fetch_site = self.headers.get("Sec-Fetch-Site")
-        app = self.server.app
+        app = self.app
         if app.mode == "hosted":
             if origin is not None:
                 return origin == app.public_origin
@@ -814,7 +842,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
         elif path == "/auth/me" and self.command == "GET":
             self._json({"mode": "local"})
         elif path.startswith("/api/"):
-            self._project_route(self.server.app.local, path, params)
+            self._project_route(self.app.local, path, params)
         else:
             self._status(404)
 
@@ -824,7 +852,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
             self._status(404)
             return
         method, writes = route
-        self.project = project
+        self._project = project
         if "name" in params:
             name = safe_name(params["name"][0])
             if name is None:
@@ -842,10 +870,10 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
             handler(params)
             self._audit_write(path, {"name": params.get("file", [None])})
             return
-        body = self._write_body(self.server.app.max_body)
+        body = self._write_body(self.app.max_body)
         if body is None:
             return
-        self.body = body
+        self._body = body
         with project.lock:
             handler(params)
         self._audit_write(path, params)
@@ -1529,7 +1557,7 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
         return view
 
     def _recordings(self):
-        transcriber = self.server.app.transcriber
+        transcriber = self.app.transcriber
         playback = {playback_name(p) for p in self.project.md_dir.glob("*.tx.json")}
         jobs = transcriber.jobs_for(self.project.md_dir) if transcriber else {}
         recordings = []
@@ -1556,12 +1584,12 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
 
     def _transcription_request(self, action):
         from qda_transcribe import NotFound, TranscribeError
-        if self.server.app.transcriber is None:
+        if self.app.transcriber is None:
             self._json({"error": "Transcription runs only on the hosted server. "
                                  "Here, use make prepare AUDIO=... in a terminal."}, status=400)
             return
         try:
-            action(self.server.app.transcriber)
+            action(self.app.transcriber)
         except NotFound as e:
             self._json({"error": str(e)}, status=404)
             return
@@ -1580,10 +1608,10 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
                 raise NotFound("Choose a recording.")
             job = transcriber.submit(self.project, audio, self.body.get("speakers"),
                                      user.get("email"), user.get("handle"))
-            if self.server.app.auth is not None:
-                self.server.app.auth.audit("transcription_queued", email=user.get("email"),
-                                           project=self.project.slug, file=audio,
-                                           speakers=job["speakers"], job=job["id"])
+            if self.app.auth is not None:
+                self.app.auth.audit("transcription_queued", email=user.get("email"),
+                                    project=self.project.slug, file=audio,
+                                    speakers=job["speakers"], job=job["id"])
         self._transcription_request(start)
 
     def _cancel_transcription(self, params):
@@ -1719,9 +1747,11 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
 # --- servers -------------------------------------------------------------
 
 
-class _ConnectionCap:
+class _ConnectionCap(socketserver.ThreadingMixIn, socketserver.BaseServer):
     """Refuse connections beyond a fixed number rather than spawn threads
     without bound."""
+
+    _slots: threading.BoundedSemaphore
 
     def process_request(self, request, client_address):
         if not self._slots.acquire(blocking=False):
@@ -1747,8 +1777,7 @@ class QDAServer(_ConnectionCap, http.server.ThreadingHTTPServer):
         super().__init__(address, Handler)
 
 
-class QDAUnixServer(_ConnectionCap, socketserver.ThreadingMixIn,
-                    socketserver.UnixStreamServer):
+class QDAUnixServer(_ConnectionCap, socketserver.UnixStreamServer):
     """Hosted mode behind tailscaled: a socket only this user (and root)
     can connect to, unlike a loopback port, which any local account can."""
     daemon_threads = True
@@ -1891,6 +1920,7 @@ def main(argv=None):
             server = QDAServer(("127.0.0.1", port), app)
             where = f"http://127.0.0.1:{port}"
         print(f"code-qda (hosted, {app.public_origin}) → {where}", flush=True)
+        assert app.transcriber is not None
         app.transcriber.start()
         problems = app.transcriber.check()
         if problems:

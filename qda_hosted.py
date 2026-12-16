@@ -21,6 +21,13 @@ import re
 import time
 import urllib.parse
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from email.message import Message
+
+    from app import App
+    from qda_projects import Project
 
 ROOT = Path(__file__).resolve().parent
 PAGES_DIR = ROOT / "pages"
@@ -69,7 +76,51 @@ def safe_next(value):
     return value
 
 
-class HostedMixin:
+class HostedMixin(Protocol):
+    """Hosted routes and the request interface provided by Handler."""
+
+    command: str
+    headers: Message
+    user: dict | None
+    session_digest: str | None
+
+    @property
+    def app(self) -> App: ...
+
+    @property
+    def project(self) -> Project: ...
+
+    def client_ip(self) -> str | None: ...
+    def _write_body(self, limit: int) -> dict | None: ...
+    def _serve_index(self) -> None: ...
+    def _serve_offline_worker(self) -> None: ...
+    def _try_serve_static(self, request_path: str) -> bool: ...
+    def _serve_file(self, path, content_type, cache="no-store"): ...
+    def _json(self, data, status=200, headers=()): ...
+    def _status(self, code, headers=(), close=False): ...
+    def _redirect(self, code, location): ...
+    def _project_route(self, project, path, params): ...
+
+    @property
+    def _auth(self):
+        auth = self.app.auth
+        if auth is None:
+            raise RuntimeError("Hosted routes require authentication")
+        return auth
+
+    @property
+    def _registry(self):
+        registry = self.app.registry
+        if registry is None:
+            raise RuntimeError("Hosted routes require a project registry")
+        return registry
+
+    @property
+    def _current_user(self) -> dict:
+        if self.user is None:
+            raise RuntimeError("This route requires a signed-in user")
+        return self.user
+
     # --- cookies ----------------------------------------------------------
 
     def _session_token(self):
@@ -90,7 +141,6 @@ class HostedMixin:
     # --- routing ----------------------------------------------------------
 
     def _dispatch_hosted(self, path, params, query):
-        app = self.server.app
         cmd = self.command
 
         if cmd == "GET" and path == "/offline-worker.js":
@@ -109,7 +159,7 @@ class HostedMixin:
             getattr(self, AUTH_POSTS[path])()
             return
 
-        found = app.auth.session_user(self._session_token())
+        found = self._auth.session_user(self._session_token())
         if found:
             self.user, self.session_digest = found
 
@@ -151,8 +201,8 @@ class HostedMixin:
             return
         match = PROJECT_PATH.fullmatch(path)
         if match:
-            project = app.registry.for_member(match.group(1), self.user["email"],
-                                              self.user.get("handle"))
+            project = self._registry.for_member(match.group(1), self.user["email"],
+                                                self.user.get("handle"))
             if project is None:
                 self._status(404)
                 return
@@ -172,10 +222,9 @@ class HostedMixin:
         self._serve_file(PAGES_DIR / name, "text/html; charset=utf-8")
 
     def _me(self):
-        app = self.server.app
-        return {"mode": "hosted", "email": self.user["email"],
-                "handle": self.user.get("handle"), "admin": bool(self.user.get("admin")),
-                "projects": app.registry.projects_for(self.user["email"])}
+        return {"mode": "hosted", "email": self._current_user["email"],
+                "handle": self._current_user.get("handle"), "admin": bool(self._current_user.get("admin")),
+                "projects": self._registry.projects_for(self._current_user["email"])}
 
     def _home(self):
         self._serve_page("projects.html")
@@ -202,12 +251,11 @@ class HostedMixin:
 
     def _create_own_project(self, body):
         from qda_projects import MAX_OWNED_PROJECTS, ProjectError
-        app = self.server.app
-        email = self.user["email"]
-        if (not self.user.get("admin")
-                and app.registry.owned_count(email) >= MAX_OWNED_PROJECTS):
+        email = self._current_user["email"]
+        if (not self._current_user.get("admin")
+                and self._registry.owned_count(email) >= MAX_OWNED_PROJECTS):
             raise ProjectError(f"You can own at most {MAX_OWNED_PROJECTS} projects.")
-        rec = app.registry.create(None, body.get("name"), now=time.time(), owner=email)
+        rec = self._registry.create(None, body.get("name"), now=time.time(), owner=email)
         self._audit_project(rec["slug"], rec)
         return {"created": rec["slug"]}
 
@@ -218,38 +266,36 @@ class HostedMixin:
         Only existing accounts can be added: owners share projects, admins
         create accounts."""
         from qda_auth import AuthError
-        app = self.server.app
-        me = self.user["email"]
+        me = self._current_user["email"]
         slug = body.get("slug")
-        rec = app.registry.records().get(slug) if isinstance(slug, str) else None
+        rec = self._registry.records().get(slug) if isinstance(slug, str) else None
         if rec is None:
             return None
         owner = rec.get("owner")
-        if not self.user.get("admin") and not (owner == me and me in rec.get("members", ())):
+        if not self._current_user.get("admin") and not (owner == me and me in rec.get("members", ())):
             return None
         email = self._admin_email(body)
         member = body.get("member") is True
-        if member and app.auth.get_user(email) is None:
+        if member and self._auth.get_user(email) is None:
             raise AuthError(NO_ACCOUNT.format(email=email))
         if not member and email == owner:
             raise AuthError("The project's owner can't be removed.")
-        app.registry.set_member(slug, email, member)
-        app.auth.audit("member_added" if member else "member_removed",
-                       project=slug, email=email, by=me)
+        self._registry.set_member(slug, email, member)
+        self._auth.audit("member_added" if member else "member_removed",
+                         project=slug, email=email, by=me)
         return {}
 
     def _audit_write(self, route, params):
-        app = self.server.app
-        if app.mode != "hosted" or self.user is None:
+        if self.app.mode != "hosted" or self.user is None:
             return
         name = params.get("name", [None])[0]
-        app.auth.audit("write", email=self.user["email"], project=self.project.slug,
-                       route=route, file=name)
+        self._auth.audit("write", email=self._current_user["email"], project=self.project.slug,
+                         route=route, file=name)
 
     # --- sign-in ------------------------------------------------------------
 
     def _limit_keys(self, kind, email=None):
-        auth = self.server.app.auth
+        auth = self._auth
         ip = self.client_ip()
         if kind == "login":
             keys = [(auth.limit_email, "email:" + (email or "")),
@@ -265,7 +311,7 @@ class HostedMixin:
         body = self._write_body(MAX_AUTH_BODY)
         if body is None:
             return
-        auth = self.server.app.auth
+        auth = self._auth
         email = normalize_email(body.get("email")) or ""
         keys = self._limit_keys("login", email)
         if any(limiter.blocked(key) for limiter, key in keys):
@@ -296,7 +342,7 @@ class HostedMixin:
         body = self._write_body(MAX_AUTH_BODY)
         if body is None:
             return
-        auth = self.server.app.auth
+        auth = self._auth
         keys = self._limit_keys("token")
         if any(limiter.blocked(key) for limiter, key in keys):
             self._json({"error": THROTTLED}, status=429)
@@ -314,7 +360,7 @@ class HostedMixin:
         body = self._write_body(MAX_AUTH_BODY)
         if body is None:
             return
-        auth = self.server.app.auth
+        auth = self._auth
         keys = self._limit_keys("token")
         if any(limiter.blocked(key) for limiter, key in keys):
             self._json({"error": THROTTLED}, status=429)
@@ -343,10 +389,10 @@ class HostedMixin:
         body = self._write_body(MAX_AUTH_BODY)
         if body is None:
             return
-        auth = self.server.app.auth
+        auth = self._auth
         if self.session_digest:
             auth.revoke_session(self.session_digest)
-            auth.audit("logout", email=self.user["email"])
+            auth.audit("logout", email=self._current_user["email"])
         self._json({"ok": True}, headers=[self._clear_cookie()])
 
     # --- admin --------------------------------------------------------------
@@ -374,15 +420,14 @@ class HostedMixin:
             self._status(404)
 
     def _admin_state(self):
-        app = self.server.app
-        state = app.auth.overview()
+        state: dict[str, object] = dict(self._auth.overview())
         state["projects"] = [
             {"slug": slug, "name": rec.get("name") or slug, "dataDir": rec["data_dir"],
              "audioDir": rec["audio_dir"], "storage": rec.get("storage", "registered"),
              "owner": rec.get("owner"), "members": rec.get("members", [])}
-            for slug, rec in sorted(app.registry.records().items())]
-        state["roots"] = app.roots or {"data": [], "audio": []}
-        state["me"] = self.user["email"]
+            for slug, rec in sorted(self._registry.records().items())]
+        state["roots"] = self.app.roots or {"data": [], "audio": []}
+        state["me"] = self._current_user["email"]
         return state
 
     def _admin_email(self, body, key="email"):
@@ -393,29 +438,28 @@ class HostedMixin:
         return email
 
     def _link(self, token):
-        return f"{self.server.app.public_origin}/invite#{token}"
+        return f"{self.app.public_origin}/invite#{token}"
 
     def _admin_invite(self, body):
         from qda_auth import AuthError
-        app = self.server.app
         email = self._admin_email(body)
         slugs = body.get("projects") or []
-        records = app.registry.records()
+        records = self._registry.records()
         if not isinstance(slugs, list) or any(s not in records for s in slugs):
             raise AuthError("Choose projects from the list.")
         handle = body.get("handle") or None
         if handle is not None and not isinstance(handle, str):
             raise AuthError("Handles are text.")
-        token = app.auth.create_invite(email, admin=body.get("admin") is True,
-                                       handle=handle, by=self.user["email"])
+        token = self._auth.create_invite(email, admin=body.get("admin") is True,
+                                         handle=handle, by=self._current_user["email"])
         for slug in slugs:
-            app.registry.set_member(slug, email, True)
-            app.auth.audit("member_added", project=slug, email=email, by=self.user["email"])
+            self._registry.set_member(slug, email, True)
+            self._auth.audit("member_added", project=slug, email=email, by=self._current_user["email"])
         return {"link": self._link(token), "linkEmail": email}
 
     def _admin_reset(self, body):
         email = self._admin_email(body)
-        token = self.server.app.auth.create_invite(email, kind="reset", by=self.user["email"])
+        token = self._auth.create_invite(email, kind="reset", by=self._current_user["email"])
         return {"link": self._link(token), "linkEmail": email}
 
     def _admin_revoke_invite(self, body):
@@ -423,46 +467,43 @@ class HostedMixin:
         invite_id = body.get("id")
         if not isinstance(invite_id, str) or not re.fullmatch(r"[0-9a-f]{16}", invite_id):
             raise AuthError("no such pending link")
-        self.server.app.auth.revoke_invite(invite_id, by=self.user["email"])
+        self._auth.revoke_invite(invite_id, by=self._current_user["email"])
 
     def _admin_user(self, body):
         from qda_auth import AuthError
-        auth = self.server.app.auth
+        auth = self._auth
         email = self._admin_email(body)
         if "disabled" in body:
-            if email == self.user["email"]:
+            if email == self._current_user["email"]:
                 raise AuthError("You can't disable your own account.")
-            auth.set_disabled(email, body.get("disabled") is True, by=self.user["email"])
+            auth.set_disabled(email, body.get("disabled") is True, by=self._current_user["email"])
         if body.get("revokeSessions") is True:
             auth.revoke_user_sessions(email)
-            auth.audit("sessions_revoked", email=email, by=self.user["email"])
+            auth.audit("sessions_revoked", email=email, by=self._current_user["email"])
 
     def _admin_create_project(self, body):
-        app = self.server.app
         slug = body.get("slug")
-        rec = app.registry.create(slug, body.get("name"), now=time.time())
+        rec = self._registry.create(slug, body.get("name"), now=time.time())
         self._audit_project(slug, rec)
 
     def _admin_register_project(self, body):
-        app = self.server.app
         slug = body.get("slug")
-        rec = app.registry.add(
+        rec = self._registry.add(
             slug, body.get("name"), str(body.get("dataDir") or ""),
             str(body.get("audioDir") or ""), now=time.time(),
             protected=[ROOT], forbidden_inside=[STATIC_DIR, PAGES_DIR, ROOT / ".git"],
-            roots=app.roots or {"data": [], "audio": []})
+            roots=self.app.roots or {"data": [], "audio": []})
         self._audit_project(slug, rec)
 
     def _audit_project(self, slug, rec):
-        self.server.app.auth.audit(
+        self._auth.audit(
             "project_created", project=slug, storage=rec["storage"],
-            data_dir=rec["data_dir"], audio_dir=rec["audio_dir"], by=self.user["email"])
+            data_dir=rec["data_dir"], audio_dir=rec["audio_dir"], by=self._current_user["email"])
 
     def _admin_members(self, body):
-        app = self.server.app
         email = self._admin_email(body)
         slug = body.get("slug")
         member = body.get("member") is True
-        app.registry.set_member(slug, email, member)
-        app.auth.audit("member_added" if member else "member_removed",
-                       project=slug, email=email, by=self.user["email"])
+        self._registry.set_member(slug, email, member)
+        self._auth.audit("member_added" if member else "member_removed",
+                         project=slug, email=email, by=self._current_user["email"])

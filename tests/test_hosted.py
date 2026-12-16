@@ -9,7 +9,7 @@ from unittest import mock
 from qda_projects import ProjectError, Registry
 from qda_store import Store
 from support import (ORIGIN, ROOT, Client, appmod, hosted_client, hosted_setup, signed_in,
-                     temp_dir, txfmt)
+                     require, temp_dir, txfmt)
 
 PROJECT_PATHS = ["/p/alpha/", "/p/alpha/api/files", "/p/alpha/api/file?name=one.md",
                  "/p/alpha/api/codes?name=one.md", "/p/alpha/api/codes-overview",
@@ -316,7 +316,8 @@ class Admin(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o077, 0)
         self.assertEqual(list(data.iterdir()), [])
         self.assertEqual(list(audio.iterdir()), [])
-        self.assertEqual(appmod.build_hosted_app(self.env["state"]).registry.records()["md"]["data_dir"], str(data))
+        registry = require(appmod.build_hosted_app(self.env["state"]).registry)
+        self.assertEqual(registry.records()["md"]["data_dir"], str(data))
         self.assertEqual(self.admin.get("/p/alpha/api/files").status, 200)
         self.assertEqual(self.admin.get("/p/md/api/files").status, 404)
         self.assertEqual(self.admin.post("/admin/api/members", {"slug": "md", "email": "alice@example.edu",

@@ -3,7 +3,7 @@ import json
 import sys
 import unittest
 
-from support import ROOT, Client, Project, guard, local_server, temp_dir, txfmt
+from support import ROOT, Client, Project, guard, local_server, require, temp_dir, txfmt
 
 sys.path.insert(0, str(ROOT / "bescribe" / "pipeline"))
 import apply_timings  # noqa: E402
@@ -161,7 +161,7 @@ class SplitEndpoint(unittest.TestCase):
     def test_unflagged_split_pieces_stay_queued_until_their_speakers_are_checked(self):
         path = self.md / "demo.tx.json"
         tx = txfmt.load(path)
-        txfmt.find_segment(tx, "s00002")["flags"] = []
+        require(txfmt.find_segment(tx, "s00002"))["flags"] = []
         txfmt.save(path, tx)
         response = self.post({"split": ["we log everything", ANSWER[len("we log everything "):]]})
         self.assertEqual(response.status, 200, response.body)

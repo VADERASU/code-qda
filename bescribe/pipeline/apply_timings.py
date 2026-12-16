@@ -158,7 +158,7 @@ def main():
             before = speech_score(frames, floor, [w["t0"] for w, _n in rows])
             after = speech_score(frames, floor, [n["start"] for _w, n in rows])
             shift = max(abs(n["start"] - w["t0"]) for w, n in rows)
-            if shift > 0.25 and after is not None and (
+            if shift > 0.25 and before is not None and after is not None and (
                     after < before - REJECT_MARGIN
                     or (after < REJECT_FLOOR and after < before)):
                 kept_old += 1          # the proposal is worse; leave it alone

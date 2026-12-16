@@ -39,6 +39,7 @@ def main():
     import random
     import torch
     from pyannote.audio import Pipeline
+    from pyannote.audio.pipelines.speaker_diarization import DiarizeOutput
     from whisperx.audio import load_audio
 
     args.device = torch_device(args.device)
@@ -52,8 +53,10 @@ def main():
     torch.manual_seed(0)
     torch.set_num_threads(args.threads)
     started = time.monotonic()
-    pipeline = Pipeline.from_pretrained(args.model, revision=args.revision,
-                                        token=False).to(torch.device(args.device))
+    pipeline = Pipeline.from_pretrained(args.model, revision=args.revision, token=False)
+    if pipeline is None:
+        ap.error(f"could not load model {args.model}")
+    pipeline.to(torch.device(args.device))
     waveform = torch.from_numpy(load_audio(str(args.audio)))[None, :]
     end = min(waveform.shape[1] / 16000, args.start + args.duration) if args.duration else waveform.shape[1] / 16000
     waveform = waveform[:, round(args.start * 16000):round(end * 16000)]
@@ -69,6 +72,9 @@ def main():
 
     result = pipeline({"waveform": waveform, "sample_rate": 16000},
                       num_speakers=args.speakers, hook=hook)
+
+    if not isinstance(result, DiarizeOutput):
+        ap.error("model did not return speaker diarization")
 
     def turns(annotation):
         return [{"start": s.start + args.start, "end": s.end + args.start, "speaker": label}

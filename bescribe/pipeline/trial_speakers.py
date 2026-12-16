@@ -227,11 +227,12 @@ def main():
     args = ap.parse_args()
     inputs = [args.raw, args.transcript, args.turns]
     loaded = [p.read_bytes() for p in inputs]
-    result = analyze(*(json.loads(b) for b in loaded))
+    raw, tx, captured = map(json.loads, loaded)
+    result = analyze(raw, tx, captured)
     result['inputs'] = {str(p): hashlib.sha256(b).hexdigest() for p, b in zip(inputs, loaded)}
-    result['capture'] = {k: v for k, v in json.loads(loaded[2]).items() if k not in ('regular', 'exclusive')}
+    result['capture'] = {k: v for k, v in captured.items() if k not in ('regular', 'exclusive')}
     if args.reference:
-        result['reference_check'] = reference_check(*(json.loads(b) for b in loaded), args.reference)
+        result['reference_check'] = reference_check(raw, tx, captured, args.reference)
     result['limitations'] = [
         'Fresh intervals, not the lost historical diarization output; excerpt clustering can differ from a full recording.',
         'Same fresh run and identity mapping used for both timestamp conditions.',

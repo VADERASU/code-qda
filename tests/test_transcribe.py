@@ -9,7 +9,7 @@ from unittest import mock
 import qda_transcribe
 from qda_transcribe import Transcriber, _error_from, hf_token
 from support import (ROOT, Client, fixture_project, local_server, hosted_setup, signed_in,
-                     temp_dir, txfmt)
+                     require, temp_dir, txfmt)
 
 BOB = "bob@example.edu"
 M4A = b"\0\0\0\x18ftypM4A " + bytes(4000)
@@ -139,7 +139,7 @@ class Flow(Base):
         deadline = time.monotonic() + 5
         while job["stage"] != "Transcribing" and time.monotonic() < deadline:
             time.sleep(0.05)
-            job = self.job("visit.m4a")
+            job = require(self.job("visit.m4a"))
         self.assertEqual(job["stage"], "Transcribing")
         self.assertEqual(self.wait("visit.m4a")["status"], "done")
 
@@ -160,11 +160,11 @@ class Flow(Base):
         self.start("a.m4a")
         self.wait("a.m4a", statuses=("running",))
         self.start("b.m4a")
-        b = self.job("b.m4a")
+        b = require(self.job("b.m4a"))
         self.assertEqual((b["status"], b["ahead"]), ("queued", 1))
         self.assertEqual(self.bob.post("/p/beta/api/transcribe/cancel", {"id": b["id"]}).status, 200)
-        self.assertEqual(self.job("b.m4a")["status"], "cancelled")
-        a = self.job("a.m4a")
+        self.assertEqual(require(self.job("b.m4a"))["status"], "cancelled")
+        a = require(self.job("a.m4a"))
         started = time.monotonic()
         self.assertEqual(self.bob.post("/p/beta/api/transcribe/cancel", {"id": a["id"]}).status, 200)
         self.assertEqual(self.wait("a.m4a")["status"], "cancelled")

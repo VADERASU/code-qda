@@ -26,8 +26,9 @@ def diarize_result(result, audio, device, speakers, model):
     result['word_segments'] = [w for s in result['segments'] for w in s.get('words', [])]
     result['diarization'] = {
         'version': 1, 'source': 'original', 'model': model, 'device': device,
-        'turns': [{'start': float(row.start), 'end': float(row.end),
-                   'speaker': row.speaker} for row in turns.itertuples()],
+        'turns': [{'start': float(start), 'end': float(end), 'speaker': speaker}
+                  for start, end, speaker in turns[['start', 'end', 'speaker']].itertuples(
+                      index=False, name=None)],
     }
     remember_basis(result['segments'])
     return result

@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from support import Client, Project, guard, local_server, temp_dir, txfmt
+from support import Client, Project, guard, local_server, require, temp_dir, txfmt
 
 A, B = "SPEAKER_00", "SPEAKER_01"
 
@@ -30,13 +30,13 @@ class DropSegment(unittest.TestCase):
     def test_drop_leaves_the_md_and_queue_and_restore_brings_it_back(self):
         tx = transcript()
         before_md = txfmt.render_md(tx)[0]
-        edit = txfmt.drop_segment(tx, "s00002", author="rolando")
+        edit = require(txfmt.drop_segment(tx, "s00002", author="rolando"))
         self.assertEqual((edit["field"], edit["action"], edit["text"], edit["by"]),
                          ("drop", "drop", "Thank you for watching.", "rolando"))
         # Not a (hypothesis, truth) pair, so nothing a corpus reader could take for one.
         self.assertNotIn("before", edit)
         self.assertNotIn("after", edit)
-        seg = txfmt.find_segment(tx, "s00002")
+        seg = require(txfmt.find_segment(tx, "s00002"))
         self.assertTrue(seg["dropped"])
         self.assertEqual(seg["status"], "unreviewed")          # left as it was
         md, spans = txfmt.render_md(tx)
@@ -47,7 +47,7 @@ class DropSegment(unittest.TestCase):
         self.assertEqual([s["id"] for s in txfmt.queue(tx)], ["s00001", "s00003"])
         self.assertIsNone(txfmt.drop_segment(tx, "s00002"))     # already dropped
 
-        edit = txfmt.drop_segment(tx, "s00002", drop=False)
+        edit = require(txfmt.drop_segment(tx, "s00002", drop=False))
         self.assertEqual(edit["action"], "restore")
         self.assertNotIn("dropped", seg)
         self.assertEqual(txfmt.render_md(tx)[0], before_md)

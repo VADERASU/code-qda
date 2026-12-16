@@ -75,7 +75,7 @@ def letter(path, dry_run=False):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     ap.add_argument("tx_files", nargs="+")
     ap.add_argument("--dry-run", action="store_true",
                     help="report what would change and write nothing")

@@ -39,8 +39,8 @@ def find_chrome():
         if found:
             return found[-1]
     for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable"):
-        if shutil.which(name):
-            return Path(shutil.which(name))
+        if executable := shutil.which(name):
+            return Path(executable)
     return None
 
 
@@ -116,10 +116,12 @@ class WS:
 
 class Browser:
     def __init__(self):
-        self.profile = tempfile.mkdtemp(prefix="qda-chrome-")
+        if CHROME is None:
+            raise FileNotFoundError("no Chromium found (set CHROME=...)")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
+        self.profile = tempfile.mkdtemp(prefix="qda-chrome-")
         args = [str(CHROME), f"--remote-debugging-port={port}"]
         if "headless" not in CHROME.name:
             # A full Chrome needs headless mode and its own throwaway profile.
@@ -139,6 +141,9 @@ class Browser:
                 break
             except Exception:
                 time.sleep(0.1)
+        else:
+            self.close()
+            raise TimeoutError("Chromium did not expose a debugging page within 10 seconds")
         self.ws = WS(page["webSocketDebuggerUrl"])
         self.next_id = 0
         self.problems = []

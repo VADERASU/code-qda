@@ -6,7 +6,7 @@ import sys
 import threading
 import unittest
 
-from support import ROOT, qda_auth, temp_dir
+from support import ROOT, qda_auth, require, temp_dir
 from qda_store import StateDirError, Store, ensure_private_dir
 
 
@@ -53,7 +53,7 @@ class Invites(unittest.TestCase):
 
     def test_invite_accept_login(self):
         token = self.auth.create_invite("alice@example.edu", handle="alice")
-        self.assertEqual(self.auth.invite_info(token)["email"], "alice@example.edu")
+        self.assertEqual(require(self.auth.invite_info(token))["email"], "alice@example.edu")
         email = self.auth.accept_invite(token, "a long passphrase")
         self.assertEqual(email, "alice@example.edu")
         self.assertIsNotNone(self.auth.authenticate("alice@example.edu", "a long passphrase"))
@@ -136,10 +136,11 @@ class Sessions(unittest.TestCase):
 
     def test_idle_and_absolute_expiry(self):
         token = self.auth.create_session("alice@example.edu")
-        self.assertEqual(self.auth.session_user(token)[0]["email"], "alice@example.edu")
+        self.assertEqual(require(self.auth.session_user(token))[0]["email"], "alice@example.edu")
         self.clock.t += qda_auth.SESSION_IDLE + 1
         self.assertIsNone(self.auth.session_user(token))
         token = self.auth.create_session("alice@example.edu")
+        result = None
         for _ in range(5):  # active every few days, but past the absolute limit
             self.clock.t += qda_auth.SESSION_ABSOLUTE / 5 + 1
             result = self.auth.session_user(token)

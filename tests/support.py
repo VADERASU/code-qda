@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import TypeVar
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -90,7 +91,10 @@ class ServerThread:
 
     @property
     def port(self):
-        return self.server.server_address[1]
+        address = self.server.server_address
+        if not isinstance(address, tuple):
+            raise ValueError("Unix sockets have no TCP port")
+        return address[1]
 
     def close(self):
         self.server.shutdown()
@@ -176,6 +180,16 @@ class Client:
 
     def post(self, path, body=None, **kw):
         return self.request("POST", path, body={} if body is None else body, **kw)
+
+
+T = TypeVar("T")
+
+
+def require(value: T | None) -> T:
+    """Fail the test if an expected result is missing."""
+    if value is None:
+        raise AssertionError("Expected a non-None result")
+    return value
 
 
 def temp_dir(testcase):

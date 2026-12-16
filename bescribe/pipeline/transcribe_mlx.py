@@ -18,6 +18,8 @@ DEFAULT_MODEL = "mlx-community/whisper-large-v3-mlx"
 
 
 def transcribe(audio, model, prompt):
+    if sys.platform != "darwin":
+        raise RuntimeError("MLX Whisper requires macOS on Apple Silicon")
     import mlx_whisper
     # Alignment supplies word timestamps. Do not spend memory computing
     # Whisper's own word timestamps or carry previous text into later windows.

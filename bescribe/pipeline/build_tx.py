@@ -150,8 +150,8 @@ def align_segments(segments, alt_words):
     # Equal blocks map one-to-one; replaced blocks are spread proportionally,
     # so a word neither model agrees on still lands in the right neighbourhood
     # rather than being dropped out of the span.
-    lo = [None] * len(stream)
-    hi = [None] * len(stream)
+    lo: list[int | None] = [None] * len(stream)
+    hi: list[int | None] = [None] * len(stream)
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
             a=stream, b=other, autojunk=False).get_opcodes():
         span = i2 - i1
@@ -174,10 +174,11 @@ def align_segments(segments, alt_words):
             entry["miss"] += 1
             if len(word) >= 5 and word not in txfmt.STOPWORDS:
                 entry["words"].append(word)
-        if lo[idx] is not None:
-            here = reach.setdefault(seg_id, [lo[idx], hi[idx]])
-            here[0] = min(here[0], lo[idx])
-            here[1] = max(here[1], hi[idx])
+        start, end = lo[idx], hi[idx]
+        if start is not None and end is not None:
+            here = reach.setdefault(seg_id, [start, end])
+            here[0] = min(here[0], start)
+            here[1] = max(here[1], end)
 
     for seg in segments:
         seg["align"] = counts[seg["id"]]

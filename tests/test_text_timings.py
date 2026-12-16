@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from support import Client, Project, guard, local_server, temp_dir, txfmt
+from support import Client, Project, guard, local_server, require, temp_dir, txfmt
 
 A, B = "SPEAKER_00", "SPEAKER_01"
 HEARD = "test transcription from Hugging Face."
@@ -23,7 +23,7 @@ def row(text, heard=HEARD, **extra):
 
 
 def times(seg):
-    return [(w["w"], w.get("t0"), w.get("t1")) for w in txfmt.text_timings(seg)]
+    return [(w["w"], w.get("t0"), w.get("t1")) for w in require(txfmt.text_timings(seg))]
 
 
 class TextTimings(unittest.TestCase):
@@ -37,13 +37,13 @@ class TextTimings(unittest.TestCase):
                           ("from", 2.0, 2.4), ("HuggingFace.", 2.5, 3.4)])
 
     def test_kept_words_keep_time_and_confidence_through_case_and_punctuation(self):
-        out = txfmt.text_timings(row("Test transcription, from hugging face"))
+        out = require(txfmt.text_timings(row("Test transcription, from hugging face")))
         self.assertEqual([(w["t0"], w["t1"]) for w in out],
                          [(1.0, 1.4), (1.5, 1.9), (2.0, 2.4), (2.5, 2.9), (3.0, 3.4)])
         self.assertTrue(all(w["p"] == 0.9 and w["speaker"] == A for w in out))
 
     def test_words_retyped_one_for_one_take_each_time_but_not_its_confidence(self):
-        out = txfmt.text_timings(row("test translation from Hugging Face."))
+        out = require(txfmt.text_timings(row("test translation from Hugging Face.")))
         self.assertEqual((out[1]["w"], out[1]["t0"], out[1]["t1"]), ("translation", 1.5, 1.9))
         self.assertNotIn("p", out[1])          # the ASR scored "transcription"
         self.assertEqual(out[1]["speaker"], A)
@@ -52,10 +52,10 @@ class TextTimings(unittest.TestCase):
         seg = row("hugging face", heard="huggingface")
         seg["words"] = [{"w": "huggingface", "t0": 2.0, "t1": 3.2, "speaker": B}]
         self.assertEqual(times(seg), [("hugging", 2.0, 2.764), ("face", 2.764, 3.2)])  # 7 of 11 letters
-        self.assertTrue(all(w["speaker"] == B for w in txfmt.text_timings(seg)))
+        self.assertTrue(all(w["speaker"] == B for w in require(txfmt.text_timings(seg))))
 
     def test_a_word_the_asr_never_heard_gets_no_time(self):
-        out = txfmt.text_timings(row("yeah so test transcription from Hugging Face."))
+        out = require(txfmt.text_timings(row("yeah so test transcription from Hugging Face.")))
         self.assertEqual([w["w"] for w in out if "t0" not in w], ["yeah", "so"])
         self.assertEqual(out[2]["t0"], 1.0)
 
@@ -67,13 +67,13 @@ class TextTimings(unittest.TestCase):
 
     def test_one_entry_per_word_of_the_text_in_order(self):
         text = "  test   transcription\tfrom  HuggingFace.  "
-        out = txfmt.text_timings(row(text))
+        out = require(txfmt.text_timings(row(text)))
         self.assertEqual([w["w"] for w in out], text.split())
 
     def test_mixed_speakers_under_a_merge_give_no_speaker(self):
         seg = row("test transcription from HuggingFace.")
         seg["words"][4]["speaker"] = B
-        self.assertNotIn("speaker", txfmt.text_timings(seg)[-1])
+        self.assertNotIn("speaker", require(txfmt.text_timings(seg))[-1])
 
 
 class Served(unittest.TestCase):

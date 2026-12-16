@@ -159,7 +159,7 @@ def _error_from(tail):
         if WRAPPER in line:
             ran = re.search(r"Command '\[(.*?)\]' (.*)", line)
             stage = ran and re.search(r"([\w.-]+\.(?:py|sh))'", ran.group(1))
-            if stage:
+            if ran and stage:
                 return f"{stage.group(1)} {ran.group(2)}"[:300]
             return line.strip()[:300]
     return (lines[-1].strip() if lines else "The transcription stopped unexpectedly.")[:300]
@@ -394,6 +394,7 @@ class Transcriber:
                                     stderr=subprocess.STDOUT, env=env, cwd=str(ROOT),
                                     start_new_session=True, text=True, errors="replace")
             self._proc, self._current = proc, job["id"]
+        assert proc.stdout is not None  # Popen uses stdout=PIPE
         timed_out = threading.Event()
 
         def overtime():
