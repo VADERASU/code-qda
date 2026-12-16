@@ -1164,8 +1164,6 @@ export function renderFiles(files, onFileSelect, onImport) {
     .map(item => item.dataset.path));
   dom.fileList.replaceChildren();
   const folders = new Map([['', dom.fileList]]);
-  const choices = document.getElementById('project-folders');
-  choices.replaceChildren();
 
   function folderFor(parts) {
     let parent = dom.fileList;
@@ -1183,7 +1181,6 @@ export function renderFiles(files, onFileSelect, onImport) {
         folder.append(summary);
         parent.append(folder);
         folders.set(path, folder);
-        choices.append(new Option(path, path));
       }
       parent = folders.get(path);
     }

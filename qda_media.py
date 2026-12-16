@@ -309,6 +309,34 @@ def _prepare_document(request: Handler, target, existing_pdf=False):
     return True
 
 
+def clean_ocr(request: Handler, params):
+    """Generate a preview. Only an explicit text save can modify the document."""
+    name = params.get("name", [""])[0]
+    target = request.project.md_dir / name
+    if (not name.endswith(".md") or not target.is_file()
+            or target.with_suffix(".tx.json").exists() or not target.with_suffix(".pdf").is_file()):
+        request._status(404)
+        return
+    raw = _read_pdf(request, target.with_suffix(".pdf"))
+    if raw is None:
+        return
+    try:
+        md, pages = qda_pdf.extract(raw, force_ocr=True)
+    except qda_pdf.PDFError as exc:
+        _upload_error(request, exc.status, str(exc))
+        return
+    request._json({"content": md, "ocrPages": pages})
+
+
+def _read_pdf(request: Handler, source):
+    with source.open("rb") as fh:
+        raw = fh.read(MAX_TRANSCRIPT_UPLOAD + 1)
+    if len(raw) > MAX_TRANSCRIPT_UPLOAD:
+        _upload_error(request, 413, "PDFs can be at most 32 MB.")
+        return None
+    return raw
+
+
 def import_pdf(request: Handler, params):
     """Explicitly import an existing project PDF. Listing never runs OCR."""
     name = params.get("name", [""])[0]
@@ -316,10 +344,8 @@ def import_pdf(request: Handler, params):
     if not name.endswith(".pdf") or not source.is_file():
         request._status(404)
         return
-    with source.open("rb") as fh:
-        raw = fh.read(MAX_TRANSCRIPT_UPLOAD + 1)
-    if len(raw) > MAX_TRANSCRIPT_UPLOAD:
-        _upload_error(request, 413, "PDFs can be at most 32 MB.")
+    raw = _read_pdf(request, source)
+    if raw is None:
         return
     _store_pdf(request, source.with_suffix(".md"), raw, existing=True)
 

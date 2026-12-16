@@ -5,8 +5,9 @@ import json
 from typing import TYPE_CHECKING
 
 import txfmt
-from qda_coding import write_json
+from qda_coding import clean_annotations, file_rev, write_json
 from qda_media import audio_available
+from qda_projects import MAX_TEXT_LENGTH
 
 if TYPE_CHECKING:
     from app import Handler
@@ -226,3 +227,81 @@ def _rewrite_md(tx_path, old_md, new_md, old_spans, new_spans, changed,
         print(f"{stem}: {moved} annotations moved, {stale} marked stale "
               f"(their text was edited)", flush=True)
     return moved, stale
+
+
+def _browser_text(text):
+    """One character per UTF-16 code unit, matching JavaScript selection offsets."""
+    if text.isascii():
+        return text
+    return "".join(chr(unit) for unit in memoryview(text.encode("utf-16")[2:]).cast("H"))
+
+
+def _move_passages(annotations, old, new):
+    """Keep untouched ends in place and require unique matches inside the edit."""
+    old, new = _browser_text(old), _browser_text(new)
+    limit = min(len(old), len(new))
+    prefix = 0
+    while prefix < limit and old[prefix] == new[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < limit - prefix and old[-suffix - 1] == new[-suffix - 1]:
+        suffix += 1
+    moved = 0
+    for ann in annotations:
+        start, end = ann["start"], ann["end"]
+        quote = _browser_text(ann["text"])
+        if not quote or old[start:end] != quote or end > len(old) or ann.get("stale"):
+            raise ValueError
+        if end <= prefix:
+            continue
+        if start >= len(old) - suffix:
+            position = start + len(new) - len(old)
+        else:
+            position = new.find(quote)
+            if position < 0 or new.find(quote, position + 1) >= 0 or old.find(quote) != old.rfind(quote):
+                raise ValueError
+        if position != start:
+            ann.update(start=position, end=position + len(quote))
+            moved += 1
+    return moved
+
+
+def edit_text(request: Handler, params):
+    """Save reviewed Markdown under the project lock, never a rendered audio transcript."""
+    name = params.get("name", [""])[0]
+    target = request.project.md_dir / name
+    if not name.endswith(".md") or not target.is_file():
+        request._status(404)
+        return
+    if target.with_suffix(".tx.json").exists():
+        request._json({"error": "Use audio verification to edit this transcript."}, status=409)
+        return
+    data = request.body
+    text = data.get("content")
+    if (not isinstance(text, str) or not text.strip() or "\x00" in text
+            or len(text) > MAX_TEXT_LENGTH or any(0xD800 <= ord(c) <= 0xDFFF for c in text)):
+        request._json({"error": "Enter valid text up to one million characters."}, status=400)
+        return
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    af = target.with_suffix(".annot.json")
+    if data.get("textRev") != file_rev(target) or data.get("rev") != file_rev(af):
+        request._json({"error": "Text or codes changed. Copy your edits and reopen the document."}, status=409)
+        return
+    old = target.read_text(encoding="utf-8")
+    try:
+        annotations = json.loads(af.read_text(encoding="utf-8")) if af.exists() else []
+        if clean_annotations(annotations) is None:
+            raise ValueError
+        moved = _move_passages(annotations, old, text) if annotations else 0
+    except ValueError:
+        request._json({"error": "A coded passage changed or cannot be located uniquely. "
+                                "Keep its original wording or review its codes before editing."}, status=409)
+        return
+    txfmt.write_text_atomic(target, text)
+    if moved:
+        try:
+            write_json(af, annotations)
+        except OSError:
+            txfmt.write_text_atomic(target, old)
+            raise
+    request._json({"ok": True, "moved": moved})

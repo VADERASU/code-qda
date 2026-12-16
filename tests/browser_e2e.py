@@ -246,6 +246,34 @@ class E2E(unittest.TestCase):
         problems = [p for p in self.browser.problems if not provoked(p)]
         self.assertEqual(problems, [], "console errors / CSP violations")
 
+    def test_upload_folder_picker(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        folder = project.md_dir / "Essentials of Immigration Law" / "Week 1"
+        folder.mkdir(parents=True)
+        (folder / "notes.md").write_text("Notes")
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("!!document.querySelector('#file-list details details')")
+        b.js("document.querySelector('#upload-folder').focus(); document.querySelector('#upload-folder').click()")
+        self.assertEqual(b.js("document.querySelectorAll('#project-folders [role=option]').length"), 3)
+        self.assertTrue(b.js("""(() => {
+            const list = document.getElementById('project-folders');
+            const {x, bottom} = list.lastElementChild.getBoundingClientRect();
+            return list.contains(document.elementFromPoint(x + 5, bottom - 5));
+        })()"""))
+        b.call("Input.insertText", text="Week")
+        self.assertEqual(b.js("document.getElementById('project-folders').childElementCount"), 1)
+        for key in ("ArrowDown", "Enter"):
+            b.call("Input.dispatchKeyEvent", type="keyDown", key=key)
+        self.assertTrue(b.js("document.getElementById('folder-menu').hidden"))
+        self.assertEqual(b.js("document.getElementById('upload-folder').value"), "Essentials of Immigration Law/Week 1")
+        b.js("document.getElementById('upload-folder').click()")
+        b.call("Input.dispatchKeyEvent", type="keyDown", key="Escape")
+        self.assertTrue(b.js("document.getElementById('folder-menu').hidden"))
+        b.js("document.getElementById('upload-folder').click(); document.querySelector('#project-folders [role=option]').click()")
+        self.assertEqual(b.js("document.getElementById('upload-folder').value"), "")
+
     def test_local_mode(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))
@@ -284,6 +312,47 @@ class E2E(unittest.TestCase):
         b.js("document.querySelector('#file-list summary').click()")
         b.js("document.querySelector('#file-list details .file-item').click()")
         b.wait_for("document.getElementById('text-display').textContent.includes('Digital interview')")
+
+    def test_document_editor(self):
+        b = self.browser
+        env = support.hosted_setup(self)
+        root = env["alpha"].md_dir
+        (root / "notes.md").write_text("Old text")
+        (root / "notes.pdf").write_bytes(b"%PDF-original")
+        host = f"localhost:{env['server'].port}"
+        origin = f"http://{host}"
+        env["app"].public_origin = origin
+        env["app"].allowed_hosts = frozenset({host})
+        b.go(f"{origin}/login?next=" + urllib.parse.quote("/p/alpha/?file=notes.md"))
+        b.js(f"""(() => {{ const f = document.getElementById('login-form');
+            f.email.value = 'carol@example.edu';
+            f.password.value = {json.dumps(env['passwords']['carol@example.edu'])};
+            f.requestSubmit(); }})()""")
+        b.wait_for("document.getElementById('offline-status')?.hidden === false")
+        b.wait_for("!document.getElementById('clean-ocr-btn').hidden")
+        b.js("document.getElementById('edit-text-btn').click()")
+        field = "document.querySelector('#text-editor textarea')"
+        b.wait_for(f"{field}.value === 'Old text'")
+        b.js(f"{field}.value = 'New text'; {field}.dispatchEvent(new Event('input'))")
+        b.js("document.getElementById('editor-save').click()")
+        b.wait_for("document.getElementById('text-display').textContent.includes('New text') && !document.querySelector('dialog').open")
+        self.assertEqual((root / "notes.md").read_text(), "New text")
+        with mock.patch("qda_pdf.extract", return_value=("## Page 1\n\nClean text", [1])) as extract:
+            for action in ("cancel", "save"):
+                b.js("document.getElementById('clean-ocr-btn').click()")
+                b.wait_for(f"{field}.value.includes('Clean text')")
+                self.assertEqual((root / "notes.md").read_text(), "New text")
+                b.js(f"document.getElementById('editor-{action}').click()")
+                b.wait_for("!document.getElementById('text-editor').open")
+            extract.assert_called_with(b"%PDF-original", force_ocr=True)
+        self.assertIn("Clean text", (root / "notes.md").read_text())
+        self.assertEqual((root / "notes.pdf").read_bytes(), b"%PDF-original")
+        self.assertIn("Clean text", b.js("""import('/static/offline-store.js')
+            .then(module => module.offlineFile('carol@example.edu', 'alpha', 'notes.md'))
+            .then(record => record.snapshot.content)"""))
+        b.js("document.querySelector('.file-item:not(.active)').click()")
+        b.wait_for("!document.getElementById('verify-btn').hidden")
+        self.assertTrue(b.js("document.getElementById('edit-text-btn').hidden"))
 
     def test_markdown_transcript_coding(self):
         b = self.browser

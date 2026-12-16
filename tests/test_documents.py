@@ -159,3 +159,45 @@ class Documents(unittest.TestCase):
         self.assertEqual(pages, [2])
         self.assertIn("Digital interview", text)
         self.assertIn("## Page 2\n\nScanned interview", text)
+
+    def test_edit_preserves_coded_passages_and_rejects_conflicts(self):
+        name = "notes.md"
+        (self.root / name).write_text("Some text here.")
+        url = "/api/codes?name=" + name
+        edit = "/api/edit-text?name=" + name
+        before_coding = self.client.get(url + "&text=1").json()
+        ann = dict(id="ann1", codeId="code-root1", start=5, end=9, text="text")
+        self.assertEqual(self.client.post(url, {"annotations": [ann]}).status, 200)
+        self.assertEqual(self.client.post(edit, dict(before_coding, content="new")).status, 409)
+        snapshot = self.client.get(url + "&text=1").json()
+        for unsafe in ("Some edits here.", "New text and more text."):
+            self.assertEqual(self.client.post(edit, dict(snapshot, content=unsafe)).status, 409)
+            self.assertEqual((self.root / name).read_text(), "Some text here.")
+        response = self.client.post(edit, dict(snapshot, content="📄 Some text here."))
+        self.assertEqual(response.json(), {"ok": True, "moved": 1})
+        after = self.client.get(url + "&text=1").json()
+        self.assertEqual(after["annotations"], [dict(snapshot["annotations"][0], start=8, end=12)])
+        self.assertEqual(self.client.post(edit, dict(snapshot, content="old")).status, 409)
+        self.assertEqual(self.client.post(url, {"expectedTextRev": snapshot["textRev"],
+                                               "annotations": []}).status, 409)
+        self.assertEqual(self.client.post("/api/edit-text?name=alpha.md", {}).status, 409)
+        self.assertEqual(self.client.post("/api/clean-ocr?name=notes.md", {}).status, 404)
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
+    def test_force_ocr_reviews_even_embedded_text(self):
+        def recognize(directory, deadline, inputs):
+            self.assertEqual(inputs, ["source.pdf"])
+            results = directory / "workspace" / "results"
+            results.mkdir(parents=True)
+            doc = {"text": "New text", "metadata": {},
+                   "attributes": {"pdf_page_numbers": [[0, 8, 1]]}}
+            (results / "output.jsonl").write_text(json.dumps(doc))
+
+        original = sample_pdf()
+        (self.root / "test.pdf").write_bytes(original)
+        (self.root / "test.md").write_text("Old text")
+        with patch("qda_pdf._run_olmocr", side_effect=recognize):
+            result = self.client.post("/api/clean-ocr?name=test.md", {})
+        self.assertEqual(result.json(), {"content": "## Page 1\n\nNew text\n\n", "ocrPages": [1]})
+        self.assertEqual((self.root / "test.md").read_text(), "Old text")
+        self.assertEqual((self.root / "test.pdf").read_bytes(), original)

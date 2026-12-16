@@ -23,11 +23,82 @@ function send(file, name, onProgress) {
   });
 }
 
+function initFolderPicker() {
+  const input = document.getElementById('upload-folder');
+  const menu = document.getElementById('folder-menu');
+  const list = document.getElementById('project-folders');
+  const icon = document.querySelector('.folder-field svg');
+  let active = null;
+
+  function highlight(option) {
+    active?.classList.remove('active');
+    active = option;
+    if (active) {
+      active.classList.add('active');
+      input.setAttribute('aria-activedescendant', active.id);
+      active.scrollIntoView({block: 'nearest'});
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function open(filter = '') {
+    highlight(null);
+    list.replaceChildren();
+    const paths = [...document.querySelectorAll('#file-list details')].map(el => el.dataset.path);
+    for (const path of ['', ...paths]) {
+      const label = path || 'Root folder';
+      if (!label.toLowerCase().includes(filter.toLowerCase())) continue;
+      const option = document.createElement('div');
+      option.id = 'destination-' + list.childElementCount;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(path === input.value));
+      option.append(icon.cloneNode(true), label);
+      option.onclick = () => {
+        input.value = path;
+        input.setSelectionRange(0, 0);
+        close();
+      };
+      list.append(option);
+    }
+    menu.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    list.scrollTop = 0;
+    list.querySelector('[aria-selected=true]')?.scrollIntoView({block: 'nearest'});
+  }
+
+  function close() {
+    highlight(null);
+    menu.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+  }
+
+  input.addEventListener('click', () => menu.hidden ? open() : close());
+  input.addEventListener('input', () => open(input.value.trim()));
+  input.addEventListener('blur', close);
+  list.addEventListener('mousedown', event => event.preventDefault());
+  input.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (menu.hidden) open();
+      const current = active || list.querySelector('[aria-selected=true]');
+      highlight(event.key === 'ArrowDown'
+        ? current?.nextElementSibling || list.firstElementChild
+        : current?.previousElementSibling || list.lastElementChild);
+    } else if (!menu.hidden && (event.key === 'Escape' || event.key === 'Enter')) {
+      event.preventDefault();
+      if (event.key === 'Enter') active?.click();
+      close();
+    }
+  });
+}
+
 export function initUpload({onUploaded}) {
   const button = document.getElementById('upload-btn');
   const input = document.getElementById('upload-input');
   const status = document.getElementById('upload-status');
   if (!button || !input) return;
+  initFolderPicker();
 
   function show(message, error = false) {
     status.textContent = message;

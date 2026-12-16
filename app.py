@@ -132,6 +132,8 @@ PROJECT_ROUTES = {
     ("POST", "/api/delete-code"): (qda_coding.delete_code_node, True),
     ("POST", "/api/add-code"): (qda_coding.add_code_node, True),
     ("POST", "/api/save-codes"): (qda_coding.save_shared_tree, True),
+    ("POST", "/api/clean-ocr"): (qda_media.clean_ocr, "self-locking"),
+    ("POST", "/api/edit-text"): (qda_editing.edit_text, True),
     ("POST", "/api/tx-edit"): (qda_editing.tx_edit, True),
     ("POST", "/api/upload"): (qda_media.upload, "stream"),   # reads its own raw body
     ("GET", "/api/recordings"): (qda_media.list_recordings, False),

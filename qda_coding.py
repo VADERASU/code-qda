@@ -404,6 +404,9 @@ def save_codes(request: Handler, params):
     if offline and (request.user is None or data.get("owner") != request.user["email"]):
         request._status(403)
         return
+    if "expectedTextRev" in data and data["expectedTextRev"] != file_rev(fp):
+        request._json({"error": "The document text changed.", "rev": current}, status=409)
+        return
     if offline and data["textRev"] != file_rev(fp):
         request._json({"error": "The transcript text changed.", "rev": current}, status=409)
         return

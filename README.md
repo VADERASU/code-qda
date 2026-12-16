@@ -36,6 +36,18 @@ Code the text as usual. Check OCR, tables and multi-column reading order
 against the original before quoting passages. If you move a document on
 disk, move its matching files together and update any bookmarks.
 
+If a PDF already contains garbled text, choose **Clean OCR** beside
+**Reading**. This runs olmOCR on every page, including pages with an existing
+text layer. Review the editable result and choose **Save changes** or
+**Cancel**. Saving replaces the coding text, including previous manual
+corrections. The original PDF stays intact.
+
+Use **Edit** to correct the current Markdown directly. Both actions require
+a connection to the server. Codes follow unchanged passages when the app
+can locate them safely. If a coded passage changes or becomes ambiguous,
+the app keeps the draft open and refuses the save. For timestamped
+transcripts use **Verify against audio** to keep timings in sync.
+
 PDF processing runs on the machine hosting the app. Poppler extracts
 embedded text and separates scanned pages. Install it with
 `sudo apt install poppler-utils` on Debian or Ubuntu or `brew install poppler`

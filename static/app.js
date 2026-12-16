@@ -3,6 +3,7 @@ import {initReading} from './reading.js';
 import {initSession} from './session.js';
 import {createOfflineCoding} from './offline-coding.js';
 import {offlineSession, rememberSession} from './offline-store.js';
+import {initTextEditor} from './text-editor.js';
 import {initUpload} from './upload.js';
 import {initRecordings, loadRecordings} from './recordings.js';
 import {toTop} from './place.js';
@@ -83,6 +84,9 @@ const fileBarName = document.getElementById('file-bar-name');
 const offlineStatus = document.getElementById('offline-status');
 const retryCoding = document.getElementById('retry-coding');
 const downloadDraft = document.getElementById('download-coding-draft');
+let currentTextRev;
+const editText = document.getElementById('edit-text-btn');
+const cleanOcr = document.getElementById('clean-ocr-btn');
 const verifyButton = document.getElementById('verify-btn');
 const textDisplay = document.getElementById('text-display');
 const verifyView = document.getElementById('verify-view');
@@ -243,6 +247,9 @@ async function importPdf(name, button) {
 function displayFiles() {
   renderFiles(listedFiles, name => loadFile(name).catch(reportLoadError), importPdf);
   verifyButton.hidden = !transcriptFiles.has(state.currentFile);
+  const documentFile = listedFiles.find(file => file.name === state.currentFile);
+  editText.hidden = !documentFile || documentFile.tx || disconnected;
+  cleanOcr.hidden = editText.hidden || !documentFile?.pdf;
 }
 
 async function projectFiles() {
@@ -327,10 +334,8 @@ async function loadFile(name, {resume = true, updateUrl = true} = {}) {
       codesData = pending ? {...snapshot, rev: pending.rev,
         codeTree: pending.latest.codeTree, annotations: pending.latest.annotations} : snapshot;
     } else {
-      [fileData, codesData] = await Promise.all([
-        apiRead(`/api/file?name=${encodeURIComponent(name)}`),
-        apiRead(`/api/codes?name=${encodeURIComponent(name)}`)
-      ]);
+      codesData = await apiRead(`/api/codes?name=${encodeURIComponent(name)}&text=1`);
+      fileData = codesData;
     }
   } catch (error) {
     if (request !== fileLoad) return;
@@ -344,6 +349,7 @@ async function loadFile(name, {resume = true, updateUrl = true} = {}) {
   state.currentFile = name;
   state.currentOverviewCode = null;
   state.rawText = fileData.content;
+  currentTextRev = offline?.record.pending?.textRev ?? codesData.textRev;
   if (typeof codesData?.rev === 'string') codeRevs.set(name, codesData.rev);
   codeLoads.set(name, (codeLoads.get(name) || 0) + 1);
   const normalized = normalizeCodesData(codesData);
@@ -1005,6 +1011,29 @@ const codeLoads = new Map();
 let syncedCodeTree = null;
 let treeLoads = 0;
 
+initTextEditor(editText, cleanOcr, {
+  async snapshot() {
+    const name = state.currentFile;
+    const generation = fileLoad;
+    await codeSaveQueue;
+    await loadedCoding?.writes;
+    if (loadedCoding?.unsaved || (loadedCoding?.cached && (await offlineCoding.read(name))?.pending)) {
+      throw new Error('Wait for your coding changes to sync before editing.');
+    }
+    if (generation !== fileLoad || !name || loadingFile) return null;
+    return {name, content: state.rawText, textRev: currentTextRev, rev: codeRevs.get(name),
+      offset: readingOffset() ?? 0};
+  },
+  async saved(name, moved, offset) {
+    if (state.currentFile === name) {
+      await loadFile(name, {resume: false, updateUrl: false});
+      if (state.currentFile === name && offset) scrollToOffset(offset);
+      showSaveStatus(moved ? `Saved · ${moved} coding positions updated` : 'Text saved');
+    }
+    await refreshProject();
+  }
+});
+
 class SaveConflict extends Error {}
 
 function refreshOfflineControls() {
@@ -1013,6 +1042,7 @@ function refreshOfflineControls() {
   offlineStatus.textContent = disconnected ? 'Offline' : 'Available offline';
   offlineStatus.dataset.state = disconnected ? 'offline' : 'ready';
   downloadDraft.hidden = !loadedCoding?.recovery;
+  editText.disabled = cleanOcr.disabled = disconnected || loadingFile;
   verifyButton.disabled = disconnected || loadingFile;
   verifyButton.title = disconnected ? 'Connect to verify against audio' : 'Check the transcript against the audio';
 }
@@ -1132,6 +1162,7 @@ async function saveCodes() {
     await queueCodingDraft(loadedCoding, base, {version: uid(), codeTree, annotations});
     return;
   }
+  payload.expectedTextRev = currentTextRev;
   const loaded = codeLoads.get(file);
   const treeLoaded = treeLoads;
   const request = codeSaveQueue.then(async () => {

@@ -113,25 +113,56 @@ def _recognize(directory, deadline, numbers):
     return recognized
 
 
+def _whole_pdf(directory, deadline, count):
+    """Run the original PDF as a single job, preserving even blank page spans."""
+    if not _gpu.acquire(blocking=False):
+        raise PDFError("olmOCR is busy. Try again shortly.", 503)
+    try:
+        _run_olmocr(directory, deadline, ["source.pdf"])
+    finally:
+        _gpu.release()
+    try:
+        results = directory / "workspace" / "results"
+        doc, = (json.loads(line) for path in results.glob("*.jsonl")
+                for line in path.read_text(encoding="utf-8").splitlines())
+        text = doc["text"]
+        spans = doc["attributes"]["pdf_page_numbers"]
+        if (not isinstance(text, str) or len(spans) != count
+                or doc["metadata"].get("total-fallback-pages")):
+            raise ValueError
+        pages = []
+        offset = 0
+        for start, end, number in spans:
+            if number != len(pages) + 1 or start != offset or not start <= end <= len(text):
+                raise ValueError
+            pages.append(text[start:end].strip())
+            offset = end
+        if offset != len(text):
+            raise ValueError
+        return pages
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise PDFError("olmOCR could not return a complete document. The saved text is unchanged.", 503) from exc
+
+
 def _read_text(path):
     if path.stat().st_size > MAX_TEXT_LENGTH * 4:
         raise PDFError("PDF text is too long for one document.", 413)
     return path.read_text(encoding="utf-8").replace("\x00", "")
 
 
-def extract(raw):
+def extract(raw, *, force_ocr=False):
     if not raw.startswith(b"%PDF-"):
         raise PDFError("This file doesn't look like a PDF.", 415)
     if not _imports.acquire(blocking=False):
         raise PDFError("PDF imports are busy. Try again shortly.", 503)
     try:
         with tempfile.TemporaryDirectory(prefix="qda-pdf-") as tmp:
-            return _extract(Path(tmp), raw)
+            return _extract(Path(tmp), raw, force_ocr)
     finally:
         _imports.release()
 
 
-def _extract(directory, raw):
+def _extract(directory, raw, force_ocr):
     deadline = time.monotonic() + 300
     (directory / "source.pdf").write_bytes(raw)
     # Poppler emits a form feed after each page, including empty ones.
@@ -141,7 +172,10 @@ def _extract(directory, raw):
     if len(pages) > MAX_PAGES:
         raise PDFError(f"Import up to {MAX_PAGES} pages at a time.", 413)
     ocr_pages = [n for n, page in enumerate(pages, 1) if not page.strip()]
-    if ocr_pages:
+    if force_ocr:
+        pages = _whole_pdf(directory, deadline, len(pages))
+        ocr_pages = list(range(1, len(pages) + 1))
+    elif ocr_pages:
         for number, text in _recognize(directory, deadline, ocr_pages).items():
             pages[number - 1] = text
     sections = []
