@@ -637,6 +637,32 @@ class E2E(unittest.TestCase):
         b.wait_for(f"{notice}.hidden", timeout=4)
         self.assertEqual(sorted(a["id"] for a in json.loads(path.read_text())), ["Wider", "ann-1"])
 
+    def test_reading_width(self):
+        b = self.browser
+        server = support.local_server(self, support.fixture_project(support.temp_dir(self)))
+        url = f"http://localhost:{server.port}/?file=alpha.md"
+        b.call("Emulation.setDeviceMetricsOverride", width=1600, height=900, deviceScaleFactor=1, mobile=False)
+        b.go(url)
+        width = "document.getElementById('text-display').clientWidth"
+        b.wait_for("!!document.querySelector('#text-display .coded')")
+        standard = b.js(width)
+        b.js("document.querySelector('#reading-settings summary').click()")
+        for option in ("wide", "full"):
+            b.js(f"""(() => {{ const select = document.getElementById('reading-width');
+                select.value = '{option}'; select.dispatchEvent(new Event('change')); }})()""")
+            self.assertEqual(b.js(width), b.js("document.getElementById('file-bar-inner').clientWidth"))
+            if option == "wide":
+                wide = b.js(width)
+                self.assertGreater(wide, standard)
+            else:
+                self.assertGreater(b.js(width), wide)
+        full = b.js(width)
+        b.go(url)
+        b.wait_for("!!document.querySelector('#text-display .coded')")
+        self.assertEqual(b.js(width), full)
+        b.js("document.getElementById('reading-reset').click()")
+        self.assertEqual(b.js(width), standard)
+
     def test_sidebar_follows_reading_background(self):
         """Warm and dark backgrounds reach the sidebar while a transcript is open;
         the codebook map, which keeps its own light look, takes the sidebar back."""

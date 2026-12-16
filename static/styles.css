@@ -901,8 +901,10 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
 #empty-state { text-align: center; color: #666; margin-top: 20vh; font-size: 15px; }
 /* Nothing to say (the codebook map is showing): take no room. */
 #empty-state:has(#open-status:empty):has(#retry-open[hidden]) { display: none; }
+#main[data-reading-width="wide"] { --reading-width: 1080px; }
+#main[data-reading-width="full"] { --reading-width: 100%; }
 #text-display {
-  max-width: min(68ch, 800px);
+  max-width: var(--reading-width, min(68ch, 800px));
   margin: 0;
   overflow-wrap: anywhere;
   font-family: var(--reading-font);
@@ -1375,7 +1377,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   font-size: 12px;
 }
 #file-bar-inner {
-  max-width: 800px;
+  max-width: var(--reading-width, 800px);
   margin: 0;
   display: flex;
   align-items: center;

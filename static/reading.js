@@ -3,7 +3,7 @@ import {clearPlace} from './place.js';
 import {onPress} from './touch.js';
 
 const STORAGE_KEY = 'code-qda.reading';
-const DEFAULTS = {font: 'system', size: '20', spacing: '1.6', theme: 'light', marks: 'color'};
+const DEFAULTS = {font: 'system', size: '20', width: 'standard', spacing: '1.6', theme: 'light', marks: 'color'};
 const FONTS = {
   system: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
   arial: 'Arial, Helvetica, sans-serif',
@@ -31,6 +31,7 @@ export function initReading() {
     main.style.setProperty('--reading-font', FONTS[preferences.font]);
     main.style.setProperty('--reading-size', `${preferences.size}px`);
     main.style.setProperty('--reading-spacing', preferences.spacing);
+    main.dataset.readingWidth = preferences.width;
     main.dataset.readingTheme = preferences.theme;
     main.dataset.readingMarks = preferences.marks;
     for (const control of controls) control.value = preferences[control.name];
