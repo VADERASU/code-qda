@@ -936,6 +936,21 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
   background: var(--reading-control);
 }
 #text-display a[href] { color: inherit; text-underline-offset: 0.15em; }
+#text-display .reading-table { overflow-x: auto; margin-bottom: 1em; }
+#text-display table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: normal;
+}
+#text-display :is(th, td) {
+  padding: .3em .65em;
+  border: 1px solid var(--reading-border);
+  text-align: start;
+  vertical-align: top;
+}
+#text-display tr:nth-child(even) { background: color-mix(in srgb, currentColor 4%, transparent); }
+#text-display th { background: color-mix(in srgb, var(--reading-fg) 9%, var(--reading-bg)); }
 #text-display hr { border: 0; border-top: 1px solid var(--reading-border); }
 .coded {
   /* These are fragments of passages, so shared edges must join squarely. */

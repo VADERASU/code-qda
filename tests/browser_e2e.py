@@ -372,12 +372,46 @@ class E2E(unittest.TestCase):
         b.wait_for("!document.getElementById('verify-btn').hidden")
         self.assertTrue(b.js("document.getElementById('edit-text-btn').hidden"))
 
+    def test_ocr_tables(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        source = ("# Appendix\n\n<table onclick='alert(1)'>\n  <tr><th>8 USC</th><th>INA</th></tr>\n"
+                  "  <tr><td><i>1101</i></td><td><ul><li><b>101</b></li></ul></td></tr>\n"
+                  "  <tr><td colspan=\"2\">A &amp; B<br><img src=x></td></tr>\n</table>\n\n"
+                  "## Next\n\n<table><tbody><tr><td>1204</td><td></td></tr></tbody></table>\n\n"
+                  "```\n<table><tr><td>Example</td></tr></table>\n```\n")
+        (project.md_dir / "alpha.tx.json").unlink()
+        (project.md_dir / "alpha.md").write_text(source, encoding="utf-8")
+        start = source.index("1101")
+        (project.md_dir / "alpha.annot.json").write_text(json.dumps([
+            {"id": "ann-1", "codeId": "code-root1", "text": "1101", "start": start, "end": start + 4}
+        ]))
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelectorAll('#text-display table').length === 2")
+        self.assertEqual(b.js("document.querySelector('td i .coded').textContent"), "1101")
+        self.assertEqual(b.js("Array.from(document.querySelectorAll('#text-display th'), t => t.textContent)"),
+                         ["8 USC", "INA"])
+        self.assertEqual(b.js("document.querySelector('td ul li b').textContent"), "101")
+        self.assertEqual(b.js("document.querySelector('td[colspan]').textContent"), "A & B<img src=x>")
+        self.assertFalse(b.js("!!document.querySelector('#text-display :is([onclick], img)')"))
+        self.assertIn("<table>", b.js("document.querySelector('#text-display pre').textContent"))
+        offsets = b.js("""import('/static/transcript-text.js').then(({createTranscriptText}) => {
+            const root = document.createElement('div');
+            const transcript = createTranscriptText(root);
+            transcript.render(%s, []);
+            const cell = root.querySelectorAll('table')[1].querySelector('td').firstChild;
+            const entity = root.querySelector('[colspan]').childNodes[1];
+            return [transcript.offsetAt(cell, 2, 'start'), transcript.offsetAt(entity, 1, 'end')];
+        })""" % json.dumps(source))
+        self.assertEqual(offsets, [source.index("1204") + 2, source.index("&amp;") + 5])
+
     def test_markdown_transcript_coding(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))
         source = ("# Interview\n\n**Speaker:** The **first** and *second* idea.\n\n"
                   "- List item\n\n`Inline code` and [a link](https://example.org/).\n\n"
-                  "An &amp; entity and <b>literal HTML</b>.\n")
+                  "An &amp; entity and <b>bold <i>text</i></b>. <script>ignored</script>\n")
         (project.md_dir / "alpha.tx.json").unlink()
         (project.md_dir / "alpha.md").write_text(source, encoding="utf-8")
         path = project.md_dir / "alpha.annot.json"
@@ -394,7 +428,8 @@ class E2E(unittest.TestCase):
             ), el => el.textContent)"""),
                          ["Speaker:", "first", "second", "List item", "Inline code", "a link"])
         self.assertTrue(b.js("getComputedStyle(document.querySelector('#text-display strong')).fontWeight >= 600"))
-        self.assertTrue(b.js("document.querySelector('#text-display').textContent.includes('An & entity and <b>literal HTML</b>.')"))
+        self.assertEqual(b.js("getComputedStyle(document.querySelector('#text-display b i')).fontStyle"), "italic")
+        self.assertTrue(b.js("document.querySelector('#text-display').textContent.includes('An & entity and bold text. <script>ignored</script>')"))
         self.assertEqual(b.js("Array.from(document.querySelectorAll('#text-display .coded'), el => el.textContent)"),
                          ["first", " and ", "second"])
 

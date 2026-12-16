@@ -7,12 +7,114 @@ const displayedTokens = new Set([
 const bufferedTokens = new Set(['definition', 'resource', 'reference', 'codeFencedFence',
   'characterEscape', 'characterReference', 'image']);
 
+const inlineTags = ['i', 'b', 'em', 'strong', 'u', 's', 'sup', 'sub'];
+const inlinePattern = new RegExp(`^<(/?)((?:${inlineTags.join('|')}|br))\\s*/?>$`, 'i');
+
+// Pair inline tags only within the same Markdown container, so an unmatched
+// tag cannot change the formatting of subsequent paragraphs or code samples.
+function inlineMarkup(events, source, bom) {
+  const markup = new Map();
+  const parents = [];
+  const open = [];
+  for (const [phase, token] of events) {
+    if (phase === 'exit') {
+      parents.pop();
+      while (open.at(-1)?.parent === token) open.pop();
+      continue;
+    }
+    if (token.type === 'htmlText') {
+      const match = inlinePattern.exec(source.slice(token.start.offset + bom, token.end.offset + bom));
+      if (match) {
+        const tag = match[2].toLowerCase();
+        const parent = parents.at(-1);
+        if (tag === 'br') {
+          if (!match[1]) markup.set(token, '<br>');
+        } else if (!match[1]) {
+          open.push({token, tag, parent});
+        } else if (open.at(-1)?.tag === tag && open.at(-1).parent === parent) {
+          markup.set(open.pop().token, `<${tag}>`);
+          markup.set(token, `</${tag}>`);
+        }
+      }
+    }
+    parents.push(token);
+  }
+  return markup;
+}
+
+// olmOCR embeds HTML tables in Markdown. Rebuild only table structure, never
+// passing through arbitrary attributes. Each cell's text keeps its original
+// offsets, including separate markers for decoded character references.
+function tableMarkup(source, start, end) {
+  const block = source.slice(start, end);
+  if (!/^\s*<table[\s>]/i.test(block)) return null;
+  const textParents = ['td', 'th', 'caption', 'li', ...inlineTags];
+  const parents = {
+    table: [''], thead: ['table'], tbody: ['table'], tfoot: ['table'],
+    tr: ['table', 'thead', 'tbody', 'tfoot'], td: ['tr'], th: ['tr'],
+    caption: ['table'], ul: ['td', 'th', 'li'], ol: ['td', 'th', 'li'], li: ['ul', 'ol'],
+    br: textParents
+  };
+  for (const tag of inlineTags) parents[tag] = textParents;
+  const tags = new RegExp(`<(/?)(${Object.keys(parents).join('|')})\\b([^<>]*)>`, 'gi');
+  const stack = [''];
+  const output = [];
+  let cursor = 0;
+  for (const match of block.matchAll(tags)) {
+    const parent = stack.at(-1);
+    const text = block.slice(cursor, match.index);
+    if (textParents.includes(parent)) {
+      for (const part of text.matchAll(/&(?:#\d+|#x[\da-f]+|[a-z]\w*);|[^&<]+|[&<]/gi)) {
+        const from = start + cursor + part.index;
+        const value = part[0] === '<' ? '&lt;' : part[0] === '&' ? '&amp;' : part[0];
+        output.push(`<span data-source-start="${from}" data-source-end="${from + part[0].length}">${value}</span>`);
+      }
+    } else if (text.trim()) return null;
+
+    const tag = match[2].toLowerCase();
+    if (match[1]) {
+      if (stack.pop() !== tag) return null;
+      output.push(`</${tag}>`);
+    } else {
+      if (!parents[tag].includes(parent)) return null;
+      if (tag !== 'br') stack.push(tag);
+      let attrs = '';
+      if (tag === 'th' || tag === 'td') {
+        for (const attr of ['colspan', 'rowspan']) {
+          const span = match[3].match(new RegExp(`\\s${attr}\\s*=\\s*["']?([1-9]\\d?)["']?(?=\\s|$)`, 'i'));
+          if (span) attrs += ` ${attr}="${span[1]}"`;
+        }
+      }
+      output.push(`<${tag}${attrs}>`);
+    }
+    cursor = match.index + match[0].length;
+  }
+  if (stack.length !== 1 || block.slice(cursor).trim()) return null;
+  return `<div class="reading-table">${output.join('')}</div>`;
+}
+
 function markdownTemplate(source) {
+  const bom = source.startsWith('\uFEFF') ? 1 : 0;
+  let replaced = null;
   const events = postprocess(parse().document().write(preprocess()(source, undefined, true)));
+  const inline = inlineMarkup(events, source, bom);
   const marked = [];
   let buffered = null;
   for (const event of events) {
     const [phase, token, context] = event;
+    if (replaced) {
+      if (phase === 'exit' && token === replaced) replaced = null;
+      continue;
+    }
+    if (!buffered && phase === 'enter' && (token.type === 'htmlFlow' || inline.has(token))) {
+      const markup = inline.get(token) ?? tableMarkup(source, token.start.offset + bom, token.end.offset + bom);
+      if (markup) {
+        replaced = token;
+        const replacement = {...token, type: 'transcriptMarkup', markup, block: token.type === 'htmlFlow'};
+        marked.push(['enter', replacement, context], ['exit', replacement, context]);
+        continue;
+      }
+    }
     if (!buffered && phase === 'enter' && displayedTokens.has(token.type)) {
       marked.push(['enter', {...token, type: 'transcriptSource'}, context]);
     }
@@ -26,10 +128,13 @@ function markdownTemplate(source) {
 
   // The parser escapes raw HTML and filters link protocols. Its marker spans
   // record where displayed text came from, even when escapes or entities decode.
-  const bom = source.startsWith('\uFEFF') ? 1 : 0;
   const template = document.createElement('template');
   template.innerHTML = compile({htmlExtensions: [{
     enter: {
+      transcriptMarkup(token) {
+        if (token.block) this.lineEndingIfNeeded();
+        this.raw(token.markup);
+      },
       transcriptSource(token) {
         this.raw(`<span data-source-start="${token.start.offset + bom}" data-source-end="${token.end.offset + bom}">`);
       }
