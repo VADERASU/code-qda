@@ -215,8 +215,33 @@ async function loadFiles() {
   displayFiles();
 }
 
+async function importPdf(name, button) {
+  const status = document.getElementById('upload-status');
+  button.disabled = true;
+  status.hidden = false;
+  status.classList.remove('error');
+  status.textContent = `Extracting text from ${name}…`;
+  try {
+    const response = await apiPost('/api/import-pdf?name=' + encodeURIComponent(name));
+    const result = await response.json();
+    if (!response.ok) {
+      status.textContent = result.error;
+      status.classList.add('error');
+      return;
+    }
+    status.textContent = `Imported ${name}.`;
+    await loadFiles();
+    await loadFile(result.name);
+  } catch {
+    status.textContent = `Could not open ${name}. Refresh and try again.`;
+    status.classList.add('error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function displayFiles() {
-  renderFiles(listedFiles, name => loadFile(name).catch(reportLoadError));
+  renderFiles(listedFiles, name => loadFile(name).catch(reportLoadError), importPdf);
   verifyButton.hidden = !transcriptFiles.has(state.currentFile);
 }
 

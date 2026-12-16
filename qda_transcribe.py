@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 import txfmt
-from qda_projects import lock_for
+from qda_projects import DOCUMENT_SUFFIXES, lock_for
 from qda_store import STATE_FILE_MODE, ensure_private_dir
 
 ROOT = Path(__file__).resolve().parent
@@ -239,7 +239,7 @@ class Transcriber:
                 and 1 <= speakers <= MAX_SPEAKERS):
             raise TranscribeError(f"Say how many people speak, from 1 to {MAX_SPEAKERS}.")
         stem = transcript_stem(audio)
-        for suffix in (".md", ".tx.json", ".annot.json"):
+        for suffix in DOCUMENT_SUFFIXES:
             if os.path.lexists(project.md_dir / (stem + suffix)):
                 raise TranscribeError(f"There's already a transcript named {stem}.md.")
         problems = self.check()
@@ -448,8 +448,8 @@ class Transcriber:
         audio_name = Path(tx.get("audio") or "").name
         audio_src = playback / audio_name if audio_name else None
         with lock_for(md_dir):
-            taken = [p.name for p in (md_dir / (stem + ".md"), md_dir / (stem + ".tx.json"),
-                                      md_dir / (stem + ".annot.json")) if os.path.lexists(p)]
+            taken = [stem + ext for ext in DOCUMENT_SUFFIXES
+                     if os.path.lexists(md_dir / (stem + ext))]
             if audio_src is not None and audio_src.is_file() and os.path.lexists(audio_dir / audio_name):
                 taken.append(audio_name)
             if taken:

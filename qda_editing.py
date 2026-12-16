@@ -36,8 +36,9 @@ def _tx_path(request: Handler, name):
     for suffix in (".md", ".tx.json"):
         if stem.endswith(suffix):
             stem = stem[: -len(suffix)]
-    fp = request.project.md_dir / (stem + ".tx.json")
-    return fp if stem and fp.is_file() else None
+            break
+    fp = request.project.document_path(stem + ".tx.json")
+    return fp if fp and fp.is_file() else None
 
 
 def get_tx(request: Handler, params):

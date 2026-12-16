@@ -1,7 +1,7 @@
 # Code-QDA
 
-A browser-based tool for qualitative coding of interview transcripts. Open a
-Markdown file, select a passage, and apply a code from a shared codebook. You
+A browser-based tool for qualitative coding of transcripts and PDFs. Open a
+document, select a passage, and apply a code from a shared codebook. You
 can also check a timestamped transcript against its recording. The app runs on
 Python's standard library. Use it locally or host it with invite-only accounts.
 [Hosting for collaborators](#hosting-for-collaborators)
@@ -19,6 +19,38 @@ under **Files**. Refresh the page after adding files.
 `make run` is another way to start the app. To use port 8001, run
 `python3 app.py 8001` or `make run PORT=8001`. Local mode runs without accounts
 and accepts requests from this computer only.
+
+## Folders and PDFs
+
+In **Files**, enter a folder path such as `Interviews/May` before choosing
+**Upload**. The first upload creates the folders. Leave the field blank for
+the project root. Expand or collapse folders by clicking their names.
+Documents in different folders can share a filename. All folders share the
+project codebook, membership and recording library.
+
+You can also place files in subfolders of the project data directory and
+refresh the page. Choose **Import** beside a new `.pdf` to extract its text.
+An uploaded PDF imports immediately. The app keeps the original available
+through **PDF ↓** and saves a Markdown copy with numbered page headings.
+Code the text as usual. Check OCR, tables and multi-column reading order
+against the original before quoting passages. If you move a document on
+disk, move its matching files together and update any bookmarks.
+
+PDF processing runs on the machine hosting the app. Poppler extracts
+embedded text and separates scanned pages. Install it with
+`sudo apt install poppler-utils` on Debian or Ubuntu or `brew install poppler`
+on macOS. For scans, make the `olmocr` command available on the server's
+`PATH` with a compatible GPU, vLLM and the default model already cached.
+The app uses offline inference and starts one local olmOCR process per
+document, sending only pages without embedded text. Loading the model
+can take a minute. The server handles one OCR job at a time.
+
+To exercise the GPU with a synthetic mixed PDF, run
+`QDA_TEST_OLMOCR=1 python3 -m unittest discover -s tests -p test_documents.py`.
+
+PDFs are limited to 32 MB, 300 pages, one million extracted characters
+including headings, and five minutes of processing. Split larger documents
+before importing. Other file types work without the PDF tools.
 
 ## Coding transcripts
 
@@ -224,7 +256,7 @@ over HTTPS with Tailscale Funnel. [Hosting guide](docs/hosting.md)
   add people who already have accounts.
 - **Sandbox.** Everyone has a private sandbox that starts with a made-up,
   partly coded practice interview.
-- **Uploads.** Members add transcripts (`.txt`, `.md`, `.tx.json`) and audio
+- **Uploads.** Members add PDFs, transcripts (`.txt`, `.md`, `.tx.json`) and audio
   from the Files list. Uploads never replace an existing file.
 - **Transcription.** Under **Recordings**, **Transcribe** runs the
   transcription pipeline on the server's GPU. The result is ready to verify
@@ -293,6 +325,10 @@ md/
   interview-01.md
   interview-01.tx.json        ← transcript and review history, if present
   interview-01.annot.json     ← saved coding annotations
+  Reports/
+    summary.pdf               ← original PDF
+    summary.md                ← extracted text used for coding
+    summary.annot.json        ← saved coding annotations
   audio/                      ← default local playback directory
 ```
 

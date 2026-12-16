@@ -37,6 +37,7 @@ from qda_store import STATE_DIR_MODE, STATE_FILE_MODE, StateDirError, ensure_pri
 ROOT = Path(__file__).resolve().parent
 STARTER_DIR = ROOT / "starter"
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+DOCUMENT_SUFFIXES = (".md", ".tx.json", ".annot.json", ".pdf")
 MAX_TEXT_LENGTH = 1_000_000
 SLUG_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")
 SANDBOX = "sandbox"
@@ -78,6 +79,52 @@ class Project:
     name: str
     md_dir: Path
     audio_dir: Path
+
+    def _document_directory(self, path):
+        # A folder must never occupy a future codebook or sidecar path.
+        return (path != self.codes_file and not path.name.endswith(DOCUMENT_SUFFIXES)
+                and not path.is_symlink() and path.resolve() != self.audio_dir.resolve()
+                and (not path.exists() or path.is_dir()))
+
+    def document_path(self, name):
+        """Validate an untrusted project-relative ID, including all sidecars.
+
+        Missing directories are allowed for uploads. Never normalize an
+        invalid path into a different document's ID.
+        """
+        if not isinstance(name, str) or len(os.fsencode(name)) > 2048:
+            return None
+        parts = name.split("/")
+        if len(parts) > 33 or any(
+                safe_name(p) != p or Path(p).drive or len(os.fsencode(p)) > 255 for p in parts):
+            return None
+        parent = self.md_dir
+        for part in parts[:-1]:
+            parent /= part
+            if not self._document_directory(parent):
+                return None
+        leaf = parts[-1]
+        stem = next((leaf[:-len(ext)] for ext in DOCUMENT_SUFFIXES if leaf.endswith(ext)), leaf)
+        if not stem or len(os.fsencode(stem)) > 230:
+            return None
+        for ext in DOCUMENT_SUFFIXES:
+            path = parent / (stem + ext)
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                return None
+        return parent / leaf
+
+    def documents(self, suffix):
+        """Enumerate visible files with the same boundary as direct requests."""
+        for root, dirs, files in os.walk(self.md_dir):
+            parent = Path(root)
+            dirs[:] = [d for d in dirs if safe_name(d) == d
+                       and self._document_directory(parent / d)
+                       and len(parent.relative_to(self.md_dir).parts) < 32]
+            for leaf in files:
+                if leaf.endswith(suffix):
+                    path = self.document_path((parent / leaf).relative_to(self.md_dir).as_posix())
+                    if path is not None and path.is_file():
+                        yield path
 
     @property
     def codes_file(self):

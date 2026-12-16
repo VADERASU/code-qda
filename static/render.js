@@ -1,3 +1,4 @@
+import {apiUrl} from './api.js';
 import {PAST, markPlace, placeAt, readingLine} from './place.js';
 import {searchCodes} from './code-search.js';
 import {createAnnotationResizer} from './annotation-resize.js';
@@ -1153,16 +1154,58 @@ function fileSummary(codingStatus, coding, change) {
   return lines.join('\n');
 }
 
-export function renderFiles(files, onFileSelect) {
+let lastSelectedFile;
+
+export function renderFiles(files, onFileSelect, onImport) {
   // The list is rebuilt after every save; keep the reader's place in it.
   const scroller = dom.fileList.parentElement;
   const scrollTop = scroller.scrollTop;
+  const folded = new Set([...dom.fileList.querySelectorAll('details:not([open])')]
+    .map(item => item.dataset.path));
   dom.fileList.replaceChildren();
+  const folders = new Map([['', dom.fileList]]);
+  const choices = document.getElementById('project-folders');
+  choices.replaceChildren();
+
+  function folderFor(parts) {
+    let parent = dom.fileList;
+    let path = '';
+    for (const part of parts) {
+      path = path ? `${path}/${part}` : part;
+      if (!folders.has(path)) {
+        const folder = document.createElement('details');
+        folder.dataset.path = path;
+        folder.open = !folded.has(path) || (lastSelectedFile !== state.currentFile
+          && state.currentFile?.startsWith(path + '/'));
+        const summary = document.createElement('summary');
+        summary.textContent = part;
+        summary.title = path;
+        folder.append(summary);
+        parent.append(folder);
+        folders.set(path, folder);
+        choices.append(new Option(path, path));
+      }
+      parent = folders.get(path);
+    }
+    return parent;
+  }
 
   files.forEach(file => {
     // /api/files returns {name, tx, audioAvailable, coding, lastChange};
     // tolerate bare strings too.
     const fileName = typeof file === 'string' ? file : file.name;
+    const parts = fileName.split('/');
+    const leaf = parts.pop();
+    const parent = folderFor(parts);
+    if (file.needsImport) {
+      const button = document.createElement('button');
+      button.className = 'file-item import-pdf';
+      button.textContent = `Import ${leaf}`;
+      button.title = `Extract text from ${fileName} for coding`;
+      button.onclick = () => onImport(fileName, button);
+      parent.append(button);
+      return;
+    }
     const hasTranscript = typeof file === 'string' ? false : Boolean(file.tx);
     const coding = typeof file === 'string' ? null : file.coding;
     const change = typeof file === 'string' ? null : file.lastChange;
@@ -1174,7 +1217,8 @@ export function renderFiles(files, onFileSelect) {
     element.innerHTML = progressIcon(codingStatus, coding?.through ?? 0);
     const label = document.createElement('span');
     label.className = 'file-name';
-    label.textContent = fileName;
+    label.textContent = file.pdf ? leaf.slice(0, -3) + '.pdf' : leaf;
+    label.title = fileName;
     const status = document.createElement('span');
     status.className = 'visually-hidden';
     status.textContent = `, ${CODING_LABELS[codingStatus].toLowerCase()}`;
@@ -1197,9 +1241,19 @@ export function renderFiles(files, onFileSelect) {
       badge.setAttribute('aria-label', badge.title);
       element.appendChild(badge);
     }
+    if (file.pdf) {
+      const link = document.createElement('a');
+      link.href = apiUrl('/api/pdf?name=' + encodeURIComponent(fileName));
+      link.textContent = 'PDF ↓';
+      link.title = 'Download original PDF';
+      link.download = label.textContent;
+      link.onclick = event => event.stopPropagation();
+      element.append(link);
+    }
     element.onclick = () => onFileSelect(fileName);
-    dom.fileList.appendChild(element);
+    parent.appendChild(element);
   });
+  lastSelectedFile = state.currentFile;
   scroller.scrollTop = scrollTop;
 }
 

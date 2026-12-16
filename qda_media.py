@@ -9,11 +9,13 @@ import re
 import shutil
 import socket
 import tempfile
+from urllib.parse import quote
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import qda_pdf
 import txfmt
-from qda_projects import ID_RE, MAX_TEXT_LENGTH, safe_name
+from qda_projects import DOCUMENT_SUFFIXES, ID_RE, MAX_TEXT_LENGTH, safe_name
 
 if TYPE_CHECKING:
     from app import Handler
@@ -58,13 +60,15 @@ def playback_name(tx_path):
     return name
 
 
-UPLOAD_TYPES = ("Upload a transcript (.txt, .md or .tx.json) or audio "
+UPLOAD_TYPES = ("Upload a PDF, a transcript (.txt, .md or .tx.json) or audio "
                 f"({', '.join(sorted(AUDIO_CONTENT_TYPES))}).")
 
 
 def upload_kind(name):
-    """-> ("tx" | "text", stem) for a transcript, ("audio", None), or (None, None)."""
+    """-> ("tx" | "text" | "pdf", stem) for a transcript, ("audio", None), or (None, None)."""
     lower = name.lower()
+    if lower.endswith(".pdf"):
+        return "pdf", name[:-4]
     if lower.endswith(".tx.json"):
         return "tx", name[:-len(".tx.json")]
     for ext in (".md", ".txt"):
@@ -209,8 +213,8 @@ def _upload_error(request: Handler, status, message):
 
 
 def upload(request: Handler, params):
-    name = safe_name(params.get("file", [""])[0])
-    if name is None or len(name) > 200:
+    name = params.get("file", [""])[0]
+    if safe_name(name) is None or len(Path(name).name) > 200:
         _upload_error(request, 400, "Choose a file with a name.")
         return
     kind, stem = upload_kind(name)
@@ -221,6 +225,9 @@ def upload(request: Handler, params):
         _upload_error(request, 400, f"{name} is empty.")
         return
     if kind == "audio":
+        if name != safe_name(name):
+            _upload_error(request, 400, "Upload audio at the project root.")
+            return
         _upload_audio(request, name)
     else:
         _upload_transcript(request, name, kind, stem)
@@ -230,16 +237,24 @@ def _upload_transcript(request: Handler, name, kind, stem):
     if request._body_length > MAX_TRANSCRIPT_UPLOAD:
         _upload_error(request, 413, "Transcripts can be at most 32 MB.")
         return
-    if not stem.strip() or stem != stem.strip():
+    title = stem.rsplit("/", 1)[-1]
+    if not title.strip() or title != title.strip():
         _upload_error(request, 400, "Give the file a name that doesn't start or end with a space.")
         return
+    target = request.project.document_path(stem + ".md")
+    if target is None:
+        _upload_error(request, 400, "Invalid document path.")
+        return
     raw = request._read_body_bytes(request._body_length, request._upload_seconds())
+    if kind == "pdf":
+        _store_pdf(request, target, raw, existing=False)
+        return
+    tx = None
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         _upload_error(request, 400, f"{name} isn't UTF-8 text.")
         return
-    tx = None
     if kind == "tx":
         try:
             tx = json.loads(text)
@@ -255,7 +270,7 @@ def _upload_transcript(request: Handler, name, kind, stem):
             seg.pop("span", None)
             seg.pop("text_words", None)      # likewise
         if not tx.get("title"):
-            tx["title"] = stem
+            tx["title"] = title
         md, _spans = txfmt.render_md(tx)
     else:
         md = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -265,18 +280,95 @@ def _upload_transcript(request: Handler, name, kind, stem):
     if len(md) > MAX_TEXT_LENGTH:
         _upload_error(request, 413, f"{name} is too long for one transcript.")
         return
-    md_dir = request.project.md_dir
-    paths = [md_dir / (stem + suffix) for suffix in (".md", ".tx.json", ".annot.json")]
     with request.project.lock:
-        if any(os.path.lexists(p) for p in paths):
-            _upload_error(request, 409, f"There's already a transcript named {stem}.md. "
-                                       f"Rename the file to upload it as well.")
+        if not _prepare_document(request, target):
             return
-        if tx is not None:   # as txfmt.save writes it, but private
-            txfmt.write_text_atomic(paths[1], json.dumps(tx, indent=1, ensure_ascii=False),
-                                    mode=0o600)
-        txfmt.write_text_atomic(paths[0], md, mode=0o600)
+        if tx is not None:
+            txfmt.write_text_atomic(target.with_suffix(".tx.json"),
+                                    json.dumps(tx, indent=1, ensure_ascii=False), mode=0o600)
+        txfmt.write_text_atomic(target, md, mode=0o600)
     request._json({"ok": True, "kind": "transcript", "name": stem + ".md"})
+
+
+def _prepare_document(request: Handler, target, existing_pdf=False):
+    """Under the write lock, recheck the path and reserve the whole stem."""
+    project = request.project
+    relative = target.relative_to(project.md_dir)
+    if project.document_path(relative.as_posix()) != target:
+        _upload_error(request, 409, "Document folder is unavailable.")
+        return False
+    if any(os.path.lexists(target.with_suffix(ext)) for ext in DOCUMENT_SUFFIXES
+           if not (existing_pdf and ext == ".pdf")):
+        _upload_error(request, 409, f"There's already a document or coding file for {relative}. "
+                                   "Rename the file to upload it as well.")
+        return False
+    parent = project.md_dir
+    for part in relative.parts[:-1]:
+        parent /= part
+        parent.mkdir(mode=0o700, exist_ok=True)
+    return True
+
+
+def import_pdf(request: Handler, params):
+    """Explicitly import an existing project PDF. Listing never runs OCR."""
+    name = params.get("name", [""])[0]
+    source = request.project.md_dir / name
+    if not name.endswith(".pdf") or not source.is_file():
+        request._status(404)
+        return
+    with source.open("rb") as fh:
+        raw = fh.read(MAX_TRANSCRIPT_UPLOAD + 1)
+    if len(raw) > MAX_TRANSCRIPT_UPLOAD:
+        _upload_error(request, 413, "PDFs can be at most 32 MB.")
+        return
+    _store_pdf(request, source.with_suffix(".md"), raw, existing=True)
+
+
+def _store_pdf(request: Handler, target, raw, *, existing):
+    try:
+        md, ocr_pages = qda_pdf.extract(raw)
+    except qda_pdf.PDFError as exc:
+        _upload_error(request, exc.status, str(exc))
+        return
+    source = target.with_suffix(".pdf")
+    with request.project.lock:
+        if not _prepare_document(request, target, existing_pdf=existing):
+            return
+        if existing:
+            if not source.is_file() or source.stat().st_size != len(raw) or source.read_bytes() != raw:
+                _upload_error(request, 409, "The PDF changed during import. Try again.")
+                return
+        else:
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".pdf-") as tmp:
+                tmp.write(raw)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                os.link(tmp.name, source)
+        try:
+            txfmt.write_text_atomic(target, md, mode=0o600)
+        except OSError:
+            if not existing:
+                source.unlink()
+            raise
+    request._json({"ok": True, "kind": "transcript", "pdf": True, "ocrPages": ocr_pages,
+                   "name": target.relative_to(request.project.md_dir).as_posix()})
+
+
+def get_pdf(request: Handler, params):
+    name = params.get("name", [""])[0]
+    target = request.project.md_dir / name
+    source = target.with_suffix(".pdf") if name.endswith(".md") else None
+    if not source or not target.is_file() or not source.is_file():
+        request._status(404)
+        return
+    with source.open("rb") as fh:
+        request.send_response(200)
+        request.send_header("Content-Type", "application/pdf")
+        request.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(source.name))
+        request.send_header("Cache-Control", "no-store")
+        request.send_header("Content-Length", str(os.fstat(fh.fileno()).st_size))
+        request.end_headers()
+        shutil.copyfileobj(fh, request.wfile)
 
 
 def _upload_audio(request: Handler, name):
@@ -346,7 +438,7 @@ def _job_view(job):
 
 def _recordings(request: Handler):
     transcriber = request.app.transcriber
-    playback = {playback_name(p) for p in request.project.md_dir.glob("*.tx.json")}
+    playback = {playback_name(p) for p in request.project.documents(".tx.json")}
     jobs = transcriber.jobs_for(request.project.md_dir) if transcriber else {}
     recordings = []
     try:

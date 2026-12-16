@@ -258,6 +258,33 @@ class E2E(unittest.TestCase):
         self.assertIn("simulator", b.js("document.querySelector('#text-display .coded').textContent"))
         self.assertTrue(b.js("location.search.includes('file=alpha.md')"))
 
+    @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
+    def test_nested_pdf(self):
+        from test_documents import sample_pdf
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        (project.md_dir / "existing.pdf").write_bytes(sample_pdf())
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("!!document.querySelector('.import-pdf')")
+        b.js("document.querySelector('.import-pdf').click()")
+        b.wait_for("location.search.includes('file=existing.md')")
+        b.js("document.getElementById('upload-folder').value = 'Visits/Week 1'")
+        pdf = support.temp_dir(self) / "alpha.pdf"
+        pdf.write_bytes(sample_pdf())
+        doc = b.call("DOM.getDocument")["root"]["nodeId"]
+        node = b.call("DOM.querySelector", nodeId=doc, selector="#upload-input")["nodeId"]
+        b.call("DOM.setFileInputFiles", nodeId=node, files=[str(pdf)])
+        b.wait_for("new URL(location.href).searchParams.get('file') === 'Visits/Week 1/alpha.md'")
+        self.assertEqual(b.js("document.querySelector('details details .active a').download"), "alpha.pdf")
+        b.js("document.querySelector('#file-list summary').click()")
+        b.js("document.querySelector('#file-list > .file-item').click()")
+        b.wait_for("document.querySelector('#text-display .coded') !== null")
+        self.assertFalse(b.js("document.querySelector('#file-list details').open"))
+        b.js("document.querySelector('#file-list summary').click()")
+        b.js("document.querySelector('#file-list details .file-item').click()")
+        b.wait_for("document.getElementById('text-display').textContent.includes('Digital interview')")
+
     def test_markdown_transcript_coding(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))

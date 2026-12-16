@@ -4,14 +4,15 @@
 // audio files can take minutes.
 import {apiUrl, toSignIn} from './api.js';
 
-function send(file, onProgress) {
+function send(file, name, onProgress) {
   return new Promise(resolve => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', apiUrl(`/api/upload?file=${encodeURIComponent(file.name)}`));
+    xhr.open('POST', apiUrl(`/api/upload?file=${encodeURIComponent(name)}`));
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.upload.onprogress = event => {
       if (event.lengthComputable) onProgress(event.loaded / event.total);
     };
+    xhr.upload.onload = () => onProgress(1);
     xhr.onload = () => {
       let body = {};
       try { body = JSON.parse(xhr.responseText); } catch { /* empty or not JSON */ }
@@ -39,6 +40,7 @@ export function initUpload({onUploaded}) {
     const files = [...input.files];
     input.value = '';
     if (!files.length) return;
+    const folder = document.getElementById('upload-folder').value.trim().replace(/\/$/, '');
     button.disabled = true;
     const problems = [];
     const added = [];
@@ -46,7 +48,10 @@ export function initUpload({onUploaded}) {
       for (const [index, file] of files.entries()) {
         const counter = files.length > 1 ? ` (${index + 1} of ${files.length})` : '';
         show(`Uploading ${file.name}${counter}…`);
-        const {status: code, body} = await send(file, fraction => {
+        const documentFile = /\.(pdf|md|txt|tx\.json)$/i.test(file.name);
+        const name = folder && documentFile ? `${folder}/${file.name}` : file.name;
+        const {status: code, body} = await send(file, name, fraction => {
+          if (fraction === 1 && /\.pdf$/i.test(file.name)) show(`Extracting text from ${file.name}${counter}…`);
           if (fraction < 1) show(`Uploading ${file.name}${counter}… ${Math.round(fraction * 100)}%`);
         });
         if (code === 401) {
@@ -60,7 +65,8 @@ export function initUpload({onUploaded}) {
     } finally {
       button.disabled = false;
     }
-    const confirmation = added.length ? `Added ${added.map(item => item.name).join(', ')}.` : '';
+    const confirmation = added.length ? `Added ${added.map(item => item.ocrPages?.length
+      ? `${item.name} (OCR on ${item.ocrPages.length} pages)` : item.name).join(', ')}.` : '';
     show([confirmation, ...problems].filter(Boolean).join(' '), problems.length > 0);
     if (added.length) await onUploaded(added);
   });

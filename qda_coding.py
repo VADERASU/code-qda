@@ -277,9 +277,7 @@ def _annot_path(md_path):
 def list_files(request: Handler, params):
     code_ids = sanitize_code_tree(_load_shared_tree(request.project)).keys()
     files = []
-    for f in sorted(request.project.md_dir.glob("*.md")):
-        if f.name.startswith("."):
-            continue
+    for f in request.project.documents(".md"):
         tx_path = f.with_suffix(".tx.json")
         tx = None
         available = False
@@ -295,13 +293,18 @@ def list_files(request: Handler, params):
             length = 0
         annotations = _read_annotations(_annot_path(f))
         files.append({
-            "name": f.name,
+            "name": f.relative_to(request.project.md_dir).as_posix(),
+            **({"pdf": True} if f.with_suffix(".pdf").is_file() else {}),
             "tx": tx_path.exists(),
             "audioAvailable": available,
             "coding": coding_progress(annotations, length, code_ids),
             "lastChange": last_change(annotations, tx),
         })
-    request._json(files)
+    for source in request.project.documents(".pdf"):
+        if not source.with_suffix(".md").exists():
+            files.append({"name": source.relative_to(request.project.md_dir).as_posix(),
+                          "needsImport": True})
+    request._json(sorted(files, key=lambda f: f["name"]))
 
 
 def get_file(request: Handler, params):
@@ -350,7 +353,7 @@ def get_codes(request: Handler, params):
 
 def _annotations(project, code_ids):
     """Yield matching annotations in file order, skipping malformed entries."""
-    for path in sorted(project.md_dir.glob("*.annot.json")):
+    for path in sorted(project.documents(".annot.json")):
         for ann in _read_annotations(path):
             code_id = ann.get("codeId") if isinstance(ann, dict) else None
             if isinstance(code_id, str) and code_id in code_ids:
@@ -455,7 +458,7 @@ def save_codes(request: Handler, params):
 def _migrate_to_shared_codes(project: Project):
     """One-time migration: merge codeTrees from all *.annot.json → codes.json."""
     all_nodes = {}
-    for af in sorted(project.md_dir.glob("*.annot.json")):
+    for af in sorted(project.documents(".annot.json")):
         try:
             raw = json.loads(af.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -485,7 +488,7 @@ def get_instances(request: Handler, params):
     file_contents = {}
     instances = []
     for af, ann in _annotations(request.project, target_ids):
-        file_name = af.name.removesuffix(".annot.json") + ".md"
+        file_name = af.relative_to(request.project.md_dir).as_posix().removesuffix(".annot.json") + ".md"
         if file_name not in file_contents:
             md_path = request.project.md_dir / file_name
             try:
@@ -578,7 +581,7 @@ def delete_code_node(request: Handler, params):
 
     to_delete = _subtree_ids(nodes, code_id)
     for af, _ in _annotations(request.project, to_delete):
-        stem = af.name.removesuffix(".annot.json")
+        stem = af.relative_to(request.project.md_dir).as_posix().removesuffix(".annot.json")
         request._json({"ok": False, "error": f"still used in {stem}.md"})
         return
     new_tree = [

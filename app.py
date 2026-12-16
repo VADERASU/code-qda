@@ -87,11 +87,13 @@ PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
 
 def transcript_name(project, name):
     """Resolve old transcript links without creating separate coding files."""
+    if project.document_path(name) is None:
+        return None
     for suffix in (".md", ".tx.json"):
         legacy = ".16k" + suffix
         if name.endswith(legacy) and not (project.md_dir / name).exists():
             canonical = name[:-len(legacy)] + suffix
-            if (project.md_dir / canonical).exists():
+            if project.document_path(canonical) and (project.md_dir / canonical).exists():
                 return canonical
     return name
 
@@ -116,6 +118,8 @@ class App:
 # (method, path under the project) -> (handler, writes?)
 PROJECT_ROUTES = {
     ("GET", "/api/files"): (qda_coding.list_files, False),
+    ("POST", "/api/import-pdf"): (qda_media.import_pdf, "self-locking"),
+    ("GET", "/api/pdf"): (qda_media.get_pdf, False),
     ("GET", "/api/file"): (qda_coding.get_file, False),
     ("GET", "/api/codes"): (qda_coding.get_codes, False),
     ("GET", "/api/codes-overview"): (qda_coding.get_codes_overview, False),
@@ -483,11 +487,15 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
         handler, writes = route
         self._project = project
         if "name" in params:
-            name = safe_name(params["name"][0])
+            name = params["name"][0]
+            if path == "/api/audio":
+                name = safe_name(name)
+            else:
+                name = transcript_name(project, name)
             if name is None:
                 self._status(404)
                 return
-            params["name"] = [transcript_name(project, name)]
+            params["name"] = [name]
         if not writes:
             handler(self, params)
             return
@@ -502,8 +510,11 @@ class Handler(HostedMixin, http.server.BaseHTTPRequestHandler):
         if body is None:
             return
         self._body = body
-        with project.lock:
+        if writes == "self-locking":  # Keep OCR outside the project lock.
             handler(self, params)
+        else:
+            with project.lock:
+                handler(self, params)
         self._audit_write(path, params)
 
     def _serve_index(self):

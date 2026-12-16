@@ -1,0 +1,161 @@
+"""Project-relative document identities and real PDF import using synthetic pages."""
+import json
+import os
+import shutil
+import subprocess
+import unittest
+from unittest.mock import patch
+from urllib.parse import quote
+
+from support import Client, fixture_project, local_server, temp_dir
+from test_upload import upload
+import qda_pdf
+
+
+def sample_pdf(scan=None):
+    """Minimal PDF with a text page and optionally a raster-only second page."""
+    def stream(data, properties=b""):
+        return (b"<< /Length %d " % len(data) + properties + b">>\nstream\n"
+                + data + b"\nendstream")
+
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        stream(b"BT /F1 24 Tf 50 150 Td (Digital interview) Tj ET"),
+    ]
+    if scan is not None:
+        objects[1] = b"<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>"
+        objects.extend([
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 300] "
+            b"/Resources << /XObject << /Img 7 0 R >> >> /Contents 8 0 R >>",
+            stream(scan, b"/Type /XObject /Subtype /Image /Width 600 /Height 300 "
+                         b"/ColorSpace /DeviceGray /BitsPerComponent 8 "),
+            stream(b"q 600 0 0 300 0 0 cm /Img Do Q"),
+        ])
+    data = b"%PDF-1.4\n"
+    offsets = []
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += b"%d 0 obj\n" % index + obj + b"\nendobj\n"
+    start = len(data)
+    data += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        data += b"%010d 00000 n \n" % offset
+    return data + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1, start)
+
+
+class Documents(unittest.TestCase):
+    def setUp(self):
+        self.project = fixture_project(temp_dir(self))
+        self.root = self.project.md_dir
+        self.client = Client(local_server(self, self.project))
+
+    def test_nested_coding(self):
+        name = "Visits/May & June/alpha.md"
+        response = upload(self.client, name, b"Field notes", "")
+        self.assertEqual(response.json()["name"], name)
+        self.assertEqual(upload(self.client, name, b"New", "").status, 409)
+        self.assertEqual({f["name"] for f in self.client.get("/api/files").json()},
+                         {name, "alpha.md"})
+        url = "/api/codes?name=" + quote(name, safe="")
+        self.assertEqual(self.client.get(url + "&text=1").json()["content"], "Field notes")
+        annotation = dict(id="new", codeId="code-root1", start=0, end=5, text="Field")
+        self.assertEqual(self.client.post(url, {"annotations": [annotation]}).status, 200)
+        self.assertTrue((self.root / name).with_suffix(".annot.json").exists())
+        results = self.client.get("/api/instances?codeId=code-root1").json()
+        self.assertEqual({r["file"] for r in results}, {name, "alpha.md"})
+        self.assertEqual(next(r["context"] for r in results if r["file"] == name), "Field notes")
+        self.assertEqual(self.client.get("/api/codes-overview").json()["codes"][0]["count"], 2)
+
+    def test_project_boundary(self):
+        (self.root / "link").symlink_to(self.project.audio_dir)
+        (self.root / "bad.md").write_text("text")
+        (self.root / "bad.annot.json").symlink_to(self.root / "alpha.annot.json")
+        for name in ("../alpha.md", "/alpha.md", "a//alpha.md", "a/./alpha.md",
+                     ".git/alpha.md", "codes.json/file.md", "new.annot.json/file.md", "a\\alpha.md", "link/alpha.md", "bad.md"):
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get("/api/file?name=" + quote(name)).status, 404)
+                self.assertEqual(upload(self.client, name, b"Test", "").status, 400)
+        self.assertEqual([f["name"] for f in self.client.get("/api/files").json()], ["alpha.md"])
+        local = type(self.project)("demo", "Demo", self.root, self.root / "audio")
+        local.audio_dir.mkdir()
+        (local.audio_dir / "secret.md").write_text("private")
+        self.assertIsNone(local.document_path("audio/secret.md"))
+        self.assertNotIn(local.audio_dir / "secret.md", local.documents(".md"))
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
+    def test_pdf_round_trip(self):
+        data = sample_pdf()
+        result = upload(self.client, "Notes/sample.PDF", data, "")
+        self.assertEqual(result.status, 200, result.body)
+        self.assertEqual(result.json()["ocrPages"], [])
+        self.assertEqual(result.json()["name"], "Notes/sample.md")
+        content = self.client.get("/api/file?name=Notes/sample.md").json()["content"]
+        self.assertIn("## Page 1\n\nDigital interview", content)
+        self.assertTrue(next(f["pdf"] for f in self.client.get("/api/files").json()
+                             if f["name"] == "Notes/sample.md"))
+        source = self.client.get("/api/pdf?name=Notes/sample.md")
+        self.assertEqual(source.body, data)
+        self.assertEqual(source.header("Cache-Control"), "no-store")
+        self.assertEqual(upload(self.client, "Notes/sample.txt", b"x", "").status, 409)
+        self.assertEqual(upload(self.client, "broken.pdf", b"%PDF-1.5 junk", "").status, 400)
+        self.assertFalse((self.root / "broken.pdf").exists())
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
+    def test_existing_pdf_requires_explicit_import(self):
+        (self.root / "paper.pdf").write_bytes(sample_pdf())
+        listing = self.client.get("/api/files").json()
+        self.assertIn({"name": "paper.pdf", "needsImport": True}, listing)
+        self.assertFalse((self.root / "paper.md").exists())
+        url = "/api/import-pdf?name=paper.pdf"
+        self.assertEqual(self.client.post(url, {}).status, 200)
+        self.assertEqual(self.client.post(url, {}).status, 409)
+        self.assertIn("Digital interview", (self.root / "paper.md").read_text())
+
+    def test_missing_dependency(self):
+        with patch("qda_pdf.shutil.which", return_value=None):
+            response = upload(self.client, "missing.pdf", sample_pdf(), "")
+        self.assertEqual(response.status, 503)
+        self.assertIn("Poppler", response.json()["error"])
+        self.assertFalse((self.root / "missing.md").exists())
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdfseparate"), "Poppler unavailable")
+    def test_scanned_page_import(self):
+        def recognize(directory, deadline, inputs):
+            self.assertEqual(inputs, {"page-2.pdf": 2})
+            self.assertTrue((directory / "page-2.pdf").read_bytes().startswith(b"%PDF"))
+            results = directory / "workspace" / "results"
+            results.mkdir(parents=True)
+            record = {"text": "Scan text", "metadata": {"Source-File": "page-2.pdf"}}
+            (results / "output_test.jsonl").write_text(json.dumps(record))
+
+        raw = sample_pdf(bytes(600 * 300))
+        with patch("qda_pdf._run_olmocr", side_effect=recognize) as runner:
+            text, pages = qda_pdf.extract(raw)
+        runner.assert_called_once()
+        self.assertEqual(pages, [2])
+        self.assertEqual(text, "## Page 1\n\nDigital interview\n\n## Page 2\n\nScan text\n\n")
+        with patch("qda_pdf._run_olmocr"):
+            response = upload(self.client, "incomplete.pdf", raw, "")
+        self.assertEqual(response.status, 400)
+        self.assertIn("olmOCR", response.json()["error"])
+        self.assertFalse((self.root / "incomplete.md").exists())
+
+    @unittest.skipUnless(os.environ.get("QDA_TEST_OLMOCR") == "1", "opt-in GPU test")
+    @unittest.skipUnless(all(shutil.which(t) for t in ("pdftotext", "pdftoppm", "pdfseparate", "olmocr")),
+                         "PDF or OCR tools unavailable")
+    def test_mixed_pdf(self):
+        # Rasterize a different text page to create a real scan without a
+        # fixture file or an imaging library.
+        raster = subprocess.check_output(
+            ["pdftoppm", "-gray", "-singlefile", "-r", "72", "-"],
+            input=sample_pdf().replace(b"Digital interview", b"Scanned interview"))
+        scan = raster.split(b"\n", 3)[3]
+        text, pages = qda_pdf.extract(sample_pdf(scan))
+        self.assertEqual(pages, [2])
+        self.assertIn("Digital interview", text)
+        self.assertIn("## Page 2\n\nScanned interview", text)

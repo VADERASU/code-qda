@@ -265,8 +265,17 @@ app renders its `.md`), an optional `.annot.json` of codings beside it, and
 ## Uploading transcripts and audio
 
 Every project, sandbox included, has **Upload** at the top of its Files list.
+Members can enter a document folder path before uploading. Verify that
+all visible subfolders of a registered data directory are appropriate for
+every project member. The app skips hidden directories, symlinks and the
+configured audio directory when listing documents.
+
 Any member can add:
 
+- **PDFs** up to 32 MB and 300 pages. Install Poppler and olmOCR on the
+  server for [text extraction and OCR](../README.md#folders-and-pdfs).
+  Both the original and the extracted text are project data. Include both
+  in backups. The server uses a private temporary directory during import.
 - **Transcripts:** `.txt` or `.md` (stored as `.md`), or a `.tx.json` from
   the transcription pipeline, which the app renders to `.md`. The limit is
   32 MB per file.
@@ -279,7 +288,7 @@ Any member can add:
 An upload never replaces a file. If a transcript or audio file with that name
 exists, the app refuses and says so. Rename the file and upload it again.
 Uploads go to the project's own folders on this machine and are written
-readable only by you, the account running the app. An upload is refused if it
+readable only by you, the account running the app. An audio upload is refused if it
 would leave less than 2 GB free on that disk. Each upload is a `write` in the
 audit log.
 
