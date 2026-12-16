@@ -9,6 +9,8 @@ from unittest import mock
 from support import (ORIGIN, Client, appmod, fixture_project, hosted_client, hosted_setup,
                      local_server, make_tx, signed_in, temp_dir, txfmt)
 
+import qda_media
+
 BOB = "bob@example.edu"
 OGG = b"OggS" + os.urandom(5000)
 RAW = {"Content-Type": "application/octet-stream"}
@@ -116,14 +118,14 @@ class Transcripts(unittest.TestCase):
         up = "/p/beta/api/upload?file="
         self.assertEqual(self.headers_only(up + "big.opus", appmod.MAX_UPLOAD + 1),
                          413)
-        self.assertEqual(self.headers_only(up + "long.txt", appmod.MAX_TRANSCRIPT_UPLOAD + 1),
+        self.assertEqual(self.headers_only(up + "long.txt", qda_media.MAX_TRANSCRIPT_UPLOAD + 1),
                          413)
         self.assertEqual(self.headers_only(up + "big.opus", appmod.MAX_UPLOAD, cookie=False),
                          401)
         # Every other write keeps the small JSON limit.
         self.assertEqual(self.headers_only("/p/beta/api/save-codes", appmod.MAX_BODY + 1),
                          413)
-        with mock.patch.object(appmod, "MAX_TRANSCRIPT_UPLOAD", 100):
+        with mock.patch.object(qda_media, "MAX_TRANSCRIPT_UPLOAD", 100):
             self.assertEqual(upload(self.bob, "long.txt", b"x" * 101).status, 413)
         self.assertFalse((self.md / "long.md").exists())
 
@@ -175,8 +177,8 @@ class Audio(unittest.TestCase):
 
     def test_disk_space(self):
         usage = namedtuple("usage", "total used free")
-        with mock.patch.object(appmod.shutil, "disk_usage",
-                               return_value=usage(10, 9, appmod.DISK_RESERVE + 100)):
+        with mock.patch.object(qda_media.shutil, "disk_usage",
+                               return_value=usage(10, 9, qda_media.DISK_RESERVE + 100)):
             resp = upload(self.bob, "visit.opus", OGG)
         self.assertEqual(resp.status, 507)
         self.assertEqual(list(self.audio.glob("visit*")), [])

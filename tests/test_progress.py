@@ -2,8 +2,9 @@
 import json
 import unittest
 
-from support import (Client, appmod, fixture_project, local_server, signed_in, temp_dir,
+from support import (Client, fixture_project, local_server, signed_in, temp_dir,
                      hosted_setup, txfmt)
+from qda_coding import parse_stamp
 
 
 class Stamps(unittest.TestCase):
@@ -33,7 +34,7 @@ class Stamps(unittest.TestCase):
         self.assertNotIn("ts", stored["ann-1"], "an old coding is not dated to its next save")
         self.assertNotIn("by", stored["ann-2"], "local mode has no accounts to name")
         self.assertNotEqual(stored["ann-2"]["ts"], forged["ts"])
-        self.assertIsNotNone(appmod.parse_stamp(stored["ann-2"]["ts"]))
+        self.assertIsNotNone(parse_stamp(stored["ann-2"]["ts"]))
 
     def test_stamp_survives_resize_and_cannot_be_rewritten(self):
         data = self.load()

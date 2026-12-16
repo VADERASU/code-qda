@@ -36,6 +36,8 @@ from qda_store import STATE_DIR_MODE, STATE_FILE_MODE, StateDirError, ensure_pri
 
 ROOT = Path(__file__).resolve().parent
 STARTER_DIR = ROOT / "starter"
+ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+MAX_TEXT_LENGTH = 1_000_000
 SLUG_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")
 SANDBOX = "sandbox"
 RESERVED_SLUGS = frozenset({SANDBOX})
@@ -45,6 +47,17 @@ EMPTY = {"version": 1, "projects": {}}
 
 _locks = {}
 _locks_guard = threading.Lock()
+
+
+def safe_name(name):
+    """A bare file name from a request, or None. Never a path."""
+    if not isinstance(name, str):
+        return None
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    if (not base or base.startswith(".") or len(base) > 255
+            or any(ord(c) < 32 for c in base)):
+        return None
+    return base
 
 
 def lock_for(md_dir):

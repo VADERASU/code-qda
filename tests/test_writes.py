@@ -193,6 +193,21 @@ class Saves(unittest.TestCase):
         self.assertTrue({f"c-{i}" for i in range(20)} <= ids)
         self.assertEqual(self.client.post("/api/add-code", {"id": "c-1", "name": "Dup"}).status, 409)
 
+    def test_descendant_annotations_count_and_protect_their_parent(self):
+        child = {"id": "child", "name": "Simulators", "parentId": "code-root1"}
+        self.assertTrue(self.client.post("/api/add-code", child).json()["ok"])
+        ann = dict(self.load()["annotations"][0], codeId="child")
+        (self.md / "alpha.annot.json").write_text(json.dumps([None, {"codeId": []}, ann]))
+
+        overview = self.client.get("/api/codes-overview").json()
+        self.assertEqual(overview["codes"], [{"id": "child", "count": 1}])
+        instances = self.client.get("/api/instances?codeId=code-root1").json()
+        self.assertEqual([(i["file"], i["annotId"]) for i in instances],
+                         [("alpha.md", ann["id"])])
+        self.assertFalse(self.client.post("/api/delete-code?id=code-root1").json()["ok"])
+        self.assertEqual(self.client.post("/api/prune-codes").json()["pruned"], 0)
+        self.assertEqual({n["id"] for n in self.codes()}, {"code-root1", "child"})
+
     def test_delete_and_prune_still_work(self):
         self.client.post("/api/add-code", {"id": "unused-1", "name": "Unused", "parentId": None})
         resp = self.client.post("/api/delete-code?id=code-root1")
