@@ -40,7 +40,9 @@ If a PDF already contains garbled text, choose **Clean OCR** beside
 **Reading**. This runs olmOCR on every page, including pages with an existing
 text layer. Review the editable result and choose **Save changes** or
 **Cancel**. Saving replaces the coding text, including previous manual
-corrections. The original PDF stays intact.
+corrections. The original PDF stays intact. Saving the OCR review creates
+a matching `.ocr.json` file and hides **Clean OCR** for that document.
+**Edit** remains available for further corrections.
 
 Use **Edit** to correct the current Markdown directly. Both actions require
 a connection to the server. Codes follow unchanged passages when the app
@@ -60,9 +62,11 @@ can take a minute. The server handles one OCR job at a time.
 To exercise the GPU with a synthetic mixed PDF, run
 `QDA_TEST_OLMOCR=1 python3 -m unittest discover -s tests -p test_documents.py`.
 
-PDFs are limited to 32 MB, 300 pages, one million extracted characters
-including headings, and five minutes of processing. Split larger documents
-before importing. Other file types work without the PDF tools.
+PDFs are limited to 32 MB, 300 pages, and one million extracted characters
+including headings. Split larger documents before importing. OCR can run
+for as long as it reports progress. The server stops the job after five
+minutes without a model-ready signal, advancing page counts, or a completed
+batch. Other file types work without the PDF tools.
 
 ## Coding transcripts
 

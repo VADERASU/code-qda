@@ -249,7 +249,7 @@ function displayFiles() {
   verifyButton.hidden = !transcriptFiles.has(state.currentFile);
   const documentFile = listedFiles.find(file => file.name === state.currentFile);
   editText.hidden = !documentFile || documentFile.tx || disconnected;
-  cleanOcr.hidden = editText.hidden || !documentFile?.pdf;
+  cleanOcr.hidden = editText.hidden || !documentFile?.pdf || Boolean(documentFile.ocrCleaned);
 }
 
 async function projectFiles() {

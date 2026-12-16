@@ -297,11 +297,20 @@ def edit_text(request: Handler, params):
         request._json({"error": "A coded passage changed or cannot be located uniquely. "
                                 "Keep its original wording or review its codes before editing."}, status=409)
         return
+    ocr = data.get("ocr") is True
+    marker = target.with_suffix(".ocr.json")
+    if ocr and (not target.with_suffix(".pdf").is_file() or marker.exists()):
+        request._json({"error": "OCR cleanup is no longer available. Reload the document."}, status=409)
+        return
     txfmt.write_text_atomic(target, text)
-    if moved:
-        try:
+    try:
+        if ocr:
+            write_json(marker, {"engine": "olmocr", "reviewed": True})
+        if moved:
             write_json(af, annotations)
-        except OSError:
-            txfmt.write_text_atomic(target, old)
-            raise
+    except OSError:
+        txfmt.write_text_atomic(target, old)
+        if ocr:
+            marker.unlink(missing_ok=True)
+        raise
     request._json({"ok": True, "moved": moved})

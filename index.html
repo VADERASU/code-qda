@@ -131,6 +131,10 @@
     <h2 id="editor-title"></h2>
     <p id="editor-file"></p>
     <p id="editor-message" role="status"></p>
+    <div id="ocr-progress" hidden>
+      <progress aria-label="Waiting for olmOCR"></progress>
+      <span role="timer">Elapsed <span id="ocr-elapsed"></span></span>
+    </div>
     <textarea aria-label="Document Markdown" spellcheck="true" hidden></textarea>
     <footer>
       <button type="button" id="editor-cancel">Cancel</button>

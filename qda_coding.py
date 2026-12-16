@@ -295,6 +295,7 @@ def list_files(request: Handler, params):
         files.append({
             "name": f.relative_to(request.project.md_dir).as_posix(),
             **({"pdf": True} if f.with_suffix(".pdf").is_file() else {}),
+            **({"ocrCleaned": True} if f.with_suffix(".ocr.json").is_file() else {}),
             "tx": tx_path.exists(),
             "audioAvailable": available,
             "coding": coding_progress(annotations, length, code_ids),

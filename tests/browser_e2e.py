@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -337,14 +338,31 @@ class E2E(unittest.TestCase):
         b.js("document.getElementById('editor-save').click()")
         b.wait_for("document.getElementById('text-display').textContent.includes('New text') && !document.querySelector('dialog').open")
         self.assertEqual((root / "notes.md").read_text(), "New text")
-        with mock.patch("qda_pdf.extract", return_value=("## Page 1\n\nClean text", [1])) as extract:
+
+        ready = threading.Event()
+
+        def slow_preview(*args, **kwargs):
+            ready.wait(10)
+            return "## Page 1\n\nClean text", [1]
+
+        progress = "document.getElementById('ocr-progress')"
+        with mock.patch("qda_pdf.extract", side_effect=slow_preview) as extract:
             for action in ("cancel", "save"):
+                ready.clear()
+                self.assertFalse(b.js("document.getElementById('clean-ocr-btn').hidden"))
                 b.js("document.getElementById('clean-ocr-btn').click()")
+                b.wait_for(f"!{progress}.hidden && document.getElementById('ocr-elapsed').textContent !== '0:00'")
+                ready.set()
                 b.wait_for(f"{field}.value.includes('Clean text')")
+                self.assertTrue(b.js(f"{progress}.hidden"))
                 self.assertEqual((root / "notes.md").read_text(), "New text")
                 b.js(f"document.getElementById('editor-{action}').click()")
                 b.wait_for("!document.getElementById('text-editor').open")
             extract.assert_called_with(b"%PDF-original", force_ocr=True)
+        self.assertTrue(b.js("document.getElementById('clean-ocr-btn').hidden"))
+        b.go(f"{origin}/p/alpha/?file=notes.md")
+        b.wait_for("document.getElementById('edit-text-btn')?.hidden === false")
+        self.assertTrue(b.js("document.getElementById('clean-ocr-btn').hidden"))
         self.assertIn("Clean text", (root / "notes.md").read_text())
         self.assertEqual((root / "notes.pdf").read_bytes(), b"%PDF-original")
         self.assertIn("Clean text", b.js("""import('/static/offline-store.js')

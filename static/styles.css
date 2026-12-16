@@ -1414,6 +1414,20 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 #editor-message { line-height: 1.5; }
 #editor-message.error { color: #b3261e; }
 #main[data-reading-theme="dark"] #editor-message.error { color: #ffaba5; }
+#ocr-progress:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--reading-muted);
+}
+#ocr-progress progress {
+  flex: 1;
+  min-width: 0;
+  height: 10px;
+  accent-color: var(--reading-outline);
+}
 #text-editor textarea {
   height: 58dvh;
   min-height: 90px;

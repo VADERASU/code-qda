@@ -10,6 +10,8 @@ export function initTextEditor(edit, clean, {snapshot, saved}) {
   const field = dialog.querySelector('textarea');
   const cancel = document.getElementById('editor-cancel');
   const save = document.getElementById('editor-save');
+  const progress = document.getElementById('ocr-progress');
+  const elapsed = document.getElementById('ocr-elapsed');
   let draft;
   let saving = false;
 
@@ -18,9 +20,9 @@ export function initTextEditor(edit, clean, {snapshot, saved}) {
     message.classList.toggle('error', error);
   }
 
-  async function post(action, name, data) {
+  async function post(action, name, data, signal) {
     const response = await fetch(apiUrl(`/api/${action}?name=${encodeURIComponent(name)}`), {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data), signal
     });
     const result = await response.json().catch(() => null);
     if (response.status === 401) throw new Error('Sign in again in another tab, then retry.');
@@ -28,12 +30,32 @@ export function initTextEditor(edit, clean, {snapshot, saved}) {
     return result;
   }
 
+  async function runOcr(session) {
+    const start = performance.now();
+    const controller = new AbortController();
+    session.controller = controller;
+    function tick() {
+      const seconds = Math.floor((performance.now() - start) / 1000);
+      elapsed.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    }
+    tick();
+    progress.hidden = false;
+    show('Running olmOCR on all pages. The job stops after 5 minutes without reported progress. Your saved text and PDF are unchanged.');
+    const timer = setInterval(tick, 1000);
+    try {
+      return await post('clean-ocr', session.name, {}, controller.signal);
+    } finally {
+      clearInterval(timer);
+      if (draft === session) progress.hidden = true;
+    }
+  }
+
   function updateSave() {
-    save.disabled = saving || !draft || !field.value.trim() || field.value === draft.content;
+    save.disabled = saving || !draft || !field.value.trim() || (!draft.ocr && field.value === draft.content);
   }
 
   async function open(ocr) {
-    const session = {};
+    const session = {ocr};
     draft = session;
     title.textContent = ocr ? 'Clean OCR' : 'Edit text';
     file.textContent = '';
@@ -49,8 +71,7 @@ export function initTextEditor(edit, clean, {snapshot, saved}) {
       file.textContent = current.name;
       let content = current.content;
       if (ocr) {
-        show('Running olmOCR on all pages. This may take several minutes. Your saved text and PDF are unchanged.');
-        const result = await post('clean-ocr', current.name, {});
+        const result = await runOcr(session);
         if (draft !== session) return;
         content = result.content;
         title.textContent = 'Review OCR';
@@ -75,6 +96,8 @@ export function initTextEditor(edit, clean, {snapshot, saved}) {
   cancel.onclick = () => dialog.close();
   dialog.oncancel = event => { if (saving) event.preventDefault(); };
   dialog.onclose = () => {
+    draft?.controller?.abort();
+    progress.hidden = true;
     draft = null;
     field.value = '';
   };
@@ -85,7 +108,7 @@ export function initTextEditor(edit, clean, {snapshot, saved}) {
     show('Saving changes…');
     let committed = false;
     try {
-      const result = await post('edit-text', name, {rev, textRev, content: field.value});
+      const result = await post('edit-text', name, {rev, textRev, ocr: draft.ocr, content: field.value});
       committed = true;
       await saved(name, result.moved, field.selectionStart);
       dialog.close();

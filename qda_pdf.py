@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import selectors
 import signal
 import socket
 import shutil
@@ -15,6 +16,7 @@ from pathlib import Path
 from qda_projects import MAX_TEXT_LENGTH
 
 MAX_PAGES = 300
+OCR_IDLE_SECONDS = 300
 _imports = threading.BoundedSemaphore(2)
 _gpu = threading.Lock()
 
@@ -25,7 +27,7 @@ class PDFError(ValueError):
         self.status = status
 
 
-def _run(directory, deadline, tool, *args):
+def _run(directory, tool, *args):
     executable = shutil.which(tool)
     if not executable:
         raise PDFError(f"PDF import needs Poppler ({tool}) on the server.", 503)
@@ -35,7 +37,7 @@ def _run(directory, deadline, tool, *args):
     if limit:
         command = [limit, "--as=1073741824", "--fsize=33554432", "--", *command]
     try:
-        subprocess.run(command, cwd=directory, check=True, timeout=min(60, deadline - time.monotonic()),
+        subprocess.run(command, cwd=directory, check=True, timeout=60,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        env=dict(os.environ, OMP_THREAD_LIMIT="1"))
     except subprocess.TimeoutExpired as exc:
@@ -44,7 +46,58 @@ def _run(directory, deadline, tool, *args):
         raise PDFError("Cannot read this PDF. Check for damage or password protection.") from exc
 
 
-def _run_olmocr(directory, deadline, inputs):
+class _Progress:
+    """Read olmOCR's single-worker status tables. Ignore repeated snapshots."""
+
+    def __init__(self):
+        self.ready = False
+        self.columns = []
+        self.counts = {}
+
+    def advanced(self, line):
+        if not self.ready and b"vllm server is ready." in line:
+            self.ready = True
+            return True
+        if b"Finished TaskGroup for worker on " in line:
+            self.counts.clear()
+            return True
+        cells = [cell.strip() for cell in line.split(b"|")]
+        if cells[0] == b"Worker ID":
+            self.columns = cells[1:]
+        elif cells[0] == b"0" and len(cells) == len(self.columns) + 1:
+            changed = False
+            for key, value in zip(self.columns, cells[1:]):
+                if (key in (b"started", b"finished") and value.isdigit() and len(value) <= 10
+                        and int(value) > self.counts.get(key, 0)):
+                    self.counts[key] = int(value)
+                    changed = True
+            return changed
+        return False
+
+
+def _wait_for_ocr(process, idle_seconds):
+    # Read bounded chunks so a partial log line cannot block the watchdog.
+    progress = _Progress()
+    deadline = time.monotonic() + idle_seconds
+    pending = b""
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stderr, selectors.EVENT_READ)
+        while process.poll() is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining):
+                raise subprocess.TimeoutExpired(process.args, idle_seconds)
+            chunk = os.read(process.stderr.fileno(), 65536)
+            if not chunk:
+                return process.wait(timeout=deadline - time.monotonic())
+            lines = (pending + chunk).split(b"\n")
+            pending = lines.pop()[-4096:]
+            for line in lines:
+                if progress.advanced(line):
+                    deadline = time.monotonic() + idle_seconds
+    return process.returncode
+
+
+def _run_olmocr(directory, inputs):
     executable = shutil.which("olmocr")
     if not executable:
         raise PDFError("Scanned pages require olmOCR on the server.", 503)
@@ -63,27 +116,27 @@ def _run_olmocr(directory, deadline, inputs):
         env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
     with subprocess.Popen(command, cwd=directory, env=env, start_new_session=True,
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL) as process:
+                          stderr=subprocess.PIPE) as process:
         try:
-            status = process.wait(timeout=deadline - time.monotonic())
+            status = _wait_for_ocr(process, OCR_IDLE_SECONDS)
         except subprocess.TimeoutExpired as exc:
             # The CLI starts its own vLLM server and GPU workers.
             os.killpg(process.pid, signal.SIGKILL)
-            raise PDFError("olmOCR timed out. Try a shorter document.") from exc
+            raise PDFError("olmOCR reported no progress for 5 minutes. Try again.") from exc
     if status:
         raise PDFError("olmOCR failed. Check the server GPU and cached model.", 503)
 
 
-def _recognize(directory, deadline, numbers):
+def _recognize(directory, numbers):
     if not _gpu.acquire(blocking=False):
         raise PDFError("olmOCR is busy. Try again shortly.", 503)
     try:
         inputs = {}
         for number in numbers:
-            _run(directory, deadline, "pdfseparate", "-f", str(number), "-l", str(number),
+            _run(directory, "pdfseparate", "-f", str(number), "-l", str(number),
                  "source.pdf", "page-%d.pdf")
             inputs[f"page-{number}.pdf"] = number
-        _run_olmocr(directory, deadline, inputs)
+        _run_olmocr(directory, inputs)
     finally:
         _gpu.release()
 
@@ -113,12 +166,12 @@ def _recognize(directory, deadline, numbers):
     return recognized
 
 
-def _whole_pdf(directory, deadline, count):
+def _whole_pdf(directory, count):
     """Run the original PDF as a single job, preserving even blank page spans."""
     if not _gpu.acquire(blocking=False):
         raise PDFError("olmOCR is busy. Try again shortly.", 503)
     try:
-        _run_olmocr(directory, deadline, ["source.pdf"])
+        _run_olmocr(directory, ["source.pdf"])
     finally:
         _gpu.release()
     try:
@@ -163,20 +216,19 @@ def extract(raw, *, force_ocr=False):
 
 
 def _extract(directory, raw, force_ocr):
-    deadline = time.monotonic() + 300
     (directory / "source.pdf").write_bytes(raw)
     # Poppler emits a form feed after each page, including empty ones.
-    _run(directory, deadline, "pdftotext", "-enc", "UTF-8", "-l", str(MAX_PAGES + 1),
+    _run(directory, "pdftotext", "-enc", "UTF-8", "-l", str(MAX_PAGES + 1),
          "source.pdf", "pages.txt")
     pages = _read_text(directory / "pages.txt").removesuffix("\f").split("\f")
     if len(pages) > MAX_PAGES:
         raise PDFError(f"Import up to {MAX_PAGES} pages at a time.", 413)
     ocr_pages = [n for n, page in enumerate(pages, 1) if not page.strip()]
     if force_ocr:
-        pages = _whole_pdf(directory, deadline, len(pages))
+        pages = _whole_pdf(directory, len(pages))
         ocr_pages = list(range(1, len(pages) + 1))
     elif ocr_pages:
-        for number, text in _recognize(directory, deadline, ocr_pages).items():
+        for number, text in _recognize(directory, ocr_pages).items():
             pages[number - 1] = text
     sections = []
     length = 0

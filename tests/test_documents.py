@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 from urllib.parse import quote
@@ -46,6 +47,48 @@ def sample_pdf(scan=None):
         data += b"%010d 00000 n \n" % offset
     return data + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
         len(objects) + 1, start)
+
+
+class OCRWatchdog(unittest.TestCase):
+    def test_worker_counts(self):
+        progress = qda_pdf._Progress()
+        self.assertTrue(progress.advanced(b"INFO - vllm server is ready."))
+        self.assertFalse(progress.advanced(b"INFO - vllm server is ready."))
+        self.assertFalse(progress.advanced(b"Worker ID | finished | started"))
+        self.assertTrue(progress.advanced(b"0         | 1        | 20"))
+        self.assertFalse(progress.advanced(b"0         | 1        | 20"))
+        self.assertTrue(progress.advanced(b"0         | 2        | 20"))
+        self.assertTrue(progress.advanced(b"INFO - Finished TaskGroup for worker on abc"))
+        self.assertTrue(progress.advanced(b"0         | 1        | 20"))
+
+    def test_progress_extends_timeout(self):
+        script = """
+import time, sys
+print('Worker ID | finished', file=sys.stderr)
+for n in range(1, 7):
+    time.sleep(.15)
+    print('0 |', n, file=sys.stderr)
+"""
+        with subprocess.Popen([sys.executable, "-c", script], stderr=subprocess.PIPE) as process:
+            self.assertEqual(qda_pdf._wait_for_ocr(process, .6), 0)
+
+    def test_repeated_logs_and_partial_lines_do_not_extend_timeout(self):
+        script = """
+import time, sys
+for _ in range(50):
+    sys.stderr.write('Worker ID | started\\n0 | 1\\n')
+    sys.stderr.flush()
+    time.sleep(.02)
+sys.stderr.write('incomplete')
+sys.stderr.flush()
+time.sleep(.5)
+"""
+        with subprocess.Popen([sys.executable, "-c", script], stderr=subprocess.PIPE) as process:
+            try:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    qda_pdf._wait_for_ocr(process, .2)
+            finally:
+                process.kill()
 
 
 class Documents(unittest.TestCase):
@@ -125,7 +168,7 @@ class Documents(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdfseparate"), "Poppler unavailable")
     def test_scanned_page_import(self):
-        def recognize(directory, deadline, inputs):
+        def recognize(directory, inputs):
             self.assertEqual(inputs, {"page-2.pdf": 2})
             self.assertTrue((directory / "page-2.pdf").read_bytes().startswith(b"%PDF"))
             results = directory / "workspace" / "results"
@@ -185,7 +228,7 @@ class Documents(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
     def test_force_ocr_reviews_even_embedded_text(self):
-        def recognize(directory, deadline, inputs):
+        def recognize(directory, inputs):
             self.assertEqual(inputs, ["source.pdf"])
             results = directory / "workspace" / "results"
             results.mkdir(parents=True)
