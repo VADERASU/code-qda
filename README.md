@@ -223,8 +223,11 @@ Coding changes save automatically. The status below **Search codes** shows
 whether the save succeeded.
 
 In hosted mode, opening a transcript while connected automatically saves its
-text, codes, and annotations in this browser. **Available offline** means you
-can reopen the transcript on the same device and keep coding. Offline edits
+text, codes, and annotations in this browser. Its figures follow in the
+background: **Saving figures 3/11** counts them, and a cold server takes a few
+seconds per figure. **Available offline** means you can reopen the transcript
+on the same device and keep coding, figures included. On a phone the label
+appears only while saving or offline. Offline edits
 save to the device and sync when the app can reach the server again. Audio
 verification needs a connection. Signing out clears the local copies. When
 the server is updated, the next page load brings the new version.

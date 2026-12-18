@@ -1335,6 +1335,10 @@ export function renderFiles(files, onFileSelect, onImport) {
   scroller.scrollTop = scrollTop;
 }
 
+export function figureSources() {
+  return transcriptText.figureSources();
+}
+
 export function renderText() {
   cancelAnnotationResize();
   const valid = state.annotations

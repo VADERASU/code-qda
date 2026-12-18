@@ -1,5 +1,5 @@
 import {apiUrl, isTransientRequestError, retryRead} from './api.js';
-import {offlineFile, offlineFiles, updateOfflineFile} from './offline-store.js';
+import {figureCache, keepFigure, offlineFile, offlineFiles, updateOfflineFile} from './offline-store.js';
 
 class CodingRequestError extends Error {
   constructor(status) {
@@ -104,7 +104,8 @@ export function createOfflineCoding(owner, project, onChange) {
     if (!data.ok || typeof data.rev !== 'string') throw new Error('Invalid save response');
     const record = await edit(name, current => {
       if (current.pending?.attempt?.version !== attempt.version) return;
-      current.snapshot = {owner, version: 2, content, textRev, rev: data.rev,
+      // Keep what only the server knows, such as whether a PDF has figures.
+      current.snapshot = {...current.snapshot, owner, version: 2, content, textRev, rev: data.rev,
         annotations: data.annotations, codeTree: data.codeTree};
       const ack = {version: attempt.version, rev: data.rev, codeTreeBase: attempt.codeTree};
       current.ack = ack;
@@ -130,6 +131,42 @@ export function createOfflineCoding(owner, project, onChange) {
       }
     }
     return false;
+  }
+
+  // Download the figures a chapter shows, two at a time, so it reads the same
+  // offline. Saved figures are not downloaded again: the service worker
+  // refreshes them whenever they are shown online.
+  async function saveFigures(name, urls, progress, signal) {
+    if (!urls.length && !await caches.has(figureCache(project))) {
+      progress({total: 0, done: 0, failed: 0});
+      return;
+    }
+    const cache = await caches.open(figureCache(project));
+    const wanted = new Set(urls);
+    const saved = new Set();
+    for (const request of await cache.keys()) {
+      if (wanted.has(request.url)) saved.add(request.url);
+      else if (new URL(request.url).searchParams.get('name') === name) await cache.delete(request);
+    }
+    const queue = urls.filter(url => !saved.has(url));
+    const count = {total: urls.length, done: urls.length - queue.length, failed: 0};
+    progress({...count});
+    async function next() {
+      for (let url; !signal.aborted && (url = queue.shift());) {
+        try {
+          const response = await fetch(url, {signal});
+          // Without a figure (204) or its file (404), offline shows what online does.
+          if (response.status === 200) await keepFigure(owner, project, url, response);
+          else if (!response.ok && response.status !== 404) throw new CodingRequestError(response.status);
+          count.done += 1;
+        } catch {
+          if (signal.aborted) return;
+          count.failed += 1;
+        }
+        progress({...count});
+      }
+    }
+    await Promise.all([next(), next()]);
   }
 
   function sync(force = false) {
@@ -162,5 +199,5 @@ export function createOfflineCoding(owner, project, onChange) {
     return running;
   }
 
-  return {open, queue, sync, list, read};
+  return {open, queue, sync, list, read, saveFigures};
 }

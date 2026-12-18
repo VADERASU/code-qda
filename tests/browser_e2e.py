@@ -24,6 +24,7 @@ import types
 import unittest
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -46,6 +47,14 @@ def find_chrome():
 
 
 CHROME = find_chrome()
+
+
+def solid_png(width, height):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\x00" + b"\x80\x40\x20" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 class WS:
@@ -1934,6 +1943,114 @@ class E2E(unittest.TestCase):
         b.wait_for("location.pathname === '/'")
         self.assertTrue(b.js("""import('/static/offline-store.js')
             .then(module => module.offlineSession()).then(session => session === undefined)"""))
+
+    def test_offline_figures(self):
+        """Opening a chapter online saves its figures for offline reading; the
+        service worker shows them without a connection and keeps them current.
+        Signing out deletes them."""
+        b = self.browser
+        env = support.hosted_setup(self)
+        port = env["server"].port
+        origin = f"http://localhost:{port}"
+        env["app"].public_origin = origin
+        env["app"].allowed_hosts = frozenset({f"localhost:{port}"})
+        md = env["alpha"].md_dir
+        (md / "chart.png").write_bytes(solid_png(40, 20))
+        (md / "diagram.png").write_bytes(solid_png(30, 30))
+        both = "# Figures\n\n![A chart](chart.png)\n\nBetween the two.\n\n![A diagram](diagram.png)\n"
+        (md / "figures.md").write_text(both)
+        diagram = "/p/alpha/api/figure?name=figures.md&src=diagram.png&page=1"
+
+        # Hold the diagram back to see progress, then refuse it once.
+        serve_figure = support.appmod.PROJECT_ROUTES[("GET", "/api/figure")][0]
+        release, refuse, drop = threading.Event(), threading.Event(), threading.Event()
+        refuse.set()
+        self.addCleanup(release.set)
+
+        def figure(request, params):
+            if drop.is_set():
+                request.close_connection = True  # no answer at all
+                return
+            if params.get("src") == ["diagram.png"]:
+                release.wait(10)
+                if refuse.is_set():
+                    request._status(503)
+                    return
+            serve_figure(request, params)
+
+        routes = mock.patch.dict(support.appmod.PROJECT_ROUTES, {("GET", "/api/figure"): (figure, False)})
+        routes.start()
+        self.addCleanup(routes.stop)
+        self.expected.add((503, diagram))
+
+        badge = "document.getElementById('offline-status')"
+        saved = """caches.open('qda-figures-alpha').then(cache => cache.keys())
+            .then(keys => keys.map(key => new URL(key.url).searchParams.get('src')).sort())"""
+        b.go(f"{origin}/login?next=" + urllib.parse.quote("/p/alpha/?file=figures.md"))
+        b.js(f"""(() => {{ const f = document.getElementById('login-form');
+            f.email.value = 'carol@example.edu';
+            f.password.value = {json.dumps(env['passwords']['carol@example.edu'])};
+            f.requestSubmit(); }})()""")
+        b.wait_for(f"{badge}?.textContent === 'Saving figures 1/2'")
+        self.assertEqual(b.js(f"[{badge}.dataset.state, {badge}.ariaBusy]"), ["saving", "true"])
+        release.set()
+        b.wait_for(f"{badge}.textContent === '1 figure not saved offline'")
+        self.assertEqual(b.js(f"[{badge}.dataset.state, {badge}.ariaBusy]"), ["partial", "false"])
+        self.assertEqual(b.js(saved), ["chart.png"])
+
+        # Opening the chapter again saves only what is missing.
+        refuse.clear()
+        b.wait_for("navigator.serviceWorker.controller !== null")
+        b.call("Page.reload")
+        b.wait_for(f"{badge}?.textContent === 'Available offline'")
+        self.assertEqual(b.js(saved), ["chart.png", "diagram.png"])
+
+        # Shown online, a saved figure is refreshed from the server.
+        wider = solid_png(60, 20)
+        (md / "chart.png").write_bytes(wider)
+        b.call("Page.reload")
+        b.wait_for(f"""caches.match(new URL('/p/alpha/api/figure?name=figures.md&src=chart.png&page=1',
+            location.href).href).then(r => r.arrayBuffer()).then(data => data.byteLength === {len(wider)})""")
+
+        def connect(online):
+            b.call("Network.emulateNetworkConditions", offline=not online, latency=0,
+                   downloadThroughput=-1, uploadThroughput=-1)
+
+        self.addCleanup(connect, True)
+        self.expected_disconnections.update(("/auth/me", "/p/alpha/api/files",
+                                             "/p/alpha/api/codes?name=figures.md&text=1"))
+        # Chrome's offline emulation covers this page, not its service worker:
+        # drop figure connections so the worker's requests fail too.
+        drop.set()
+        connect(False)
+        b.call("Page.reload")
+        b.drain(0.5)
+        b.wait_for(f"!{badge}.hidden && {badge}.textContent === 'Offline'")
+        b.wait_for("""(() => { const images = [...document.querySelectorAll('#text-display img')];
+            return images.length === 2 && images.every(image => image.complete); })()""")
+        self.assertEqual(b.js("[...document.querySelectorAll('#text-display img')].map(i => i.naturalWidth)"),
+                         [60, 30])
+
+        # A chapter opened from the device saves what it lacks once back online.
+        b.js(f"caches.open('qda-figures-alpha').then(cache => cache.delete(new URL({json.dumps(diagram)}, location.href).href))")
+        self.assertEqual(b.js(saved), ["chart.png"])
+        drop.clear()
+        connect(True)
+        # Chrome's emulation does not fire online in a page reloaded offline.
+        b.js("dispatchEvent(new Event('online'))")
+        b.wait_for(f"{badge}.textContent === 'Available offline'")
+        self.assertEqual(b.js(saved), ["chart.png", "diagram.png"])
+
+        # A figure the chapter no longer shows is deleted.
+        (md / "figures.md").write_text(both.split("\n\nBetween")[0] + "\n")
+        b.call("Page.reload")
+        b.wait_for(f"{badge}?.textContent === 'Available offline'"
+                   " && document.querySelectorAll('#text-display img').length === 1")
+        b.wait_for(f"{saved}.then(names => names.join() === 'chart.png')")
+
+        b.js("document.getElementById('session-signout').click()")
+        b.wait_for("location.pathname === '/login'")
+        self.assertEqual(b.js("caches.keys().then(keys => keys.filter(k => k.startsWith('qda-figures-')))"), [])
 
     def test_deploy_reaches_open_pages(self):
         b = self.browser

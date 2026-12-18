@@ -670,6 +670,11 @@ export function createTranscriptText(container) {
     return range;
   }
 
+  // Every figure the rendered document shows, loaded or not, as absolute URLs.
+  function figureSources() {
+    return [...new Set([...figures.values()].filter(Boolean).map(image => image.src))];
+  }
+
   return {render, rangeFor, offsetAt, spanFor, snap, mathUnitAt, widen, step, characterAt,
-    get runs() { return runs; }};
+    figureSources, get runs() { return runs; }};
 }

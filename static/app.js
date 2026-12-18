@@ -34,6 +34,7 @@ import {
   cancelAnnotationResize,
   characterTop,
   clearOverview,
+  figureSources,
   getCodeInputValue,
   getCodeScopeId,
   hideColorPicker,
@@ -76,6 +77,8 @@ let listedFiles = [];
 let fileLoad = 0;
 let offlineCoding;
 let loadedCoding;
+// The open chapter's figures being saved for offline reading.
+let figureSave = null;
 let shellReady = false;
 let disconnected = false;
 let loadingFile = false;
@@ -348,6 +351,7 @@ async function loadFile(name, {resume = true, updateUrl = true, afterEdit = fals
   if (request !== fileLoad) return;
 
   loadingFile = false;
+  stopSavingFigures();
   state.currentFile = name;
   // A bookmarked chapter can open before the sidebar file list arrives.
   state.currentFileHasPdf = Boolean(codesData.pdf);
@@ -384,6 +388,7 @@ async function loadFile(name, {resume = true, updateUrl = true, afterEdit = fals
   else if (loadedCoding?.recovery) showSaveStatus('A coding draft needs review', true, true);
   else showSaveStatus('');
   renderText();
+  if (loadedCoding?.cached) saveFigures(name, figureSources(), {start: !offline.offline});
   renderSidebar(sidebarHandlers);
   if (updateUrl || requestedName !== name) {
     const url = new URL(window.location.href);
@@ -458,6 +463,7 @@ function closeTranscript() {
   state.codeTree = [];
   loadingFile = false;
   loadedCoding = null;
+  stopSavingFigures();
   retryCoding.hidden = true;
   refreshOfflineControls();
   showSaveStatus('');
@@ -1051,11 +1057,54 @@ const editor = initTextEditor(editText, cleanOcr, {
 
 class SaveConflict extends Error {}
 
+// Saving figures needs a connection. A chapter opened from the device starts
+// once it is back, and reconnecting resumes an unfinished download.
+function saveFigures(name, urls, {start = true} = {}) {
+  figureSave?.controller.abort();
+  const save = {name, urls, controller: new AbortController(), total: urls.length, done: 0, failed: 0};
+  figureSave = save;
+  refreshOfflineControls();
+  if (!start) return;
+  if (!globalThis.caches) {
+    save.failed = save.total;
+    return;
+  }
+  offlineCoding.saveFigures(name, urls, count => {
+    if (figureSave !== save) return;
+    Object.assign(save, count);
+    refreshOfflineControls();
+  }, save.controller.signal).catch(() => {
+    // Storage was refused or the account changed in another tab.
+    if (figureSave !== save || save.controller.signal.aborted) return;
+    save.failed = save.total - save.done;
+    refreshOfflineControls();
+  });
+}
+
+function stopSavingFigures() {
+  figureSave?.controller.abort();
+  figureSave = null;
+}
+
 function refreshOfflineControls() {
   const available = Boolean(shellReady && loadedCoding?.cached);
+  const figures = figureSave?.name === loadedCoding?.name ? figureSave : null;
+  const unsaved = figures ? figures.total - figures.done : 0;
   offlineStatus.hidden = !available;
-  offlineStatus.textContent = disconnected ? 'Offline' : 'Available offline';
-  offlineStatus.dataset.state = disconnected ? 'offline' : 'ready';
+  offlineStatus.dataset.state = disconnected ? 'offline'
+    : !unsaved ? 'ready' : figures.done + figures.failed < figures.total ? 'saving' : 'partial';
+  offlineStatus.textContent = {
+    offline: 'Offline',
+    ready: 'Available offline',
+    saving: `Saving figures ${figures?.done}/${figures?.total}`,
+    partial: `${unsaved} ${unsaved === 1 ? 'figure' : 'figures'} not saved offline`
+  }[offlineStatus.dataset.state];
+  // Announce where saving ends up, not every figure on the way.
+  offlineStatus.ariaBusy = String(offlineStatus.dataset.state === 'saving');
+  offlineStatus.title = {
+    saving: 'Saving the figures so this chapter reads the same offline',
+    partial: 'The rest of this chapter is available offline. Open it again while online to save these.'
+  }[offlineStatus.dataset.state] || '';
   downloadDraft.hidden = !loadedCoding?.recovery;
   editText.disabled = cleanOcr.disabled = disconnected || loadingFile;
   verifyButton.disabled = disconnected || loadingFile;
@@ -1063,7 +1112,12 @@ function refreshOfflineControls() {
 }
 
 function setCodingConnection(connected) {
+  const reconnected = disconnected && connected;
   disconnected = !connected;
+  if (!connected) figureSave?.controller.abort();
+  else if (reconnected && figureSave && figureSave.done < figureSave.total) {
+    saveFigures(figureSave.name, figureSave.urls);
+  }
   refreshOfflineControls();
 }
 
