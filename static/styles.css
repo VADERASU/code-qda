@@ -963,7 +963,10 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
 }
 #text-display [data-math="display"] {
   display: block;
+  /* overflow-x: auto alone computes overflow-y to auto too, so a sub-pixel
+     overshoot in the math font's metrics shows a vertical scrollbar. */
   overflow-x: auto;
+  overflow-y: hidden;
   padding-block: 0.35em;
 }
 #text-display [data-math="display"] math {
