@@ -1,5 +1,5 @@
 // Sign-in and invite/reset pages. No inline script: the pages' CSP forbids it.
-import {clearOfflineForOtherAccount} from './offline-store.js';
+import {clearOfflineForOtherAccount, hasOtherAccountEdits} from './offline-store.js';
 
 async function postJson(path, data) {
   const response = await fetch(path, {
@@ -9,6 +9,16 @@ async function postJson(path, data) {
   });
   const body = await response.json().catch(() => ({}));
   return {ok: response.ok, status: response.status, body};
+}
+
+// Signing in as someone else deletes this device's copy of the previous
+// account's work, including coding changes the server never received.
+// Ask first, without naming that account.
+async function keepsOtherAccountEdits(email) {
+  const normalized = email.normalize('NFKC').trim().toLowerCase();
+  return await hasOtherAccountEdits(normalized).catch(() => false)
+    && !window.confirm('This device has coding changes from another account that have not synced. '
+      + 'Signing in deletes them. Sign in anyway?');
 }
 
 function showError(message) {
@@ -23,6 +33,7 @@ function initLogin() {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     showError('');
+    if (await keepsOtherAccountEdits(form.email.value)) return;
     const button = form.querySelector('button[type=submit]');
     button.disabled = true;
     try {
@@ -95,6 +106,7 @@ async function initInvite() {
       showError("The two passwords don't match.");
       return;
     }
+    if (await keepsOtherAccountEdits(info.body.email)) return;
     const button = form.querySelector('button[type=submit]');
     button.disabled = true;
     try {

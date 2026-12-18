@@ -15,6 +15,75 @@ async function forgetFigures(keep = () => false) {
   await Promise.all(names.map(name => caches.delete(name)));
 }
 
+// Sign-out sets this mark before clearing the device copy and removes it once
+// the copy is gone. While it is set, any use of the copy clears it first, and
+// fails if it cannot: a sign-out cut short by a broken database or a page
+// that died never leaves the copy readable.
+const clearMark = 'code-qda-clear-offline';
+
+function clearMarked() {
+  try {
+    return localStorage.getItem(clearMark) !== null;
+  } catch {
+    return false;
+  }
+}
+
+// A page whose device copy stops working saves straight to the server
+// (saveDirectly in app.js). It records each such save here, since the
+// database may be what failed: the codes the server now has, and the last
+// draft it left on the device, which they include. The device copy catches
+// up from this before it is next used, offline too.
+const directSavesMark = 'code-qda-direct-saves';
+const directKey = (owner, project, name) => JSON.stringify([owner, project, name]);
+
+function directSaves() {
+  try {
+    return JSON.parse(localStorage.getItem(directSavesMark)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function keepDirectSaves(saves) {
+  try {
+    if (Object.keys(saves).length) localStorage.setItem(directSavesMark, JSON.stringify(saves));
+    else localStorage.removeItem(directSavesMark);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function noteDirectSave(owner, project, name, supersedes, snapshot) {
+  const saves = directSaves();
+  const key = directKey(owner, project, name);
+  saves[key] = {supersedes: supersedes ?? saves[key]?.supersedes ?? null, snapshot};
+  if (keepDirectSaves(saves)) return;
+  // Too large to keep: never leave an older save to catch up from.
+  delete saves[key];
+  keepDirectSaves(saves);
+}
+
+export function directSave(owner, project, name) {
+  return directSaves()[directKey(owner, project, name)];
+}
+
+export function forgetDirectSave(owner, project, name) {
+  const saves = directSaves();
+  delete saves[directKey(owner, project, name)];
+  keepDirectSaves(saves);
+}
+
+function forgetDirectSaves(keep = () => false) {
+  const saves = directSaves();
+  for (const key of Object.keys(saves)) {
+    const [owner, project] = JSON.parse(key);
+    if (!keep(owner, project)) delete saves[key];
+  }
+  keepDirectSaves(saves);
+}
+
 function requestResult(request) {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -24,24 +93,36 @@ function requestResult(request) {
 
 function openDatabase() {
   if (!database) {
-    database = Promise.resolve().then(() => {
+    const opening = Promise.resolve().then(() => {
       const request = indexedDB.open('code-qda-offline', 1);
       request.onupgradeneeded = () => {
         request.result.createObjectStore('session');
         request.result.createObjectStore('files');
       };
       return requestResult(request);
+    }).then(db => {
+      // Never reuse a connection the browser has closed.
+      db.onclose = () => {
+        if (database === opening) database = undefined;
+      };
+      return db;
     }).catch(error => {
-      database = undefined;
+      if (database === opening) database = undefined;
       throw error;
     });
+    database = opening;
   }
   return database;
 }
 
-async function transact(mode, action) {
-  const db = await openDatabase();
-  const transaction = db.transaction(['session', 'files'], mode);
+// -> {value} or {error, uncommitted}
+async function attempt(db, mode, action) {
+  let transaction;
+  try {
+    transaction = db.transaction(['session', 'files'], mode);
+  } catch (error) {
+    return {error, uncommitted: true};
+  }
   const complete = new Promise((resolve, reject) => {
     transaction.oncomplete = resolve;
     transaction.onabort = () => reject(transaction.error);
@@ -49,11 +130,60 @@ async function transact(mode, action) {
   try {
     const value = await action(transaction.objectStore('session'), transaction.objectStore('files'));
     await complete;
-    return value;
+    return {value};
   } catch (error) {
-    await complete.catch(() => {});
-    throw error;
+    return {error, uncommitted: await complete.then(() => false, () => true)};
   }
+}
+
+// Safari can lose its connection to the database while a page is in the
+// background ("Connection to Indexed Database server lost"), and keeps
+// failing on it. Try once more on a new connection: a transaction that did
+// not commit changed nothing.
+async function run(mode, action) {
+  const opened = openDatabase();
+  const db = await opened;
+  let result = await attempt(db, mode, action);
+  if (result.error && result.uncommitted && ['InvalidStateError', 'UnknownError'].includes(result.error?.name)) {
+    if (database === opened) database = undefined;
+    try {
+      db.close();
+    } catch {
+      // Already closed.
+    }
+    result = await attempt(await openDatabase(), mode, action);
+  }
+  if ('error' in result) throw result.error;
+  return result.value;
+}
+
+let clearing;
+
+function clearDevice() {
+  clearing ||= Promise.allSettled([
+    forgetFigures(),
+    run('readwrite', (session, files) => {
+      session.clear();
+      files.clear();
+    })
+  ]).then(results => {
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) throw failed.reason;
+    forgetDirectSaves();
+    try {
+      localStorage.removeItem(clearMark);
+    } catch {
+      // Storage refused: nothing was marked.
+    }
+  }).finally(() => {
+    clearing = undefined;
+  });
+  return clearing;
+}
+
+async function transact(mode, action) {
+  if (clearMarked()) await clearDevice();
+  return run(mode, action);
 }
 
 export function offlineSession() {
@@ -74,18 +204,17 @@ export async function rememberSession(me, project) {
     session.put({...me, lastProject: project || previous?.lastProject}, 'active');
     return previous?.email === me.email;
   });
+  forgetDirectSaves((owner, slug) => owner === me.email && projects.has(slug));
   await forgetFigures(slug => sameAccount && projects.has(slug));
 }
 
 export async function clearOfflineSession() {
   try {
-    await transact('readwrite', (session, files) => {
-      session.clear();
-      files.clear();
-    });
-  } finally {
-    await forgetFigures();
+    localStorage.setItem(clearMark, '1');
+  } catch {
+    // Without the mark, clear what can be cleared now.
   }
+  await clearDevice();
 }
 
 export async function clearOfflineForOtherAccount(email) {
@@ -97,7 +226,20 @@ export async function clearOfflineForOtherAccount(email) {
     }
     return active?.email !== email;
   });
-  if (other) await forgetFigures();
+  if (!other) return;
+  forgetDirectSaves();
+  await forgetFigures();
+}
+
+// Signing in as someone else deletes this device's copy, including coding
+// changes that never reached the server.
+export function hasOtherAccountEdits(email) {
+  return transact('readonly', async (session, files) => {
+    const active = await requestResult(session.get('active'));
+    if (!active || active.email === email) return false;
+    const records = await requestResult(files.getAll());
+    return records.some(record => record.pending || record.recovery);
+  });
 }
 
 export function hasPendingOfflineEdits() {

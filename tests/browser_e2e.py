@@ -1846,7 +1846,7 @@ class E2E(unittest.TestCase):
                                     {"annotations": [], "rev": rev}).status, 200)
         self.expected.add((409, "/p/alpha/api/codes?name=one.md"))
         rename("Tools v2", "Tools v3")
-        b.wait_for("document.getElementById('save-status').textContent.includes('someone else')")
+        b.wait_for("document.getElementById('save-status').textContent.startsWith('Changed on the server')")
         b.wait_for("document.querySelectorAll('#text-display .coded').length === 0")  # hers now
         self.assertTrue(b.js("!document.getElementById('download-coding-draft').hidden"))
         self.assertEqual(names()["code-root1"], "Tools v2")  # the refused save changed nothing
@@ -2051,6 +2051,282 @@ class E2E(unittest.TestCase):
         b.js("document.getElementById('session-signout').click()")
         b.wait_for("location.pathname === '/login'")
         self.assertEqual(b.js("caches.keys().then(keys => keys.filter(k => k.startsWith('qda-figures-')))"), [])
+
+    def test_stalled_figure_is_retried(self):
+        """A figure download that goes quiet, as one can when a phone's screen
+        locks, gives up after 30 seconds; the screen coming back on retries it."""
+        b = self.browser
+        env = support.hosted_setup(self)
+        port = env["server"].port
+        origin = f"http://localhost:{port}"
+        env["app"].public_origin = origin
+        env["app"].allowed_hosts = frozenset({f"localhost:{port}"})
+        md = env["alpha"].md_dir
+        (md / "chart.png").write_bytes(solid_png(40, 20))
+        image = solid_png(300, 300)
+        (md / "diagram.png").write_bytes(image)
+        (md / "figures.md").write_text("![A chart](chart.png)\n\n![A diagram](diagram.png)\n")
+
+        # Send half the diagram, then nothing until released.
+        serve_figure = support.appmod.PROJECT_ROUTES[("GET", "/api/figure")][0]
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def figure(request, params):
+            if params.get("src") != ["diagram.png"] or release.is_set():
+                return serve_figure(request, params)
+            request.send_response(200)
+            request.send_header("Content-Type", "image/png")
+            request.send_header("Content-Length", str(len(image)))
+            request.end_headers()
+            try:
+                request.wfile.write(image[:len(image) // 2])
+                request.wfile.flush()
+                release.wait(10)
+                request.wfile.write(image[len(image) // 2:])
+            except OSError:
+                pass  # the browser stopped waiting
+
+        routes = mock.patch.dict(support.appmod.PROJECT_ROUTES, {("GET", "/api/figure"): (figure, False)})
+        routes.start()
+        self.addCleanup(routes.stop)
+        # Thirty seconds of silence take half a second here.
+        quick = b.call("Page.addScriptToEvaluateOnNewDocument", source="""
+            const later = setTimeout;
+            window.setTimeout = (callback, delay, ...rest) => later(callback, delay === 30000 ? 500 : delay, ...rest);
+        """)["identifier"]
+        self.addCleanup(b.call, "Page.removeScriptToEvaluateOnNewDocument", identifier=quick)
+
+        badge = "document.getElementById('offline-status')"
+        saved = """caches.open('qda-figures-alpha').then(cache => cache.keys())
+            .then(keys => keys.map(key => new URL(key.url).searchParams.get('src')).sort())"""
+        b.go(f"{origin}/login?next=" + urllib.parse.quote("/p/alpha/?file=figures.md"))
+        b.js(f"""(() => {{ const f = document.getElementById('login-form');
+            f.email.value = 'carol@example.edu';
+            f.password.value = {json.dumps(env['passwords']['carol@example.edu'])};
+            f.requestSubmit(); }})()""")
+        b.wait_for(f"{badge}?.textContent === '1 figure not saved offline'")
+        self.assertEqual(b.js(saved), ["chart.png"])
+
+        release.set()
+        self.assertEqual(b.js("document.visibilityState"), "visible")
+        b.js("document.dispatchEvent(new Event('visibilitychange'))")
+        b.wait_for(f"{badge}.textContent === 'Available offline'")
+        self.assertEqual(b.js(saved), ["chart.png", "diagram.png"])
+        self.assertEqual(b.js(f"""caches.match(new URL('/p/alpha/api/figure?name=figures.md&src=diagram.png&page=1',
+            location.href).href).then(r => r.arrayBuffer()).then(data => data.byteLength)"""), len(image))
+
+    def test_lost_device_database(self):
+        """Safari can lose its database connection while a page is in the
+        background. Coding reconnects, or saves straight to the server when
+        reconnecting fails too; sign-out still clears the device copy."""
+        b = self.browser
+        env = support.hosted_setup(self)
+        port = env["server"].port
+        origin = f"http://localhost:{port}"
+        env["app"].public_origin = origin
+        env["app"].allowed_hosts = frozenset({f"localhost:{port}"})
+        codes_path = env["alpha"].md_dir / "codes.json"
+        badge = "document.getElementById('offline-status')"
+        b.go(f"{origin}/login?next=" + urllib.parse.quote("/p/alpha/?file=one.md"))
+        b.js(f"""(() => {{ const f = document.getElementById('login-form');
+            f.email.value = 'carol@example.edu';
+            f.password.value = {json.dumps(env['passwords']['carol@example.edu'])};
+            f.requestSubmit(); }})()""")
+        b.wait_for(f"{badge}?.hidden === false && {badge}.textContent === 'Available offline'")
+
+        def rename(old, new):
+            b.js(f"""(() => {{ document.querySelector('button[aria-label="Rename {old}"]').click();
+                const input = document.querySelector('.code-rename-input');
+                input.value = {json.dumps(new)};
+                input.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter', bubbles: true}})); }})()""")
+
+        # The page's connection fails; a new one works.
+        b.js("""(() => {
+            const transaction = IDBDatabase.prototype.transaction;
+            const open = IDBFactory.prototype.open;
+            const fresh = new WeakSet();
+            IDBFactory.prototype.open = function (...args) {
+                const request = open.apply(this, args);
+                request.addEventListener('success', () => fresh.add(request.result));
+                return request;
+            };
+            IDBDatabase.prototype.transaction = function (...args) {
+                if (!fresh.has(this)) throw new DOMException('Connection to Indexed Database server lost.', 'UnknownError');
+                return transaction.apply(this, args);
+            };
+        })()""")
+        rename("Tools", "Renamed after unlock")
+        b.wait_for("document.getElementById('save-status').textContent === 'saved'")
+        self.assertEqual(json.loads(codes_path.read_text())[0]["name"], "Renamed after unlock")
+        self.assertEqual(b.js(f"[{badge}.hidden, {badge}.textContent]"), [False, "Available offline"])
+
+        # Every connection fails: save to the server instead.
+        b.js("""IDBDatabase.prototype.transaction = function () {
+            throw new DOMException('Connection to Indexed Database server lost.', 'UnknownError'); }""")
+        rename("Renamed after unlock", "Saved straight to the server")
+        b.wait_for("document.getElementById('save-status').textContent === 'saved'")
+        self.assertEqual(json.loads(codes_path.read_text())[0]["name"], "Saved straight to the server")
+        self.assertTrue(b.js(f"{badge}.hidden"))
+
+        # Sign-out cannot clear the device copy now. It asks, since it cannot
+        # check for drafts, and the next page clears the copy before any use.
+        b.js("""window.confirm = message => { sessionStorage.setItem('asked', message); return true; };
+            document.getElementById('session-signout').click()""")
+        b.wait_for("location.pathname === '/login'")
+        self.expected.add((401, "/auth/me"))
+        self.assertEqual(b.js("fetch('/auth/me').then(r => r.status)"), 401)
+        self.assertIn("could not check for coding drafts", b.js("sessionStorage.getItem('asked')"))
+        device = """new Promise(resolve => { const request = indexedDB.open('code-qda-offline');
+            request.onsuccess = () => { const keys = request.result.transaction('files').objectStore('files').getAllKeys();
+                keys.onsuccess = () => { request.result.close(); resolve(keys.result); }; }; })"""
+        self.assertEqual(b.js(device), [["alpha", "one.md"]])
+        self.assertEqual(b.js("localStorage.getItem('code-qda-clear-offline')"), "1")
+        self.assertIsNone(b.js("import('/static/offline-store.js').then(module => module.offlineSession())"))
+        self.assertEqual(b.js(device), [])
+        self.assertIsNone(b.js("localStorage.getItem('code-qda-clear-offline')"))
+
+    def test_signing_in_as_someone_else_asks_about_unsynced_codings(self):
+        b = self.browser
+        env = support.hosted_setup(self)
+        port = env["server"].port
+        origin = f"http://localhost:{port}"
+        env["app"].public_origin = origin
+        env["app"].allowed_hosts = frozenset({f"localhost:{port}"})
+        codes_path = env["alpha"].md_dir / "codes.json"
+        target = "/p/alpha/?file=one.md"
+
+        def sign_in(email):
+            b.js(f"""(() => {{ const f = document.getElementById('login-form');
+                f.email.value = {json.dumps(email)};
+                f.password.value = {json.dumps(env['passwords'][email.strip().lower()])};
+                f.requestSubmit(); }})()""")
+
+        def connect(online):
+            b.call("Network.emulateNetworkConditions", offline=not online, latency=0,
+                   downloadThroughput=-1, uploadThroughput=-1)
+
+        b.go(f"{origin}/login?next=" + urllib.parse.quote(target))
+        sign_in("carol@example.edu")
+        b.wait_for("document.getElementById('offline-status')?.textContent === 'Available offline'")
+        self.addCleanup(connect, True)
+        self.expected_disconnections.update(("/p/alpha/api/codes?name=one.md",))
+        connect(False)
+        b.js("""(() => { document.querySelector('button[aria-label="Rename Tools"]').click();
+            const input = document.querySelector('.code-rename-input');
+            input.value = 'Renamed on the plane';
+            input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); })()""")
+        b.wait_for("document.getElementById('save-status').textContent.startsWith('Saved on this device')")
+
+        # The session ends while the change waits; someone else signs in.
+        b.go("about:blank", settle=0.2)
+        connect(True)
+        b.call("Network.clearBrowserCookies")
+        b.go(f"{origin}/login?next=" + urllib.parse.quote(target))
+        b.js("window.asked = []; window.confirm = message => { window.asked.push(message); return false; }")
+        sign_in("Bob@example.edu ")
+        b.drain(0.5)
+        asked = b.js("window.asked")
+        self.assertEqual(len(asked), 1)
+        self.assertIn("coding changes from another account", asked[0])
+        self.assertNotIn("carol", asked[0])
+        self.assertEqual(b.js("location.pathname"), "/login")
+        self.assertTrue(b.js("import('/static/offline-store.js').then(module => module.hasPendingOfflineEdits())"))
+
+        # The same person signing in again is not asked, and the change syncs.
+        sign_in("carol@example.edu")
+        b.wait_for("document.getElementById('save-status')?.textContent === 'saved'")
+        self.assertEqual(b.js("window.asked"), None)
+        self.assertEqual(json.loads(codes_path.read_text())[0]["name"], "Renamed on the plane")
+
+    def direct_save_over_a_draft(self):
+        """A rename saved on the device offline; its database breaks before
+        the draft syncs; the next rename goes straight to the server."""
+        b = self.browser
+        env = support.hosted_setup(self)
+        port = env["server"].port
+        origin = f"http://localhost:{port}"
+        env["app"].public_origin = origin
+        env["app"].allowed_hosts = frozenset({f"localhost:{port}"})
+        page = types.SimpleNamespace(codes=env["alpha"].md_dir / "codes.json",
+                                     badge="document.getElementById('offline-status')",
+                                     status="document.getElementById('save-status').textContent")
+        b.go(f"{origin}/login?next=" + urllib.parse.quote("/p/alpha/?file=one.md"))
+        b.js(f"""(() => {{ const f = document.getElementById('login-form');
+            f.email.value = 'carol@example.edu';
+            f.password.value = {json.dumps(env['passwords']['carol@example.edu'])};
+            f.requestSubmit(); }})()""")
+        b.wait_for(f"{page.badge}?.hidden === false && {page.badge}.textContent === 'Available offline'")
+
+        def rename(old, new):
+            b.js(f"""(() => {{ document.querySelector('button[aria-label="Rename {old}"]').click();
+                const input = document.querySelector('.code-rename-input');
+                input.value = {json.dumps(new)};
+                input.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter', bubbles: true}})); }})()""")
+
+        def connect(online):
+            b.call("Network.emulateNetworkConditions", offline=not online, latency=0,
+                   downloadThroughput=-1, uploadThroughput=-1)
+
+        page.rename, page.connect = rename, connect
+        self.addCleanup(connect, True)
+        self.expected_disconnections.add("/p/alpha/api/codes?name=one.md")
+        connect(False)
+        b.wait_for(f"{page.badge}.textContent === 'Offline'")
+        rename("Tools", "Renamed on the plane")
+        b.wait_for(f"{page.status}.startsWith('Saved on this device')")
+        b.js("""IDBDatabase.prototype.transaction = function () {
+            throw new DOMException('Connection to Indexed Database server lost.', 'UnknownError'); }""")
+        connect(True)
+        b.wait_for(f"{page.badge}.textContent === 'Available offline'")
+        rename("Renamed on the plane", "Renamed after unlock")
+        b.wait_for(f"{page.status} === 'saved'")
+        self.assertEqual(json.loads(page.codes.read_text())[0]["name"], "Renamed after unlock")
+        self.assertIsNotNone(b.js("localStorage.getItem('code-qda-direct-saves')"))
+        return page
+
+    def assert_caught_up(self):
+        b = self.browser
+        self.assertTrue(b.js("document.getElementById('download-coding-draft').hidden"))
+        self.assertEqual(b.js("""import('/static/offline-store.js')
+            .then(module => module.offlineFile('carol@example.edu', 'alpha', 'one.md'))
+            .then(record => [Boolean(record.pending), Boolean(record.recovery)])"""), [False, False])
+        self.assertIsNone(b.js("localStorage.getItem('code-qda-direct-saves')"))
+
+    def test_drafts_overtaken_by_a_direct_save_are_dropped(self):
+        """The draft the direct save includes is dropped on the next load
+        rather than refused as a conflict."""
+        b = self.browser
+        page = self.direct_save_over_a_draft()
+        b.call("Page.reload")
+        b.wait_for(f"{page.badge}?.hidden === false && {page.badge}.textContent === 'Available offline'")
+        b.drain(1)
+        self.assertEqual(b.js(page.status), "")
+        self.assertIn("Renamed after unlock", b.js("document.getElementById('code-list').textContent"))
+        self.assert_caught_up()
+        self.assertEqual(json.loads(page.codes.read_text())[0]["name"], "Renamed after unlock")
+
+    def test_device_copy_catches_up_with_a_direct_save_offline(self):
+        """Reopened offline, the transcript shows what the direct save put on
+        the server, and coding on it syncs without a conflict."""
+        b = self.browser
+        page = self.direct_save_over_a_draft()
+        self.expected_disconnections.update(("/auth/me", "/p/alpha/api/files",
+                                             "/p/alpha/api/codes?name=one.md&text=1"))
+        page.connect(False)
+        b.call("Page.reload")
+        b.drain(0.5)
+        b.wait_for(f"{page.badge}?.hidden === false && {page.badge}.textContent === 'Offline'")
+        self.assertIn("Renamed after unlock", b.js("document.getElementById('code-list').textContent"))
+        self.assertEqual(b.js(page.status), "")
+        page.rename("Renamed after unlock", "Renamed offline again")
+        b.wait_for(f"{page.status}.startsWith('Saved on this device')")
+        page.connect(True)
+        # Chrome's emulation does not fire online in a page reloaded offline.
+        b.js("dispatchEvent(new Event('online'))")
+        b.wait_for(f"{page.status} === 'saved'")
+        self.assertEqual(json.loads(page.codes.read_text())[0]["name"], "Renamed offline again")
+        self.assert_caught_up()
 
     def test_deploy_reaches_open_pages(self):
         b = self.browser

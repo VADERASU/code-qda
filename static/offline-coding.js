@@ -1,5 +1,7 @@
 import {apiUrl, isTransientRequestError, retryRead} from './api.js';
-import {figureCache, keepFigure, offlineFile, offlineFiles, updateOfflineFile} from './offline-store.js';
+import {
+  directSave, figureCache, forgetDirectSave, keepFigure, noteDirectSave, offlineFile, offlineFiles, updateOfflineFile
+} from './offline-store.js';
 
 class CodingRequestError extends Error {
   constructor(status) {
@@ -21,6 +23,37 @@ async function requestCoding(path, data) {
   return response.json();
 }
 
+// Give up on a figure after 30 seconds with nothing arriving, before or
+// during the image. Phones pause a page whose screen is locked, which can
+// leave its connection hanging; the app tries again when the screen is back.
+async function download(url, signal) {
+  const quiet = new AbortController();
+  const stop = () => quiet.abort();
+  let timer;
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(stop, 30000);
+  };
+  signal.addEventListener('abort', stop, {once: true});
+  heard();
+  try {
+    const response = await fetch(url, {signal: quiet.signal});
+    if (response.status !== 200) return response;
+    const reader = response.body.getReader();
+    const parts = [];
+    for (;;) {
+      heard();
+      const {done, value} = await reader.read();
+      if (done) break;
+      parts.push(value);
+    }
+    return new Response(new Blob(parts), {headers: response.headers});
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 function recover(record, draft) {
   record.recovery = [...(record.recovery || []), draft];
 }
@@ -35,6 +68,34 @@ export function createOfflineCoding(owner, project, onChange) {
   let runAgain = false;
   let delay = 1500;
 
+  // Bring a device record up to date with what this device saved straight to
+  // the server while its copy was broken (noteDirectSave): drop the drafts
+  // that save includes, rather than send them and report a conflict with this
+  // device's own save, and, unless the server's copy is at hand, take its codes.
+  function catchUp(name, record, adopt) {
+    const saved = directSave(owner, project, name);
+    if (!saved) return false;
+    if (saved.supersedes && record.pending?.latest.version === saved.supersedes) {
+      delete record.pending;
+      delete record.ack;
+    }
+    if (adopt && record.snapshot?.textRev === saved.snapshot.textRev) {
+      record.snapshot = {...record.snapshot, ...saved.snapshot};
+    }
+    return true;
+  }
+
+  async function openFromDevice(name) {
+    let caught = false;
+    const record = await edit(name, current => {
+      caught = current.snapshot && catchUp(name, current, true);
+      return caught ? current : undefined;
+    });
+    if (!caught) return read(name);
+    forgetDirectSave(owner, project, name);
+    return record;
+  }
+
   async function open(name) {
     const cached = await read(name).catch(() => undefined);
     let snapshot;
@@ -42,19 +103,22 @@ export function createOfflineCoding(owner, project, onChange) {
       snapshot = await retryRead(() => requestCoding(`${path(name)}&text=1`));
     } catch (error) {
       if (isTransientRequestError(error)) {
-        const current = await read(name).catch(() => undefined);
+        const current = await openFromDevice(name).catch(() => undefined);
         if (current?.snapshot) return {record: current, offline: true};
       }
       throw error;
     }
     if (snapshot.owner !== owner) throw new CodingRequestError(403);
+    let caught = false;
     const record = await edit(name, current => {
+      caught = catchUp(name, current, false);
       if (!current.snapshot || current.snapshot.rev === cached?.snapshot?.rev
           && current.snapshot.textRev === cached?.snapshot?.textRev) {
         current.snapshot = snapshot;
       }
       return current;
     }).catch(() => null);
+    if (record && caught) forgetDirectSave(owner, project, name);
     return {record: record || {name, snapshot}, offline: false, cached: record !== null};
   }
 
@@ -76,12 +140,16 @@ export function createOfflineCoding(owner, project, onChange) {
   }
 
   async function send(name) {
+    let caught = false;
     const draft = await edit(name, record => {
+      caught = catchUp(name, record, true);
       const pending = record.pending;
-      if (!pending) return;
+      if (!pending) return caught ? null : undefined;  // null still saves the record
       pending.attempt ||= pending.latest;
       return pending;
     });
+    if (caught) forgetDirectSave(owner, project, name);
+    if (draft === null) await onChange(name, {type: 'superseded'});
     if (!draft) return;
     const {attempt, content, rev, textRev, codeTreeBase} = draft;
     let data;
@@ -154,7 +222,7 @@ export function createOfflineCoding(owner, project, onChange) {
     async function next() {
       for (let url; !signal.aborted && (url = queue.shift());) {
         try {
-          const response = await fetch(url, {signal});
+          const response = await download(url, signal);
           // Without a figure (204) or its file (404), offline shows what online does.
           if (response.status === 200) await keepFigure(owner, project, url, response);
           else if (!response.ok && response.status !== 404) throw new CodingRequestError(response.status);
@@ -199,5 +267,7 @@ export function createOfflineCoding(owner, project, onChange) {
     return running;
   }
 
-  return {open, queue, sync, list, read, saveFigures};
+  const noteSaved = (name, supersedes, snapshot) => noteDirectSave(owner, project, name, supersedes, snapshot);
+
+  return {open, queue, sync, list, read, saveFigures, noteSaved};
 }

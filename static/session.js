@@ -37,8 +37,12 @@ export function initSession(me) {
 }
 
 export async function signOut() {
-  if (await hasPendingOfflineEdits().catch(() => false)
-      && !window.confirm('Signing out clears coding drafts saved on this device. Sign out?')) return;
+  // Unknown when the device's copy cannot be read: ask rather than assume.
+  const drafts = await hasPendingOfflineEdits().catch(() => null);
+  if (drafts !== false && !window.confirm(drafts
+    ? 'Signing out clears coding drafts saved on this device. Sign out?'
+    : 'This device could not check for coding drafts that have not synced. Signing out clears any. Sign out?')) return;
+  // If clearing fails, the next page clears the device copy before using it.
   await clearOfflineSession().catch(() => {});
   try {
     await fetch('/auth/logout', {

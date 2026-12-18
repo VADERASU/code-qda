@@ -495,6 +495,7 @@ document.addEventListener('visibilitychange', () => {
     loadFiles().catch(() => {});
     if (!disconnected) loadRecordings();
     offlineCoding?.sync();
+    resumeSavingFigures();
   }
 });
 
@@ -1057,8 +1058,8 @@ const editor = initTextEditor(editText, cleanOcr, {
 
 class SaveConflict extends Error {}
 
-// Saving figures needs a connection. A chapter opened from the device starts
-// once it is back, and reconnecting resumes an unfinished download.
+// Saving figures needs a connection: a chapter opened from the device starts
+// once it is back.
 function saveFigures(name, urls, {start = true} = {}) {
   figureSave?.controller.abort();
   const save = {name, urls, controller: new AbortController(), total: urls.length, done: 0, failed: 0};
@@ -1079,6 +1080,16 @@ function saveFigures(name, urls, {start = true} = {}) {
     save.failed = save.total - save.done;
     refreshOfflineControls();
   });
+}
+
+// Try again for the figures not saved yet when the connection returns or the
+// screen comes back on: a locked phone pauses the page, which can break the
+// download under way. A download still running starts over, skipping the
+// figures already saved.
+function resumeSavingFigures() {
+  if (!disconnected && figureSave && figureSave.done < figureSave.total) {
+    saveFigures(figureSave.name, figureSave.urls);
+  }
 }
 
 function stopSavingFigures() {
@@ -1115,9 +1126,7 @@ function setCodingConnection(connected) {
   const reconnected = disconnected && connected;
   disconnected = !connected;
   if (!connected) figureSave?.controller.abort();
-  else if (reconnected && figureSave && figureSave.done < figureSave.total) {
-    saveFigures(figureSave.name, figureSave.urls);
-  }
+  else if (reconnected) resumeSavingFigures();
   refreshOfflineControls();
 }
 
@@ -1140,13 +1149,22 @@ async function onCodingSync(name, {type, record, attempt, error}) {
     return;
   }
   if (current?.name !== name) return;
+  if (type === 'superseded') {
+    // Drafts shown from the device gave way to this device's later changes,
+    // which reached the server directly: show the server's copy.
+    if (!current.cached) return;
+    const offset = readingOffset();
+    if (offset != null) placeToRestore = [offset, offset];
+    await loadFile(name, {resume: false, updateUrl: false}).catch(reportLoadError);
+    return;
+  }
   if (type === 'conflict') {
     const offset = readingOffset();
     if (offset != null) placeToRestore = [offset, offset];
     try {
       await loadFile(name, {resume: false, updateUrl: false});
       if (state.currentFile === name) {
-        showSaveStatus('Changed by someone else or corrected · draft saved on this device', true, true);
+        showSaveStatus('Changed on the server since your draft · draft kept on this device', true, true);
       }
     } catch (loadError) {
       current.recovery = true;
@@ -1178,10 +1196,25 @@ function queueCodingDraft(coding, base, latest) {
   }).catch(() => {
     coding.unsaved = {base, latest};
     if (loadedCoding !== coding || coding.latest !== latest.version) return;
+    if (!disconnected && navigator.onLine) return saveDirectly(coding);
     retryCoding.hidden = false;
     showSaveStatus('Could not save on this device · keep this tab open and retry', true, true);
   });
   return coding.writes;
+}
+
+// The device's copy stopped taking changes, as Safari's can after the page
+// has been in the background. Save to the server instead, as when a browser
+// refuses storage. Drafts already on the device sync after the next reload;
+// any the server has moved past are kept for review.
+function saveDirectly(coding) {
+  coding.cached = false;
+  coding.supersedes = coding.version;  // the last draft left on the device
+  coding.unsaved = null;
+  retryCoding.hidden = true;
+  stopSavingFigures();
+  refreshOfflineControls();
+  return saveCodes();
 }
 
 retryCoding.onclick = () => {
@@ -1232,6 +1265,8 @@ async function saveCodes() {
     return;
   }
   payload.expectedTextRev = currentTextRev;
+  // This device keeps an offline copy, which could not take the change.
+  const direct = loadedCoding?.name === file && !loadedCoding.cached ? loadedCoding : null;
   const loaded = codeLoads.get(file);
   const treeLoaded = treeLoads;
   const request = codeSaveQueue.then(async () => {
@@ -1244,6 +1279,10 @@ async function saveCodes() {
     if (!response.ok) throw new Error(response.status);
     const data = await response.json().catch(() => ({}));
     if (typeof data.rev === 'string') codeRevs.set(file, data.rev);
+    if (direct && typeof data.rev === 'string') {
+      offlineCoding.noteSaved(file, direct.supersedes, {rev: data.rev, textRev: payload.expectedTextRev,
+        annotations: payload.annotations, codeTree: payload.codeTree});
+    }
     // What this tab sent is now what it last synced — unless a fresher tree
     // was loaded while the save was in flight.
     if (treeLoads === treeLoaded) syncedCodeTree = payload.codeTree;
