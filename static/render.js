@@ -1330,13 +1330,15 @@ export function readingOffset() {
   let hi = runs.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    const {node} = runs[mid];
-    if (bottomOf(node, 0, node.length) > y + PAST) {
+    const {node, math} = runs[mid];
+    const bottom = math ? math.getBoundingClientRect().bottom : bottomOf(node, 0, node.length);
+    if (bottom > y + PAST) {
       hi = mid;
     } else {
       lo = mid + 1;
     }
   }
+  if (runs[lo].math) return runs[lo].start;
   const {node} = runs[lo];
   const from = firstVisibleIndex(node, y);
   return transcriptText.offsetAt(node, from, 'start');

@@ -1,4 +1,5 @@
 import {apiUrl} from './api.js';
+import {mathSyntax, renderMath} from './math.js';
 import {compile, parse, postprocess, preprocess} from './micromark.js';
 
 const displayedTokens = new Set([
@@ -200,7 +201,9 @@ function figureImage(name, path, page, alt) {
 function markdownTemplate(source) {
   const bom = source.startsWith('\uFEFF') ? 1 : 0;
   let replaced = null;
-  const events = postprocess(parse().document().write(preprocess()(source, undefined, true)));
+  const parser = parse({extensions: [mathSyntax(source, bom)]});
+  const events = postprocess(parser.document().write(preprocess()(source, undefined, true)));
+  const formulas = new Map();
   const inline = inlineMarkup(events, source, bom);
   const marked = [];
   let buffered = null;
@@ -208,6 +211,11 @@ function markdownTemplate(source) {
     const [phase, token, context] = event;
     if (replaced) {
       if (phase === 'exit' && token === replaced) replaced = null;
+      continue;
+    }
+    if (token.type === 'transcriptMath' && buffered) {
+      // Alt text is part of an HTML attribute, never a place for markup.
+      marked.push([phase, {...token, type: 'data'}, context]);
       continue;
     }
     if (!buffered && phase === 'enter' && (token.type === 'htmlFlow' || inline.has(token))) {
@@ -235,6 +243,11 @@ function markdownTemplate(source) {
   const template = document.createElement('template');
   template.innerHTML = compile({htmlExtensions: [{
     enter: {
+      transcriptMath(token) {
+        const start = token.start.offset + bom;
+        formulas.set(start, token.formula);
+        this.raw(`<span data-formula data-source-start="${start}" data-source-end="${token.end.offset + bom}"></span>`);
+      },
       transcriptMarkup(token) {
         if (token.block) this.lineEndingIfNeeded();
         this.raw(token.markup);
@@ -249,6 +262,10 @@ function markdownTemplate(source) {
   }]})(marked);
 
   prepareFigures(template.content, source);
+  for (const marker of template.content.querySelectorAll('[data-formula]')) {
+    const start = Number(marker.dataset.sourceStart);
+    renderMath(marker, formulas.get(start), source.slice(start, Number(marker.dataset.sourceEnd)));
+  }
   for (const link of template.content.querySelectorAll('a')) {
     if (!link.getAttribute('href')) link.removeAttribute('href');
     link.target = '_blank';
@@ -340,6 +357,28 @@ export function createTranscriptText(container) {
       }
 
       while (groups[groupIndex]?.end <= start) groupIndex++;
+      if (marker.dataset.math) {
+        // Typesetting can reorder symbols. Keep the equation as a single
+        // selectable source unit, including its original delimiters.
+        const walker = document.createTreeWalker(marker, NodeFilter.SHOW_TEXT);
+        const node = walker.nextNode();
+        if (!node) continue;
+        let last = node;
+        while (walker.nextNode()) last = walker.currentNode;
+        const run = {node, last, start, end, math: marker};
+        runs.push(run);
+        byNode.set(marker, run);
+        const covering = new Set();
+        for (let i = groupIndex; i < groups.length && groups[i].start < end; i++) {
+          groups[i].annotations.forEach(annotation => covering.add(annotation));
+        }
+        if (covering.size) {
+          const mark = makeMark([...covering]);
+          marker.before(mark);
+          mark.append(marker);
+        }
+        continue;
+      }
       if (marker.dataset.figure) {
         // Reuse loaded crops when a coding change repaints the text.
         const image = figures.get(start) || figureImage(name, marker.dataset.figure, page, value);
@@ -404,14 +443,18 @@ export function createTranscriptText(container) {
     const to = runs[firstRun(run => run.start >= end) - 1];
     if (!from || !to || from.start > to.start) return null;
     const range = document.createRange();
-    range.setStart(from.node, textPosition(from, start, 'start'));
-    range.setEnd(to.node, textPosition(to, end, 'end'));
+    range.setStart(from.node, from.math ? 0 : textPosition(from, start, 'start'));
+    if (to.math) range.setEnd(to.last, to.last.length);
+    else range.setEnd(to.node, textPosition(to, end, 'end'));
     return range;
   }
 
   function offsetAt(node, index, edge) {
     if (!node || !container.contains(node)) return null;
     const run = byNode.get(node);
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const math = run || byNode.get(element?.closest('[data-math]'));
+    if (math?.math) return edge === 'start' ? math.start : math.end;
     if (run) return sourcePosition(run, index, edge);
     // Selections can end on an element boundary or in the whitespace the
     // renderer inserts between blocks. Use the text nearest the selected side.
@@ -427,12 +470,14 @@ export function createTranscriptText(container) {
     if (direction > 0) {
       const run = runs[firstRun(item => item.end > offset)];
       if (!run) return offset;
+      if (run.math) return run.end;
       const at = textPosition(run, offset, 'start');
       const width = run.node.data.codePointAt(at) > 0xffff ? 2 : 1;
       return sourcePosition(run, at + width, 'end');
     }
     const run = runs[firstRun(item => item.start >= offset) - 1];
     if (!run) return offset;
+    if (run.math) return run.start;
     const at = textPosition(run, offset, 'end');
     const width = at >= 2 && /[\uDC00-\uDFFF]/.test(run.node.data[at - 1]) ? 2 : 1;
     return sourcePosition(run, at - width, 'start');
@@ -441,8 +486,12 @@ export function createTranscriptText(container) {
   function characterAt(offset) {
     const run = runs[firstRun(item => item.end > offset)] || runs.at(-1);
     if (!run) return null;
-    const at = Math.min(textPosition(run, offset, 'start'), run.node.length - 1);
     const range = document.createRange();
+    if (run.math) {
+      range.selectNodeContents(run.math);
+      return range;
+    }
+    const at = Math.min(textPosition(run, offset, 'start'), run.node.length - 1);
     range.setStart(run.node, at);
     range.setEnd(run.node, at + 1);
     return range;

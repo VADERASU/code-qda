@@ -955,6 +955,22 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
   background: var(--reading-control);
 }
 #text-display a[href] { color: inherit; text-underline-offset: 0.15em; }
+#text-display [data-math] {
+  font-size: 1.1em;
+  line-height: normal;
+  white-space: nowrap;
+  user-select: all;
+}
+#text-display [data-math="display"] {
+  display: block;
+  overflow-x: auto;
+  padding-block: 0.35em;
+}
+#text-display [data-math="display"] math {
+  min-width: max-content;
+  margin-inline: auto;
+}
+#text-display .coded:has(> [data-math="display"]) { display: block; }
 #text-display img {
   display: block;
   max-width: 100%;
