@@ -123,6 +123,40 @@ function prepareFigures(content, source) {
   }
 }
 
+const pageHeading = /^Page\s+(\d+)$/i;
+// Require a separator for mixed case to exclude prose like "Figure 1.5 shows ...".
+const captionLabel = /^(?:[■▪●]\s*)?(?:FIGURE|FIG\.)\s+\d+(?:\.\d+)*[a-z]?(?=[\s.:–—-]|$)/;
+const mixedCaseLabel = /^(?:[■▪●]\s*)?(?:Figure|Fig\.)\s+\d+(?:\.\d+)*[a-z]?[ \t]*(?:\.(?!\d)|[:–—-]|\r?\n|$)/;
+
+// Some OCR pages contain only captions. Avoid guessing which image is
+// missing on pages that already have explicit image references.
+function prepareCaptions(content, name) {
+  let page = 1;
+  let captions = [];
+  let hasImage = false;
+  function finishPage() {
+    if (hasImage || page < 1 || page > 300 || captions.length > 99) return;
+    captions.forEach((paragraph, index) => {
+      paragraph.dataset.caption = new URLSearchParams({name, page, caption: index + 1, count: captions.length});
+    });
+  }
+  for (const block of content.children) {
+    const heading = block.tagName === 'H2' && pageHeading.exec(block.textContent.trim());
+    if (heading) {
+      finishPage();
+      page = Number(heading[1]);
+      captions = [];
+      hasImage = false;
+    } else if (block.querySelector('[data-figure]')) {
+      hasImage = true;
+    } else if (block.tagName === 'P' && !block.querySelector('code')) {
+      const text = block.textContent.trim();
+      if (captionLabel.test(text) || mixedCaseLabel.test(text)) captions.push(block);
+    }
+  }
+  finishPage();
+}
+
 function figureImage(name, path, page, alt) {
   let src;
   try { src = decodeURIComponent(path).replace(/^\.\//, ''); }
@@ -226,17 +260,37 @@ export function createTranscriptText(container) {
   let byNode = new WeakMap();
   let cachedSource;
   let cachedName;
+  let cachedPdf;
   const figures = new Map();
   let template;
 
-  function render(source, groups, makeMark, name) {
-    if (source !== cachedSource || name !== cachedName) {
+  function render(source, groups, makeMark, name, hasPdf = false) {
+    if (source !== cachedSource || name !== cachedName || hasPdf !== cachedPdf) {
       template = markdownTemplate(source);
+      if (hasPdf) prepareCaptions(template.content, name);
       cachedSource = source;
       cachedName = name;
+      cachedPdf = hasPdf;
       figures.clear();
     }
     const content = template.content.cloneNode(true);
+    for (const paragraph of content.querySelectorAll('[data-caption]')) {
+      const key = paragraph.dataset.caption;
+      if (!figures.has(key)) {
+        const image = document.createElement('img');
+        image.alt = ''; // The original caption immediately follows the image.
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.onerror = () => {
+          if (figures.get(key) !== image) return;
+          figures.set(key, null);
+          image.remove();
+        };
+        figures.set(key, image);
+        image.src = apiUrl('/api/figure?' + key);
+      }
+      if (figures.get(key)) paragraph.prepend(figures.get(key));
+    }
     runs = [];
     byNode = new WeakMap();
     let groupIndex = 0;
@@ -244,7 +298,7 @@ export function createTranscriptText(container) {
     let page = 1;
     for (const marker of content.querySelectorAll('h2, [data-source-start]')) {
       if (marker.tagName === 'H2') {
-        const heading = /^Page\s+(\d+)$/i.exec(marker.textContent.trim());
+        const heading = pageHeading.exec(marker.textContent.trim());
         if (heading) page = Number(heading[1]);
         continue;
       }

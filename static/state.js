@@ -2,6 +2,7 @@ export const PALETTE = ['#a6cee3','#1f78b4','#b2df8a','#33a02c','#fb9a99','#e31a
 
 export const state = {
   currentFile: null,
+  currentFileHasPdf: false,
   rawText: '',
   annotations: [],
   codeTree: [],

@@ -202,6 +202,33 @@ class Documents(unittest.TestCase):
             with self.subTest(src=src):
                 self.assertEqual(self.client.get(url + quote(src)).status, 404)
 
+    @patch("qda_layout.detector", return_value=("python", "model"))
+    @patch("qda_pdf._page_figures")
+    def test_caption_crops_follow_rows_and_require_matching_counts(self, detect, detector):
+        (self.root / "chapter.md").write_text("## Page 5\n\nFIGURE 1.3\n\nFIGURE 1.4\n\nFIGURE 1.5")
+        pdf = self.root / "chapter.pdf"
+        pdf.write_bytes(b"pdf")
+        url = "/api/figure?name=chapter.md&page=5&count=3&caption="
+        for invalid in ("0", "4", "-1", "2.5", "100", "text"):
+            self.assertEqual(self.client.get(url + invalid).status, 404)
+        for invalid in ("page=301&count=1", "page=0&count=1", "page=5&count=-1"):
+            self.assertEqual(self.client.get(f"/api/figure?name=chapter.md&{invalid}&caption=1").status, 404)
+        detect.assert_not_called()
+        detect.return_value = [((100, 400, 500, 600), b"bottom"),
+                               ((800, 20, 1200, 310), b"right"),
+                               ((300, 40, 700, 300), b"left")]
+        for index, expected in enumerate((b"left", b"right", b"bottom"), 1):
+            response = self.client.get(url + str(index))
+            self.assertEqual(response.body, expected)
+            self.assertEqual(response.header("Content-Type"), "image/png")
+        detect.assert_called_with(pdf, "5", ("python", "model"))
+        detect.return_value = detect.return_value[:2]
+        self.assertEqual(self.client.get(url + "1").status, 204)
+        detector.return_value = None
+        self.assertEqual(self.client.get(url + "1").status, 204)
+        pdf.unlink()
+        self.assertEqual(self.client.get(url + "1").status, 404)
+
     @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler unavailable")
     @patch("qda_layout.detector", return_value=None)
     def test_pdf_figure_coordinates(self, detector):

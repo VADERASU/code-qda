@@ -45,6 +45,13 @@ labels and avoids adjacent captions. If detection is unavailable or finds
 no figures, the reader uses the original OCR coordinates. Check ambiguous
 crops against the PDF, especially on pages with several figures.
 
+When OCR keeps numbered captions such as `FIGURE 1.3` but omits all image
+links on a page, the reader can recover the diagrams from the PDF. It
+matches captions to detected figures from left to right within each row,
+then top to bottom. If the counts differ, it leaves the captions alone.
+This adds images only in the reader and preserves the Markdown and coding
+offsets.
+
 Existing imports work without another OCR run. The server caches up to
 32 MB of figure crops in memory and discards them on restart. You can
 also place PNG, JPEG, WebP or GIF files beside the Markdown or in a

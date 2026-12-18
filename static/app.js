@@ -349,6 +349,8 @@ async function loadFile(name, {resume = true, updateUrl = true, afterEdit = fals
 
   loadingFile = false;
   state.currentFile = name;
+  // A bookmarked chapter can open before the sidebar file list arrives.
+  state.currentFileHasPdf = Boolean(codesData.pdf);
   state.currentOverviewCode = null;
   state.rawText = fileData.content;
   currentTextRev = offline?.record.pending?.textRev ?? codesData.textRev;

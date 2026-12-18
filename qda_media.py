@@ -404,34 +404,40 @@ def get_figure(request: Handler, params):
     name = params.get("name", [""])[0]
     src = params.get("src", [""])[0]
     document = request.project.md_dir / name
-    content_type = FIGURE_TYPES.get(Path(src).suffix.lower())
-    if not name.endswith(".md") or not document.is_file() or not content_type or ":" in src:
+    if not name.endswith(".md") or not document.is_file():
         request._status(404)
         return
-    # Validate the literal path before joining it. document_path checks the
-    # directories and document sidecars, so check the image leaf itself too.
-    image = request.project.document_path(name.removesuffix(document.name) + src)
-    if image is None or image.is_symlink():
-        request._status(404)
-        return
-    if image.is_file():
-        if image.stat().st_size > MAX_TRANSCRIPT_UPLOAD:
-            request._status(413)
+    if src:
+        content_type = FIGURE_TYPES.get(Path(src).suffix.lower())
+        # Validate the literal path before joining it. document_path checks the
+        # directories and document sidecars, so check the image leaf itself too.
+        image = request.project.document_path(name.removesuffix(document.name) + src)
+        if not content_type or ":" in src or image is None or image.is_symlink():
+            request._status(404)
             return
-        request._serve_file(image, content_type)
-        return
+        if image.is_file():
+            if image.stat().st_size > MAX_TRANSCRIPT_UPLOAD:
+                request._status(413)
+                return
+            request._serve_file(image, content_type)
+            return
 
     pdf = document.with_suffix(".pdf")
     if not pdf.is_file() or pdf.stat().st_size > MAX_TRANSCRIPT_UPLOAD:
         request._status(404)
         return
+    page = params.get("page", ["1"])[0]
     try:
-        data = qda_pdf.figure(pdf, image.name, params.get("page", ["1"])[0])
+        if src:
+            data = qda_pdf.figure(pdf, Path(src).name, page)
+        else:
+            data = qda_pdf.caption_figure(pdf, page, params.get("caption", [""])[0],
+                                          params.get("count", [""])[0])
     except qda_pdf.PDFError as exc:
         request._status(exc.status)
         return
     if not data:
-        request._status(404)
+        request._status(404 if src else 204)
         return
     request.send_response(200)
     request.send_header("Content-Type", "image/png")

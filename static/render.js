@@ -1300,7 +1300,7 @@ export function renderText() {
     mark.dataset.title = titles.join('\n');
     mark.style.cssText = buildSpanStyle(annotations, lanes);
     return mark;
-  }, state.currentFile);
+  }, state.currentFile, state.currentFileHasPdf);
 }
 
 // --- keeping your place -----------------------------------------------------

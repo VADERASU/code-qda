@@ -77,6 +77,45 @@ def _page_figures(source, number, config):
         return crops
 
 
+def _detected_figures(source, number):
+    config = qda_layout.detector()
+    if config:
+        try:
+            return _page_figures(source, number, config)
+        except (OSError, ValueError) as exc:
+            print(f"Figure detection unavailable: {exc}", flush=True)
+    return []
+
+
+def caption_figure(source, number, ordinal, count):
+    """Match a numbered caption only when every caption has a distinct crop."""
+    if (not re.fullmatch(r"[0-9]{1,3}", number) or not 1 <= int(number) <= MAX_PAGES
+            or not re.fullmatch(r"[1-9][0-9]?", ordinal)
+            or not re.fullmatch(r"[1-9][0-9]?", count) or int(ordinal) > int(count)):
+        raise PDFError("Invalid figure position.", 404)
+    crops = _detected_figures(source, number)
+    if len(crops) != int(count):
+        return None
+
+    # Detector output is confidence-ordered. Read across each row first,
+    # allowing for different top edges on skewed or unevenly sized plots.
+    remaining = sorted(crops, key=lambda crop: crop[0][1])
+    ordered = []
+    while remaining:
+        (_, top, _, bottom), _ = remaining[0]
+        row, later = [], []
+        for crop in remaining:
+            _, y0, _, y1 = crop[0]
+            overlap = min(bottom, y1) - y0
+            if 2 * overlap >= min(bottom - top, y1 - y0):
+                row.append(crop)
+            else:
+                later.append(crop)
+        ordered.extend(sorted(row, key=lambda crop: crop[0][0]))
+        remaining = later
+    return ordered[int(ordinal) - 1][1]
+
+
 def figure(source, filename, page):
     """Render an olmOCR figure from its page-relative pixel coordinates."""
     match = re.fullmatch(r"page_(?:([0-9]{1,3})_)?([0-9]{1,4})_([0-9]{1,4})_"
@@ -90,23 +129,17 @@ def figure(source, filename, page):
             or int(x) >= 2048 or int(y) >= 2048
             or not 0 < int(width) <= 2048 or not 0 < int(height) <= 2048):
         return None
-    config = qda_layout.detector()
-    if config:
-        try:
-            crops = _page_figures(source, number, config)
-        except (OSError, ValueError, PDFError) as exc:
-            print(f"Figure detection unavailable, using OCR coordinates: {exc}", flush=True)
-        else:
-            if crops:
-                # The OCR rectangle can miss the picture entirely. Use its
-                # centre to distinguish nearby diagrams, not to clip them.
-                cx, cy = 2 * int(x) + int(width), 2 * int(y) + int(height)
+    crops = _detected_figures(source, number)
+    if crops:
+        # The OCR rectangle can miss the picture entirely. Use its
+        # centre to distinguish nearby diagrams, not to clip them.
+        cx, cy = 2 * int(x) + int(width), 2 * int(y) + int(height)
 
-                def distance(crop):
-                    (left, top, right, bottom), _ = crop
-                    return (left + right - cx) ** 2 + (top + bottom - cy) ** 2
+        def distance(crop):
+            (left, top, right, bottom), _ = crop
+            return (left + right - cx) ** 2 + (top + bottom - cy) ** 2
 
-                return min(crops, key=distance)[1]
+        return min(crops, key=distance)[1]
 
     with _figures, tempfile.TemporaryDirectory(prefix="qda-figure-") as tmp:
         _run(tmp, "pdftoppm", "-png", "-singlefile", "-f", number, "-l", number,

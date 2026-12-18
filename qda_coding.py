@@ -349,6 +349,8 @@ def get_codes(request: Handler, params):
             result.update(content=raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"),
                           textRev=hashlib.sha256(raw).hexdigest()[:32],
                           owner=request.user["email"] if request.user else None)
+            if fp.with_suffix(".pdf").is_file():
+                result["pdf"] = True
     request._json(result)
 
 

@@ -512,6 +512,45 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("document.querySelector('#inline-editor textarea').value"), source)
         b.js("document.getElementById('inline-cancel').click()")
 
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler unavailable")
+    def test_pdf_captions_without_image_links(self):
+        from test_documents import sample_pdf
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        source = ("## Page 5\n\nFIGURE 1.3\nDriver and beverage\n\n■ FIGURE 1.4 Driver and ball\n\n"
+                  "Figure 1.5 shows the scores.\n\n`FIGURE 1.6`\n\n## Page 6\n\nFIGURE 1.5 Scores")
+        (project.md_dir / "chapter.md").write_text(source)
+        (project.md_dir / "chapter.pdf").write_bytes(sample_pdf())
+        label = "Driver and beverage"
+        start = source.index(label)
+        (project.md_dir / "chapter.annot.json").write_text(json.dumps([
+            {"id": "note", "codeId": "code-root1", "text": label,
+             "start": start, "end": start + len(label)}
+        ]))
+
+        def png(width):
+            return subprocess.check_output(
+                ["pdftoppm", "-singlefile", "-png", "-scale-to", str(width), "-"], input=sample_pdf())
+
+        crops = [((848, 223, 1279, 601), png(100)), ((331, 230, 709, 586), png(80))]
+        server = support.local_server(self, project)
+        with mock.patch("qda_pdf._detected_figures", return_value=crops):
+            b.go(f"http://localhost:{server.port}/?file=chapter.md")
+            b.wait_for("""document.querySelectorAll('#text-display img').length === 2
+                && [...document.images].every(img => img.complete && img.naturalWidth)""")
+            self.assertEqual(b.js("""Array.from(document.querySelectorAll('#text-display img'),
+                img => [img.naturalWidth, img.parentNode.textContent])"""),
+                             [[80, "FIGURE 1.3\nDriver and beverage"], [100, "■ FIGURE 1.4 Driver and ball"]])
+            self.assertEqual(b.js("document.querySelector('#text-display .coded').textContent"), label)
+            self.assertIn("FIGURE 1.5 Scores", b.js("document.getElementById('text-display').textContent"))
+            b.js("""window.firstFigure = document.querySelector('#text-display img');
+                import('/static/render.js').then(module => module.renderText())""")
+            self.assertTrue(b.js("firstFigure === document.querySelector('#text-display img')"))
+            b.js("document.getElementById('edit-text-btn').click()")
+            b.wait_for("!document.getElementById('inline-editor').hidden")
+            self.assertEqual(b.js("document.querySelector('#inline-editor textarea').value"), source)
+            b.js("document.getElementById('inline-cancel').click()")
+
     def test_ocr_tables(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))
