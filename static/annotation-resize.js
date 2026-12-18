@@ -3,7 +3,7 @@ import {lineRects} from './text-geometry.js';
 import {isTouch, layoutViewport} from './touch.js';
 
 export function createAnnotationResizer({textDisplay, transcriptText, main, fileBar, codeLabel, onSave}) {
-  const {rangeFor, offsetAt, step} = transcriptText;
+  const {rangeFor, offsetAt, spanFor, snap, step} = transcriptText;
   const layer = document.createElement('div');
   layer.id = 'annotation-resize';
   layer.hidden = true;
@@ -81,8 +81,10 @@ export function createAnnotationResizer({textDisplay, transcriptText, main, file
 
   function setBoundary(edge, offset) {
     if (!editing) return;
-    const start = edge === 'start' ? Math.max(0, Math.min(offset, editing.end - 1)) : editing.start;
-    const end = edge === 'end' ? Math.max(editing.start + 1, Math.min(offset, state.rawText.length)) : editing.end;
+    // A handle dragged into a formula stops at a whole part of its TeX.
+    const {start, end} = snap(
+      edge === 'start' ? Math.max(0, Math.min(offset, editing.end - 1)) : editing.start,
+      edge === 'end' ? Math.max(editing.start + 1, Math.min(offset, state.rawText.length)) : editing.end);
     if (!rangeFor(start, end)) return;
     Object.assign(editing, {start, end});
     draw();
@@ -178,12 +180,10 @@ export function createAnnotationResizer({textDisplay, transcriptText, main, file
     if (!editing || drag) return;
     const selection = window.getSelection();
     if (!selection.rangeCount || selection.isCollapsed) return;
-    const range = selection.getRangeAt(0);
-    const start = offsetAt(range.startContainer, range.startOffset, 'start');
-    const end = offsetAt(range.endContainer, range.endOffset, 'end');
-    if (start !== null && end !== null && rangeFor(start, end)) {
-      editing.start = start;
-      editing.end = end;
+    const span = spanFor(selection.getRangeAt(0));
+    if (span && rangeFor(span.start, span.end)) {
+      editing.start = span.start;
+      editing.end = span.end;
       draw();
     }
   }

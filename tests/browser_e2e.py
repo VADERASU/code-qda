@@ -663,6 +663,139 @@ class E2E(unittest.TestCase):
         self.assertEqual((annotations[-1]["start"], annotations[-1]["end"], annotations[-1]["text"]),
                          (start, end, saved_text))
 
+    def test_equation_parts(self):
+        """Part of an equation selects, codes and highlights as whole TeX: a
+        symbol, a script, a fraction or a run of neighbours, never TeX cut in
+        two. On a phone a tap picks a symbol and each further tap widens it."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        source = ("Replication:\n\n\\[\n\\sigma_{\\overline{y}}^2 = \\frac{\\sigma^2}{n}\n\\]\n\n"
+                  "With \\( y_1 = 145 \\) and \\( \\left( a + b \\right) \\) here.\n")
+        (project.md_dir / "alpha.tx.json").unlink()
+        (project.md_dir / "alpha.md").write_text(source, encoding="utf-8")
+        path = project.md_dir / "alpha.annot.json"
+        numerator = source.index("{\\sigma^2}")
+        path.write_text(json.dumps([{"id": "ann-1", "codeId": "code-root1", "text": "{\\sigma^2}",
+                                     "start": numerator, "end": numerator + len("{\\sigma^2}")}]),
+                        encoding="utf-8")
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelectorAll('#text-display [data-math]').length === 3")
+
+        # Coding on part of a formula marks that part, not the formula.
+        self.assertEqual(b.js("document.querySelector('#text-display msup.coded')?.dataset.ids"), "ann-1")
+        self.assertIsNone(b.js("document.querySelector('#text-display .coded > [data-math]')"))
+
+        def select(script):
+            b.js(f"""(() => {{
+                const display = document.querySelector('#text-display');
+                const math = [...display.querySelectorAll('[data-math]')];
+                const text = (element, at = 0) => [element.firstChild, at];
+                const selection = window.getSelection();
+                selection.setBaseAndExtent(...{script});
+            }})()""")
+
+        def code_selection(script=None, clicks=None):
+            """Select with a mouse, code it, and return the saved span's text:
+            a selection set in script, or `clicks` quick clicks on (selector, n)."""
+            count = len(json.loads(path.read_text()))
+            if clicks:
+                selector, n = clicks
+                point = b.js(f"""(() => {{ const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
+                    return {{x: r.left + r.width / 2, y: r.top + r.height / 2}}; }})()""")
+                b.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+                for detail in range(1, n + 1):
+                    for kind in ("mousePressed", "mouseReleased"):
+                        b.call("Input.dispatchMouseEvent", type=kind, button="left", clickCount=detail, **point)
+            else:
+                select(script)
+                b.js("document.querySelector('#text-display').dispatchEvent(new MouseEvent('mouseup', {bubbles: true}))")
+            b.wait_for("!document.getElementById('popover').hidden")
+            self.assertEqual(b.js("document.getElementById('code-input').value"), "")
+            b.js("""(() => {
+                const input = document.getElementById('code-input');
+                input.value = 'Tools';
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                document.getElementById('code-save').click();
+            })()""")
+            deadline = time.monotonic() + 8
+            while len(annotations := json.loads(path.read_text())) == count and time.monotonic() < deadline:
+                b.drain(0.2)
+            self.assertEqual(len(annotations), count + 1)
+            return annotations[-1]["text"]
+
+        # From the numerator's σ to the denominator: the whole fraction.
+        self.assertEqual(code_selection("""[...text(math[0].querySelector('mfrac mi')),
+            ...text(math[0].querySelector('mfrac').lastElementChild, 1)]"""), "\\frac{\\sigma^2}{n}")
+        b.wait_for("document.querySelector('#text-display mfrac.coded') !== null")
+        # Neighbours in a row stay a run: y₁ and the equals sign.
+        self.assertEqual(code_selection("""[...text(math[1].querySelector('mi')),
+            ...text(math[1].querySelector('mo'), 1)]"""), "y_1 =")
+        # Inside \\left( \\right), the terms without the brackets. A bracket
+        # brings in all of it, here the formula's whole content: the formula.
+        self.assertEqual(code_selection("""[...text(math[2].querySelectorAll('mi')[0]),
+            ...text(math[2].querySelectorAll('mi')[1], 1)]"""), "a + b")
+        self.assertEqual(code_selection("""[...text(math[2].querySelector('mo[fence]')),
+            ...text(math[2].querySelector('mo:not([fence])'), 1)]"""), "\\( \\left( a + b \\right) \\)")
+        # From the text before into a formula: all of the formula, delimiters too.
+        self.assertEqual(code_selection("""[math[1].previousSibling, 0,
+            ...text(math[1].querySelector('mi'), 1)]"""), "With \\( y_1 = 145 \\)")
+        # Browsers find no words in MathML: a double click picks the symbol,
+        # and a third quick click widens it, here to the whole formula.
+        self.assertEqual(code_selection(clicks=("#text-display [data-math=inline] semantics > mrow > mn:last-child", 2)), "145")
+        self.assertEqual(code_selection(clicks=("#text-display [data-math=inline] semantics > mrow > mn:last-child", 3)),
+                         "\\( y_1 = 145 \\)")
+        # A coded part's card opens on a click, as on text.
+        b.js("document.querySelector('#text-display mfrac.coded').dispatchEvent(new MouseEvent('click', {bubbles: true}))")
+        b.wait_for("!document.getElementById('annotation-card').hidden")
+        b.js("document.body.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))")
+        b.wait_for("document.getElementById('annotation-card').hidden")
+
+        # On a phone: a tap selects a symbol, taps widen it, and the bar codes it.
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        b.wait_for("innerWidth === 390")
+        bar = "document.getElementById('selection-bar')"
+        sigma = "#text-display msubsup > mi"
+        b.js(f"document.querySelector({json.dumps(sigma)}).scrollIntoView({{block: 'center'}})", settle=0.2)
+        widened = []
+        for _ in range(4):
+            self.tap(sigma)
+            b.wait_for(f"!{bar}.hidden")
+            b.drain(0.3)
+            widened.append(b.js("document.getElementById('selection-bar-text').textContent"))
+        formula = "\\[ \\sigma_{\\overline{y}}^2 = \\frac{\\sigma^2}{n} \\]"
+        self.assertEqual(widened, [
+            "“\\sigma” · tap again to widen",
+            "“\\sigma_{\\overline{y}}^2” · tap again to widen",
+            f"“{formula[:40].rstrip()}…”",
+            "“\\sigma” · tap again to widen",
+        ])
+        self.assertTrue(b.js(f"""(() => {{ const range = window.getSelection().getRangeAt(0);
+            const sigma = document.querySelector({json.dumps(sigma)});
+            return range.startContainer === sigma.firstChild && range.endContainer === sigma.firstChild; }})()"""))
+        count = len(json.loads(path.read_text()))
+        self.tap("#selection-code-btn")
+        b.wait_for("!document.getElementById('popover').hidden")
+        self.assertEqual(b.js("document.getElementById('code-input').value"), "")
+        b.js("""(() => {
+            const input = document.getElementById('code-input');
+            input.value = 'Tools';
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+        })()""")
+        self.tap("#code-save")
+        deadline = time.monotonic() + 8
+        while len(annotations := json.loads(path.read_text())) == count and time.monotonic() < deadline:
+            b.drain(0.2)
+        self.assertEqual(annotations[-1]["text"], "\\sigma")
+        # A tap on coded math opens its card instead.
+        b.wait_for("document.querySelector('#text-display msubsup > mi.coded') !== null")
+        self.tap("#text-display mfrac.coded mi:last-child")
+        b.wait_for("!document.getElementById('annotation-card').hidden")
+        self.assertTrue(b.js(f"{bar}.hidden"))
+
     def tap(self, selector=None, point=None):
         """A finger tap. Chromium turns the touches into pointer events and a click.
         It lands on the first line box: a wrapped span's middle may be off its text."""

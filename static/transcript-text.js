@@ -274,6 +274,76 @@ function markdownTemplate(source) {
   return template;
 }
 
+// --- parts of an equation ----------------------------------------------------
+// A typeset formula is a tree, not a line of text, and its symbols are not in
+// source order. Each element that came from the TeX carries its Markdown
+// offsets (see math.js). A selection inside a formula covers a unit that is
+// whole TeX by itself: one element (a symbol, a scripted atom, a fraction) or
+// a run of neighbours in a row, such as the a + b inside \left( \right).
+
+// Elements whose children sit side by side in source order.
+const rows = new Set(['mrow', 'mstyle', 'mpadded', 'mphantom', 'msqrt', 'menclose', 'merror', 'mtd']);
+
+function mathParts(marker) {
+  return [...marker.querySelectorAll('[data-from]')].map(element => ({
+    element, from: Number(element.getAttribute('data-from')), to: Number(element.getAttribute('data-to'))
+  }));
+}
+
+// Generated pieces (a fence, an accent's bar) have no TeX of their own.
+// Others span the TeX of what they contain.
+function extentOf(element) {
+  if (element.hasAttribute('data-from')) {
+    return {from: Number(element.getAttribute('data-from')), to: Number(element.getAttribute('data-to'))};
+  }
+  let from = Infinity, to = -Infinity;
+  for (const part of element.querySelectorAll('[data-from]')) {
+    from = Math.min(from, Number(part.getAttribute('data-from')));
+    to = Math.max(to, Number(part.getAttribute('data-to')));
+  }
+  return from < to ? {from, to} : null;
+}
+
+// The outermost parts lying wholly between two offsets, in document order.
+// Parts are in tree order, so whatever an accepted part contains follows it.
+function partsWithin(run, start, end) {
+  const outer = [];
+  for (const part of run.parts) {
+    if (part.from < start || part.to > end) continue;
+    if (outer.length && outer.at(-1).element.contains(part.element)) continue;
+    outer.push(part);
+  }
+  return outer;
+}
+
+function textEdge(element, last) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  if (last) while (walker.nextNode()) node = walker.currentNode;
+  return node;
+}
+
+// An element is marked once, by the outermost part each code covers. Marks
+// nest, so a part inside another coded part shows both. Its card lists every
+// code on it, the formula's own included.
+function markParts(run, partial, whole, makeMark) {
+  const covers = (annotation, part) => annotation.start <= part.from && annotation.end >= part.to;
+  const byElement = new Map(run.parts.map(part => [part.element, part]));
+  for (const part of run.parts) {
+    const covering = partial.filter(annotation => covers(annotation, part));
+    if (!covering.length) continue;
+    const parent = byElement.get(part.element.parentElement?.closest('[data-from]'));
+    const own = parent ? covering.filter(annotation => !covers(annotation, parent)) : covering;
+    if (!own.length) continue;
+    const mark = makeMark([...covering, ...whole]);
+    for (const {name, value} of mark.attributes) {
+      if (name === 'class') part.element.classList.add(...mark.classList);
+      else if (name !== 'style') part.element.setAttribute(name, value);
+    }
+    part.element.style.cssText = makeMark(own).style.cssText;
+  }
+}
+
 function sourcePosition(run, index, edge) {
   if (run.end - run.start === run.node.length) return run.start + index;
   // A decoded entity is one source unit, even if it displays several characters.
@@ -358,22 +428,27 @@ export function createTranscriptText(container) {
 
       while (groups[groupIndex]?.end <= start) groupIndex++;
       if (marker.dataset.math) {
-        // Typesetting can reorder symbols. Keep the equation as a single
-        // selectable source unit, including its original delimiters.
-        const walker = document.createTreeWalker(marker, NodeFilter.SHOW_TEXT);
-        const node = walker.nextNode();
+        // One run for the whole equation, delimiters included. Its parts map
+        // a selection or a coded span inside it to source offsets.
+        const node = textEdge(marker, false);
         if (!node) continue;
-        let last = node;
-        while (walker.nextNode()) last = walker.currentNode;
-        const run = {node, last, start, end, math: marker};
+        const run = {node, last: textEdge(marker, true), start, end, math: marker, parts: mathParts(marker)};
         runs.push(run);
         byNode.set(marker, run);
-        const covering = new Set();
+        const touching = new Set();
         for (let i = groupIndex; i < groups.length && groups[i].start < end; i++) {
-          groups[i].annotations.forEach(annotation => covering.add(annotation));
+          groups[i].annotations.forEach(annotation => touching.add(annotation));
         }
-        if (covering.size) {
-          const mark = makeMark([...covering]);
+        // Coding that covers only part of the formula marks those elements.
+        // Anything that maps to no whole element marks the formula.
+        const whole = [], partial = [];
+        for (const annotation of touching) {
+          const inside = annotation.start > start || annotation.end < end;
+          (inside && partsWithin(run, annotation.start, annotation.end).length ? partial : whole).push(annotation);
+        }
+        if (partial.length) markParts(run, partial, whole, makeMark);
+        if (whole.length) {
+          const mark = makeMark(whole);
           marker.before(mark);
           mark.append(marker);
         }
@@ -443,18 +518,116 @@ export function createTranscriptText(container) {
     const to = runs[firstRun(run => run.start >= end) - 1];
     if (!from || !to || from.start > to.start) return null;
     const range = document.createRange();
-    range.setStart(from.node, from.math ? 0 : textPosition(from, start, 'start'));
-    if (to.math) range.setEnd(to.last, to.last.length);
+    // Inside a formula, begin and end in the text of its outermost parts so
+    // the range has a caret position to anchor a popover on.
+    const first = from.math && from.start < start ? partsWithin(from, start, end)[0] : null;
+    const last = to.math && end < to.end ? partsWithin(to, start, end).at(-1) : null;
+    const firstText = first && textEdge(first.element, false);
+    const lastText = last && textEdge(last.element, true);
+    if (firstText) range.setStart(firstText, 0);
+    else if (first) range.setStartBefore(first.element);
+    else range.setStart(from.node, from.math ? 0 : textPosition(from, start, 'start'));
+    if (lastText) range.setEnd(lastText, lastText.length);
+    else if (last) range.setEndAfter(last.element);
+    else if (to.math) range.setEnd(to.last, to.last.length);
     else range.setEnd(to.node, textPosition(to, end, 'end'));
     return range;
+  }
+
+  // The formula an offset falls strictly inside, past its opening delimiter.
+  function mathRunAt(offset) {
+    const run = runs[firstRun(item => item.end > offset)];
+    return run?.math && run.start < offset ? run : null;
+  }
+
+  function mathRunOf(node) {
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    return byNode.get(element?.closest('[data-math]')) ?? null;
+  }
+
+  // The part a boundary inside a formula touches, or null for the formula's
+  // own wrapping.
+  function partAt(run, node, index, edge) {
+    let target = node;
+    if (node.nodeType === Node.ELEMENT_NODE) target = node.childNodes[edge === 'start' ? index : index - 1] ?? node;
+    const element = target.nodeType === Node.ELEMENT_NODE ? target : target.parentElement;
+    const part = element?.closest('[data-from]');
+    return part && run.math.contains(part) ? extentOf(part) : null;
+  }
+
+  // The smallest whole-TeX unit holding start..end inside one formula. All of
+  // its content means the formula, delimiters included.
+  function mathUnit(run, start, end, larger = false) {
+    let cover = null;
+    for (const part of run.parts) {
+      if (part.from > start || part.to < end || (larger && part.from === start && part.to === end)) continue;
+      if (!cover || part.to - part.from <= cover.to - cover.from) cover = part;
+    }
+    if (!cover) return {start: run.start, end: run.end};
+    let unit = {start: cover.from, end: cover.to};
+    if (!larger && rows.has(cover.element.localName)) {
+      // Narrow to the neighbours touched, unless the selection takes in the
+      // row's own TeX around them, such as \left( or a brace.
+      const kids = [...cover.element.children].map(extentOf).filter(Boolean);
+      const touched = kids.filter(kid => kid.to > start && kid.from < end);
+      if (touched.length && start >= kids[0].from && end <= kids.at(-1).to) {
+        unit = {start: touched[0].from, end: touched.at(-1).to};
+      }
+    }
+    const content = run.parts[0];
+    if (unit.start <= content.from && unit.end >= content.to) return {start: run.start, end: run.end};
+    return unit;
+  }
+
+  // Widen a span so it never cuts a formula's TeX in two: one that runs out of
+  // a formula takes all of it, one within a formula takes a whole unit.
+  function snap(start, end) {
+    const first = mathRunAt(start), last = mathRunAt(end);
+    if (first && first === last) return mathUnit(first, start, end);
+    return {start: first ? first.start : start, end: last ? last.end : end};
+  }
+
+  // Source offsets for a DOM range, snapped as above, or null. `math` says the
+  // span is all or part of one formula, whose typeset text is out of order.
+  function spanFor(range) {
+    let start = offsetAt(range.startContainer, range.startOffset, 'start');
+    let end = offsetAt(range.endContainer, range.endOffset, 'end');
+    if (start === null || end === null || start >= end) return null;
+    ({start, end} = snap(start, end));
+    const run = runs[firstRun(item => item.end > start)];
+    return {start, end, math: Boolean(run?.math && run.start <= start && end <= run.end)};
+  }
+
+  // The unit for a tap on a node in a formula, and the next one out from a
+  // span: from a symbol to its script, fraction and on to the formula.
+  function mathUnitAt(node) {
+    const run = node && container.contains(node) ? mathRunOf(node) : null;
+    if (!run) return null;
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const part = element.closest('[data-from]');
+    if (!part || !run.math.contains(part)) return {start: run.start, end: run.end};
+    const {from, to} = extentOf(part);
+    return mathUnit(run, from, to);
+  }
+
+  // Null once the span is the whole formula, or is not inside one.
+  function widen(start, end) {
+    const run = mathRunAt(start);
+    return run && end <= run.end ? mathUnit(run, start, end, true) : null;
   }
 
   function offsetAt(node, index, edge) {
     if (!node || !container.contains(node)) return null;
     const run = byNode.get(node);
-    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-    const math = run || byNode.get(element?.closest('[data-math]'));
-    if (math?.math) return edge === 'start' ? math.start : math.end;
+    const math = run?.math ? run : mathRunOf(node);
+    if (math) {
+      const part = partAt(math, node, index, edge);
+      if (!part) return edge === 'start' ? math.start : math.end;
+      // A boundary at the far end of a symbol's text takes none of it.
+      const past = node.nodeType === Node.TEXT_NODE && node.length > 0
+        && index === (edge === 'start' ? node.length : 0);
+      return (edge === 'start') !== past ? part.from : part.to;
+    }
     if (run) return sourcePosition(run, index, edge);
     // Selections can end on an element boundary or in the whitespace the
     // renderer inserts between blocks. Use the text nearest the selected side.
@@ -497,5 +670,6 @@ export function createTranscriptText(container) {
     return range;
   }
 
-  return {render, rangeFor, offsetAt, step, characterAt, get runs() { return runs; }};
+  return {render, rangeFor, offsetAt, spanFor, snap, mathUnitAt, widen, step, characterAt,
+    get runs() { return runs; }};
 }

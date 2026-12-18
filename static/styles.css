@@ -959,7 +959,6 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
   font-size: 1.1em;
   line-height: normal;
   white-space: nowrap;
-  user-select: all;
 }
 #text-display [data-math="display"] {
   display: block;

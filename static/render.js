@@ -856,15 +856,16 @@ function openCodePopover({rect, range = null, anchorRange = null, initialText = 
   if (initialText) dom.codeInput.select();
 }
 
-function openPopoverForSpan({start, end, text}, rect, anchorRange = null) {
+function openPopoverForSpan({start, end, text, typeset}, rect, anchorRange = null) {
   const range = transcriptText.rangeFor(start, end);
   if (!range) return;
   // A selected word or short phrase makes a useful starting query. Keep the
   // whole passage unchanged, and leave longer passages ready for a code name.
+  // A formula is no code name.
   const query = text.trim();
   openCodePopover({
     rect, range, anchorRange,
-    initialText: anchorRange && query.split(/\s+/).length <= 2 ? query : '',
+    initialText: anchorRange && !typeset && query.split(/\s+/).length <= 2 ? query : '',
     onPick: codeId => uiHandlers.onApplyCode(codeId)
   });
   if (!dom.popover.hidden) state.pendingSelection = {start, end, text: state.rawText.slice(start, end)};
@@ -889,12 +890,16 @@ function spanFromSelection() {
   if (!dom.textDisplay.contains(range.commonAncestorContainer)) {
     return null;
   }
-  const start = transcriptText.offsetAt(range.startContainer, range.startOffset, 'start');
-  const end = transcriptText.offsetAt(range.endContainer, range.endOffset, 'end');
-  if (start === null || end === null || start >= end) {
+  const span = transcriptText.spanFor(range);
+  if (!span) {
     return null;
   }
-  return {start, end, text: selection.toString(), selection, range};
+  // A formula's typeset text is out of order (σ2 for σ²); its TeX reads true.
+  // Neither makes a code name to start from.
+  const text = span.math ? state.rawText.slice(span.start, span.end) : selection.toString();
+  const typeset = span.math
+    || [...dom.textDisplay.querySelectorAll('[data-math]')].some(formula => range.intersectsNode(formula));
+  return {...span, typeset, text, selection, range};
 }
 
 // --- coding a finger's selection ---------------------------------------------
@@ -936,9 +941,13 @@ function updateSelectionBar() {
   }
   // The selection, not an earlier tap's card, is what the reader is on now.
   annotationInspector?.hide();
-  barSpan = {start: span.start, end: span.end, text: span.text, file: state.currentFile, rawText: state.rawText};
+  barSpan = {start: span.start, end: span.end, text: span.text, typeset: span.typeset,
+    file: state.currentFile, rawText: state.rawText};
   const preview = span.text.replace(/\s+/g, ' ').trim();
-  dom.selectionBarText.textContent = `“${preview.length > 40 ? `${preview.slice(0, 40).trimEnd()}…` : preview}”`;
+  const tapped = tappedSpan?.start === span.start && tappedSpan.end === span.end
+    && transcriptText.widen(span.start, span.end);
+  dom.selectionBarText.textContent = `“${preview.length > 40 ? `${preview.slice(0, 40).trimEnd()}…` : preview}”`
+    + (tapped ? ' · tap again to widen' : '');
   dom.selectionBar.hidden = false;
   positionSelectionBar();
 }
@@ -957,6 +966,77 @@ function codeBarSelection() {
   const anchorRange = range.cloneRange();
   anchorRange.collapse(false);
   openPopoverForSpan(span, anchorRange.getBoundingClientRect(), anchorRange);
+}
+
+// --- picking out part of an equation -----------------------------------------
+// System handles are too coarse for one symbol in a formula, and browsers find
+// no words in one to double-click. A tap on a symbol selects it, so the
+// selection bar offers to code it, and each tap inside the selection widens
+// it: σ, σ², the fraction, the whole formula, then σ again. With a mouse, a
+// double click selects the symbol and each further quick click widens it.
+// A tap on coded math opens its card, as on text, unless a selection in that
+// formula is already being refined.
+
+let mathTap = null;
+let tappedSpan = null;
+
+const holds = (outer, inner) => Boolean(outer) && outer.start <= inner.start && outer.end >= inner.end;
+
+function widenOrPick(tapped, refining) {
+  return (holds(refining, tapped) && transcriptText.widen(refining.start, refining.end)) || tapped;
+}
+
+function selectMath(span) {
+  const range = transcriptText.rangeFor(span.start, span.end);
+  if (!range) return false;
+  tappedSpan = span;
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
+}
+
+function tapMath(target) {
+  const tapped = transcriptText.mathUnitAt(target);
+  if (!tapped) return false;
+  const current = spanFromSelection();
+  const refining = current?.math ? current : null;
+  if (target.closest('.coded[data-ids]') && !holds(refining, tapped)) return false;
+  return selectMath(widenOrPick(tapped, refining));
+}
+
+function bindMathPicking() {
+  const display = dom.textDisplay;
+  display.addEventListener('mousedown', event => {
+    if (isTouch() || event.button !== 0 || event.detail < 2 || annotationResizer.active
+        || state.currentFile === null || state.navigating) return;
+    const tapped = event.target.closest?.('[data-math]') && transcriptText.mathUnitAt(event.target);
+    if (!tapped) return;
+    // In place of the browser's own word selection. The mouseup that follows
+    // opens the popover on it, as for a word.
+    event.preventDefault();
+    selectMath(event.detail > 2 ? widenOrPick(tapped, tappedSpan) : tapped);
+  });
+  display.addEventListener('touchstart', event => {
+    const [touch] = event.touches;
+    mathTap = event.touches.length === 1 && event.target.closest?.('[data-math]')
+      ? {x: touch.clientX, y: touch.clientY, time: event.timeStamp, target: event.target} : null;
+  }, {passive: true});
+  display.addEventListener('touchmove', event => {
+    const [touch] = event.touches;
+    if (mathTap && Math.hypot(touch.clientX - mathTap.x, touch.clientY - mathTap.y) > 10) mathTap = null;
+  }, {passive: true});
+  display.addEventListener('touchcancel', () => { mathTap = null; });
+  display.addEventListener('touchend', event => {
+    const tap = mathTap;
+    mathTap = null;
+    // A long press is the system's own selection; leave it be.
+    if (!tap || event.timeStamp - tap.time > 500 || annotationResizer.active || !dom.popover.hidden
+        || state.currentFile === null || state.navigating) return;
+    // Cancelling the tap keeps the system from clearing the new selection
+    // and from sending the click that would open a card.
+    if (tapMath(tap.target)) event.preventDefault();
+  });
 }
 
 function setupAnnotationInspector() {
@@ -982,6 +1062,7 @@ function setupAnnotationInspector() {
 export function bindUiEvents(handlers) {
   uiHandlers = handlers;
   setupAnnotationInspector();
+  bindMathPicking();
   window.addEventListener('resize', positionCodePopover);
   window.addEventListener('resize', positionSelectionBar);
   // The iOS keyboard resizes and pans only the visual viewport.
