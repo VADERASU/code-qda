@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from support import Client, fixture_project, local_server, temp_dir
 from test_upload import upload
+import qda_layout
 import qda_pdf
 
 
@@ -92,6 +93,38 @@ time.sleep(.5)
                 process.kill()
 
 
+class FigureLayout(unittest.TestCase):
+    def test_padding_stops_at_page_and_caption_edges(self):
+        detections = [
+            ("figure", (5, 35, 195, 190)), ("figure_caption", (0, 200, 200, 230)),
+            ("figure", (250, 20, 399, 270)), ("figure_caption", (205, 100, 240, 145)),
+            ("plain text", (10, 0, 80, 15)), ("figure", (0, 0, 0, 0)),
+        ]
+        self.assertEqual(list(qda_layout.figure_boxes(detections, 400, 280)),
+                         [(0, 19, 201, 196), (244, 4, 400, 280)])
+
+    @patch("qda_layout.detector", return_value=("python", "model"))
+    @patch("qda_pdf._run")
+    def test_match_two_diagrams_and_invalidate_on_replacement(self, render, detector):
+        pdf = temp_dir(self) / "chapter.pdf"
+        pdf.write_bytes(b"original")
+
+        def detect(config, page):
+            (page.parent / "0.png").write_bytes(b"lower")
+            (page.parent / "1.png").write_bytes(b"upper")
+            return [(712, 1397, 1412, 1975), (529, 214, 1405, 761)]
+
+        with patch("qda_layout.detect", side_effect=detect) as run:
+            self.assertEqual(qda_pdf.figure(pdf, "page_246_180_1097_355.png", "16"), b"upper")
+            self.assertEqual(qda_pdf.figure(pdf, "page_246_1097_1097_355.png", "16"), b"lower")
+            self.assertEqual(qda_pdf.figure(pdf, "page_16_246_1097_1097_355.png", "1"), b"lower")
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(render.call_count, 1)
+            pdf.write_bytes(b"replacement")
+            self.assertEqual(qda_pdf.figure(pdf, "page_246_180_1097_355.png", "16"), b"upper")
+            self.assertEqual(run.call_count, 2)
+
+
 class Documents(unittest.TestCase):
     def setUp(self):
         self.project = fixture_project(temp_dir(self))
@@ -170,7 +203,8 @@ class Documents(unittest.TestCase):
                 self.assertEqual(self.client.get(url + quote(src)).status, 404)
 
     @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler unavailable")
-    def test_pdf_figure_coordinates(self):
+    @patch("qda_layout.detector", return_value=None)
+    def test_pdf_figure_coordinates(self, detector):
         (self.root / "paper.md").write_text("## Page 2\n\n![Plot](page_1096_1342_410_180.png)")
         (self.root / "paper.pdf").write_bytes(
             sample_pdf(bytes(600 * 300)).replace(b"600 300]", b"600 600]"))
@@ -187,6 +221,18 @@ class Documents(unittest.TestCase):
                             "5000_1_1_1.png", "1_1_30000_30000.png", "other.png"):
                 self.assertEqual(self.client.get(url + invalid).status, 404)
             run.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler unavailable")
+    @patch("qda_layout.detector", return_value=("python", "model"))
+    def test_figure_detection_fallback(self, detector):
+        pdf = self.root / "paper.pdf"
+        pdf.write_bytes(sample_pdf())
+        with patch("qda_layout.detect", side_effect=[TimeoutError(), []]) as detect:
+            for _ in range(3):
+                data = qda_pdf.figure(pdf, "page_50_40_100_80.png", "1")
+                self.assertEqual(struct.unpack(">II", data[16:24]), (100, 80))
+            # Retry transient failures, but remember that a page had no figures.
+            self.assertEqual(detect.call_count, 2)
 
     @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
     def test_existing_pdf_requires_explicit_import(self):

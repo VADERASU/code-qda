@@ -472,13 +472,27 @@ class E2E(unittest.TestCase):
         ]))
         (folder / "plot copy.png").write_bytes(subprocess.check_output(
             ["pdftoppm", "-singlefile", "-png", "-scale-to", "50", "-"], input=sample_pdf()))
+        # Return a corrected crop wider than the placeholder in the Markdown.
+        def detect(config, page):
+            # The second page has a solid black lower half. Exercise the
+            # original coordinate fallback for that page.
+            if bytes(1024) in page.read_bytes():
+                return []
+            (page.parent / "0.png").write_bytes(subprocess.check_output(
+                ["pdftoppm", "-singlefile", "-png", "-scale-to", "470", "-"],
+                input=sample_pdf()))
+            return [(0, 0, 470, 235)]
+
         server = support.local_server(self, project)
-        b.go(f"http://localhost:{server.port}/?file=Book%2Fchapter.md")
-        b.wait_for("document.querySelectorAll('#text-display img').length === 3")
-        b.wait_for("[...document.images].every(img => img.complete && img.naturalWidth)")
+        with mock.patch("qda_layout.detector", return_value=("python", "model")), \
+                mock.patch("qda_layout.detect", side_effect=detect):
+            b.go(f"http://localhost:{server.port}/?file=Book%2Fchapter.md")
+            b.wait_for("document.querySelectorAll('#text-display img').length === 3")
+            b.wait_for("[...document.images].every(img => img.complete && img.naturalWidth)")
         self.assertEqual(b.js("""Array.from(document.querySelectorAll('#text-display img'), img =>
             [img.alt, img.naturalWidth, img.naturalHeight])"""),
-                         [["White", 410, 180], ["Golf experiment", 410, 180], ["Local", 50, 25]])
+                         [["White", 470, 235], ["Golf experiment", 410, 180], ["Local", 50, 25]])
+        self.assertEqual(b.js("document.querySelector('#text-display img').getAttribute('width')"), "470")
         self.assertEqual(b.js("""Array.from(document.querySelectorAll('#text-display img'), img => {
             const ctx = document.createElement('canvas').getContext('2d');
             ctx.drawImage(img, 0, 0);

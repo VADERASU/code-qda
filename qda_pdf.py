@@ -12,8 +12,10 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 
+import qda_layout
 from qda_projects import MAX_TEXT_LENGTH
 
 MAX_PAGES = 300
@@ -21,6 +23,9 @@ OCR_IDLE_SECONDS = 300
 _imports = threading.BoundedSemaphore(2)
 _figures = threading.BoundedSemaphore(2)
 _gpu = threading.Lock()
+_page_lock = threading.Lock()
+_page_cache = OrderedDict()
+_cache_bytes = 0
 
 
 class PDFError(ValueError):
@@ -48,6 +53,30 @@ def _run(directory, tool, *args):
         raise PDFError("Cannot read this PDF. Check for damage or password protection.") from exc
 
 
+def _page_figures(source, number, config):
+    """Cache the whole page's crops together, including a successful empty result."""
+    global _cache_bytes
+    stat = source.stat()
+    key = (source.absolute(), stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size, number, config)
+    with _page_lock:
+        if key in _page_cache:
+            _page_cache.move_to_end(key)
+            return _page_cache[key]
+        with tempfile.TemporaryDirectory(prefix="qda-page-") as tmp:
+            _run(tmp, "pdftoppm", "-singlefile", "-f", number, "-l", number,
+                 "-scale-to", "2048", str(source.absolute()), "page")
+            boxes = qda_layout.detect(config, Path(tmp) / "page.ppm")
+            crops = [(box, (Path(tmp) / f"{i}.png").read_bytes()) for i, box in enumerate(boxes)]
+
+        # Scans vary greatly in size. Bound both PNG bytes and empty pages.
+        _page_cache[key] = crops
+        _cache_bytes += sum(len(data) for _, data in crops)
+        while _cache_bytes > 32 * 1024 * 1024 or len(_page_cache) > 128:
+            _, oldest = _page_cache.popitem(last=False)
+            _cache_bytes -= sum(len(data) for _, data in oldest)
+        return crops
+
+
 def figure(source, filename, page):
     """Render an olmOCR figure from its page-relative pixel coordinates."""
     match = re.fullmatch(r"page_(?:([0-9]{1,3})_)?([0-9]{1,4})_([0-9]{1,4})_"
@@ -61,6 +90,24 @@ def figure(source, filename, page):
             or int(x) >= 2048 or int(y) >= 2048
             or not 0 < int(width) <= 2048 or not 0 < int(height) <= 2048):
         return None
+    config = qda_layout.detector()
+    if config:
+        try:
+            crops = _page_figures(source, number, config)
+        except (OSError, ValueError, PDFError) as exc:
+            print(f"Figure detection unavailable, using OCR coordinates: {exc}", flush=True)
+        else:
+            if crops:
+                # The OCR rectangle can miss the picture entirely. Use its
+                # centre to distinguish nearby diagrams, not to clip them.
+                cx, cy = 2 * int(x) + int(width), 2 * int(y) + int(height)
+
+                def distance(crop):
+                    (left, top, right, bottom), _ = crop
+                    return (left + right - cx) ** 2 + (top + bottom - cy) ** 2
+
+                return min(crops, key=distance)[1]
+
     with _figures, tempfile.TemporaryDirectory(prefix="qda-figure-") as tmp:
         _run(tmp, "pdftoppm", "-png", "-singlefile", "-f", number, "-l", number,
              "-scale-to", "2048", "-x", x, "-y", y, "-W", width, "-H", height,

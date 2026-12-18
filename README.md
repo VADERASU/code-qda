@@ -38,11 +38,26 @@ disk, move its matching files together and update any bookmarks.
 
 The reader displays figures inline. For olmOCR references such as
 `![Golf experiment](page_1096_1342_410_180.png)`, it uses the preceding
-`## Page N` heading to crop the matching PDF on demand. Existing imports
-work without another OCR run. Check the crop against the PDF if the OCR
-coordinates look wrong. You can also place PNG, JPEG, WebP or GIF files
-beside the Markdown or in a subfolder and use relative image links.
+`## Page N` heading to find the matching PDF page. When DocLayout-YOLO
+is available, the server detects figures on that page and uses the OCR
+position to choose the closest diagram. It leaves a small margin around
+labels and avoids adjacent captions. If detection is unavailable or finds
+no figures, the reader uses the original OCR coordinates. Check ambiguous
+crops against the PDF, especially on pages with several figures.
+
+Existing imports work without another OCR run. The server caches up to
+32 MB of figure crops in memory and discards them on restart. You can
+also place PNG, JPEG, WebP or GIF files beside the Markdown or in a
+subfolder. A matching image file takes precedence over automatic crops.
 The reader never fetches remote images.
+
+The optional detector runs locally on the CPU and stops after two idle
+minutes. By default it uses `/opt/conda-envs/olmocr/bin/python` and the
+cached DocLayout-YOLO-DocStructBench weights under
+`/var/cache/olmocr/huggingface` (or `HF_HOME`). To use a different local
+installation, set `QDA_LAYOUT_PYTHON` to the interpreter with
+`doclayout_yolo` installed and `QDA_LAYOUT_MODEL` to a trusted local
+`.pt` file. Set `QDA_LAYOUT_MODEL=off` to disable detection.
 
 If a PDF already contains garbled text, choose **Clean OCR** beside
 **Reading**. This runs olmOCR on every page, including pages with an existing

@@ -138,6 +138,11 @@ function figureImage(name, path, page, alt) {
   if (box && +box[1] && +box[2] && +box[1] <= 2048 && +box[2] <= 2048) {
     image.width = Number(box[1]);
     image.height = Number(box[2]);
+    // A layout-corrected figure may be much wider than the original OCR box.
+    image.addEventListener('load', () => {
+      image.width = image.naturalWidth;
+      image.height = image.naturalHeight;
+    }, {once: true});
   }
   image.src = apiUrl('/api/figure?' + new URLSearchParams({name, src, page}));
   return image;
