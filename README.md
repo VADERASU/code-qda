@@ -166,7 +166,8 @@ batch. Other file types work without the PDF tools.
 - **Merge a code** into another: hover it and click **merge**, then choose the
   code that takes over. Its codings in every transcript move to that code
   (a coding that would repeat one already on the same passage is dropped), its
-  sub-codes move under it, and the merged code leaves the codebook. The dialog
+  sub-codes move under it, and the merged code leaves the codebook. Notes
+  about the merged code become notes about the code that took over. The dialog
   says how many codings will move before anything changes. Each merge first
   copies the files it rewrites to `md/.backups/`, and is logged in
   `md/code-merges.json`.
@@ -190,6 +191,23 @@ batch. Other file types work without the PDF tools.
   replacement text, then click **Save span**. **Cancel** or **Esc** discards
   the preview. Focus a handle and use Left/Right arrow keys for precise
   adjustments.
+- **Add a note** to a passage: select it and choose **Note** beside **Apply**,
+  or choose **Add note** in a coded passage's card. A note belongs to the
+  passage, not to one coding, so the card of every code on that passage shows
+  it. To make the note about particular codes, tick them under **About**, or
+  use **⋯ → Add note about this code**. A yellow marker in the margin shows
+  each passage with open notes; click it to read the notes, reply, edit or
+  delete your own comments, and **Resolve** a discussion. Resolved notes leave
+  the margin and stay in the list. **Notes** in the file bar lists every note
+  in the document, including notes about the whole document. Everyone in the
+  project sees every note. Notes need a connection to the server.
+
+  Notes move with their passage when the text is corrected. A note about a
+  coding moves with it when you resize the coding or move it to another code;
+  a note about the passage moves when all of its codings move together.
+  Removing a coding never removes a note. If a correction changes the noted
+  words themselves, the note keeps its original quote and appears under
+  **Text changed since** in the Notes list.
 - **The overview** shows code counts across the project. Open the project URL
   without `?file=...` to see it. Click a code to browse its instances in
   context, then click a card to jump to that passage. **← Codebook** returns.
@@ -397,6 +415,7 @@ md/
   interview-01.md
   interview-01.tx.json        ← transcript and review history, if present
   interview-01.annot.json     ← saved coding annotations
+  interview-01.notes.json     ← notes on passages, if any
   Reports/
     summary.pdf               ← original PDF
     summary.md                ← extracted text used for coding

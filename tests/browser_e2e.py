@@ -1093,6 +1093,86 @@ class E2E(unittest.TestCase):
         b.wait_for(f"{notice}.hidden", timeout=4)
         self.assertEqual(sorted(a["id"] for a in json.loads(path.read_text())), ["Wider", "ann-1"])
 
+    def test_notes(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        server = support.local_server(self, project)
+        b.call("Emulation.setDeviceMetricsOverride", width=1400, height=900, deviceScaleFactor=1, mobile=False)
+        self.addCleanup(lambda: b.call("Emulation.clearDeviceMetricsOverride"))
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("!!document.querySelector('#text-display .coded')")
+        stored = project.md_dir / "alpha.notes.json"
+        card = "document.getElementById('note-card')"
+        markers = "document.querySelectorAll('#note-layer .note-marker').length"
+
+        # A note on a passage nobody has coded, from the code popover.
+        b.js("""(() => {
+            const display = document.querySelector('#text-display');
+            const nodes = document.createTreeWalker(display, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = nodes.nextNode()) && !node.textContent.includes('How do you')) {}
+            const start = node.textContent.indexOf('How do you');
+            window.getSelection().setBaseAndExtent(node, start, node, start + 'How do you'.length);
+            display.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+        })()""")
+        b.wait_for("!document.getElementById('popover').hidden && !document.getElementById('code-note').hidden")
+        self.press("#code-note")
+        b.wait_for(f"!{card}.hidden && document.activeElement.matches('.note-compose .note-field')")
+        self.assertTrue(b.js("document.getElementById('popover').hidden"))
+        b.call("Input.insertText", text="Asked before the demo started.")
+        self.press(".note-compose .note-primary")
+        b.wait_for(f"{markers} === 1")
+        [first] = json.loads(stored.read_text())
+        self.assertEqual((first["text"], first["codeIds"]), ("How do you", []))
+        self.assertTrue(b.js("""(() => {
+            const marker = document.querySelector('#note-layer .note-marker').getBoundingClientRect();
+            return marker.left >= document.getElementById('text-display').getBoundingClientRect().right;
+        })()"""), "the marker sits in the margin")
+        self.send_key("Escape", "Escape", 27)
+        b.wait_for(f"{card}.hidden")
+
+        # A note about the code on a coded passage, from its annotation card.
+        self.press("#text-display .coded")
+        b.wait_for("!document.getElementById('annotation-card').hidden")
+        self.press("#annotation-card .annotation-add-note")
+        b.wait_for(f"!{card}.hidden && document.activeElement.matches('.note-compose .note-field')")
+        self.assertEqual(b.js(f"{card}.querySelectorAll('.note-about-choice input').length"), 1)
+        b.call("Input.insertText", text="Simulation comes first.")
+        self.press(".note-about-choice input")
+        self.press(".note-compose .note-primary")
+        b.wait_for(f"{markers} === 2")
+        second = json.loads(stored.read_text())[1]
+        self.assertEqual((second["start"], second["codeIds"]), (90, ["code-root1"]))
+        self.send_key("Escape", "Escape", 27)
+        self.press("#text-display .coded")
+        b.wait_for("document.querySelectorAll('#annotation-card .annotation-note').length === 1")
+        self.assertIn("Simulation comes first.", b.js("document.querySelector('#annotation-card .annotation-note').textContent"))
+        self.send_key("Escape", "Escape", 27)
+
+        # The Notes menu lists both, in text order, and opens one.
+        b.wait_for("document.getElementById('notes-count').textContent === '2'")
+        self.press("#notes-menu summary")
+        self.assertEqual(b.js("document.querySelectorAll('.notes-panel .notes-item').length"), 2)
+        self.press(".notes-panel .notes-item:last-of-type")
+        b.wait_for(f"!{card}.hidden && {card}.textContent.includes('Simulation comes first.')")
+        self.assertFalse(b.js("document.getElementById('notes-menu').open"))
+
+        # Reply, resolve, and delete.
+        self.press(".note-thread-actions button")
+        b.wait_for("document.activeElement.matches('.note-thread .note-field')")
+        b.call("Input.insertText", text="Agreed.")
+        self.press(".note-thread-actions .note-primary")
+        b.wait_for(f"{card}.querySelectorAll('.note-entry').length === 2")
+        self.press(".note-thread-actions button:last-child")       # Resolve
+        b.wait_for(f"{markers} === 1")
+        self.assertIn("resolved", json.loads(stored.read_text())[1])
+        b.wait_for("document.getElementById('notes-count').textContent === '1'")
+        for entry in range(2):
+            self.press(".note-entry .note-delete")
+            self.press(".note-entry .note-delete.is-confirming")
+            b.wait_for(f"{card}.querySelectorAll('.note-entry').length === {1 - entry}")
+        self.assertEqual(len(json.loads(stored.read_text())), 1)
+
     def test_reading_width(self):
         b = self.browser
         server = support.local_server(self, support.fixture_project(support.temp_dir(self)))

@@ -67,6 +67,21 @@ class LetterSpeakers(unittest.TestCase):
             self.assertNotIn("stale", annotation)
         self.assertIn("nothing to rename", letter_speakers.letter(self.path))
 
+    def test_moves_notes_with_their_passages(self):
+        text, spans = txfmt.render_md(txfmt.load(self.path))
+        start, end = spans["s0003"]
+        notes = [{"id": "n1", "start": start, "end": end, "text": text[start:end], "codeIds": [],
+                  "entries": [{"id": "e1", "body": "Memo", "ts": "2026-01-01T00:00:00+00:00"}]},
+                 {"id": "n2", "start": None, "end": None, "text": "", "codeIds": [],
+                  "entries": [{"id": "e2", "body": "About it all", "ts": "2026-01-01T00:00:00+00:00"}]}]
+        (self.md / "alpha.notes.json").write_text(json.dumps(notes), encoding="utf-8")
+        letter_speakers.letter(self.path)
+        md = (self.md / "alpha.md").read_text(encoding="utf-8")
+        moved, document = json.loads((self.md / "alpha.notes.json").read_text(encoding="utf-8"))
+        self.assertNotEqual(moved["start"], start)
+        self.assertEqual(md[moved["start"]:moved["end"]], text[start:end])
+        self.assertIsNone(document["start"])
+
     def test_dry_run_writes_nothing(self):
         files = {p: p.read_bytes() for p in self.md.iterdir()}
         self.assertIn("[dry run]", letter_speakers.letter(self.path, dry_run=True))

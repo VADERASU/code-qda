@@ -34,6 +34,7 @@ import {
   bindUiEvents,
   cancelAnnotationResize,
   characterTop,
+  clearNotes,
   clearOverview,
   figureSources,
   getCodeInputValue,
@@ -41,10 +42,13 @@ import {
   getNewCodeColor,
   hideColorPicker,
   hidePopover,
+  loadNotes,
   markOffsets,
   openColorPicker,
   readingOffset,
   refreshCodebookMap,
+  reconnectNotes,
+  reloadNotes,
   renderFiles,
   renderOverviewInstances,
   renderSidebar,
@@ -391,6 +395,8 @@ async function loadFile(name, {resume = true, updateUrl = true, afterEdit = fals
   else if (loadedCoding?.recovery) showSaveStatus('A coding draft needs review', true, true);
   else showSaveStatus('');
   renderText();
+  // Notes come from the server alone: offline, the document shows none.
+  loadNotes(name, {offline: disconnected});
   if (loadedCoding?.cached) saveFigures(name, figureSources(), {start: !offline.offline});
   renderSidebar(sidebarHandlers);
   if (updateUrl || requestedName !== name) {
@@ -464,6 +470,7 @@ function closeTranscript() {
   state.rawText = '';
   state.annotations = [];
   state.codeTree = [];
+  clearNotes();
   loadingFile = false;
   loadedCoding = null;
   stopSavingFigures();
@@ -1129,7 +1136,10 @@ function setCodingConnection(connected) {
   const reconnected = disconnected && connected;
   disconnected = !connected;
   if (!connected) figureSave?.controller.abort();
-  else if (reconnected) resumeSavingFigures();
+  else if (reconnected) {
+    resumeSavingFigures();
+    reconnectNotes();
+  }
   refreshOfflineControls();
 }
 
@@ -1146,6 +1156,7 @@ async function onCodingSync(name, {type, record, attempt, error}) {
         retryCoding.hidden = true;
         showSaveStatus('saved', false, true);
       }
+      if (state.currentFile === name && state.notes.length) reloadNotes();
     }
     loadOverview().catch(() => {});
     loadFiles().catch(() => {});
@@ -1301,7 +1312,11 @@ async function saveCodes() {
       await reloadTranscript(file, 'saved — a code here had been merged into another; reloaded', false);
       return;
     }
-    if (state.currentFile === file) showSaveStatus('saved');
+    if (state.currentFile === file) {
+      showSaveStatus('saved');
+      // A resized or recoded passage takes its notes along (qda_notes.py).
+      if (state.notes.length) reloadNotes();
+    }
     loadOverview().catch(() => {});
     loadFiles().catch(() => {});   // this file's coding progress just moved
   } catch (error) {

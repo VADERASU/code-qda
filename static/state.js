@@ -5,6 +5,8 @@ export const state = {
   currentFileHasPdf: false,
   rawText: '',
   annotations: [],
+  // Notes on the open document (notes.js), as the server last sent them.
+  notes: [],
   codeTree: [],
   overviewCountsById: new Map(),
   overviewLoaded: false,
@@ -168,6 +170,19 @@ export function getCodesUnder(codeId) {
     }
   }
   return found;
+}
+
+export function timeAgo(ts) {
+  const elapsed = Date.now() - Date.parse(ts);
+  if (!Number.isFinite(elapsed)) return '';
+  const minutes = Math.floor(elapsed / 60000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
 }
 
 export function uid() {

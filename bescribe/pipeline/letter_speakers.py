@@ -8,9 +8,9 @@ renames only speakers whose name is still their cluster id. Cluster ids, the
 edit log and review status are left exactly as they are.
 
 The speaker labels are in the .md that codes are applied to, so the .md is
-re-rendered and code annotations move with their segments, as after any edit.
-A transcript is skipped if its .md was changed outside the app or if any
-annotation could not be moved exactly.
+re-rendered and code annotations and notes move with their segments, as after
+any edit. A transcript is skipped if its .md was changed outside the app or if
+any annotation or note could not be moved exactly.
 
 code-qda's write lock is held inside the server process, so this script cannot
 take it. Run the script when nobody is editing or coding these transcripts.
@@ -60,9 +60,17 @@ def letter(path, dry_run=False):
     annotations = json.loads(af.read_text(encoding="utf-8")) if af.exists() else []
     annotations, moved, stale = txfmt.remap_annotations(
         annotations, old_spans, new_spans, old_md, new_md, set())
+    # Notes on passages move the same way. A note about the whole document
+    # has no offsets and stays as it is.
+    nf = path.with_name(stem + ".notes.json")
+    notes = json.loads(nf.read_text(encoding="utf-8")) if nf.exists() else []
+    passages = [n for n in notes if isinstance(n, dict) and isinstance(n.get("start"), int)]
+    _, _, stale_notes = txfmt.remap_annotations(
+        passages, old_spans, new_spans, old_md, new_md, set())
     names = ", ".join(f"{key} -> {name}" for key, name in change.items())
-    if stale:
-        return (f"  !! {stem}: {stale} annotations would not move exactly; "
+    if stale or stale_notes:
+        what = f"{stale} annotations" if stale else f"{stale_notes} notes"
+        return (f"  !! {stem}: {what} would not move exactly; "
                 f"skipped ({names})")
     if not dry_run:
         txfmt.save(path, tx)
@@ -70,6 +78,9 @@ def letter(path, dry_run=False):
         if af.exists():
             txfmt.write_text_atomic(
                 af, json.dumps(annotations, indent=2, ensure_ascii=False))
+        if nf.exists():
+            txfmt.write_text_atomic(
+                nf, json.dumps(notes, indent=2, ensure_ascii=False))
     return (f"  {stem}: {names}; {moved} annotations moved"
             + ("  [dry run]" if dry_run else ""))
 

@@ -31,14 +31,16 @@ browser ──HTTPS──▶ Tailscale Funnel (TLS ends here, on this machine)
 - **Password resets.** These use the same kind of link. Invite links last
   7 days and reset links 24 hours.
 - **Projects.** A project is a directory of transcripts (`.md`, `.tx.json`,
-  `.annot.json`, `codes.json`) plus a directory of audio. Members get
+  `.annot.json`, `.notes.json`, `codes.json`) plus a directory of audio. Members get
   everything in the project. To anyone else, the project doesn't exist: they
   get the same 404 as for a made-up name.
 - **Edit history.** Every transcript correction and every new coding records
   the editor's **handle**, taken from their session, and the time. The handle
   is a short name like `rolando`, not their email, so emails stay out of edit
   logs and `.annot.json` files. The server writes these records, so a client
-  can't claim someone else's work.
+  can't claim someone else's work. Notes and replies record their author the
+  same way. Every member sees every note, and only a comment's author can
+  edit or delete it.
 - **State directory.** Accounts and sessions live in a state directory outside
   the repository, so they can never be committed. Passwords are stored only as
   scrypt hashes, and tokens only as SHA-256 digests.

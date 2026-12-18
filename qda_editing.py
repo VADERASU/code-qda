@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import qda_notes
 import txfmt
 from qda_coding import clean_annotations, file_rev, write_json
 from qda_media import audio_available
@@ -204,6 +205,15 @@ def _rewrite_md(tx_path, old_md, new_md, old_spans, new_spans, changed,
     stem = tx_path.name[: -len(".tx.json")]
     txfmt.write_text_atomic(tx_path.parent / (stem + ".md"), new_md)
 
+    notes_file = tx_path.parent / (stem + ".notes.json")
+    notes = qda_notes.read_notes(notes_file)
+    if overwritten:
+        notes_changed = qda_notes.mark_stale(notes)
+    else:
+        notes_changed = qda_notes.remap_notes(notes, old_spans, new_spans, old_md, new_md, changed)
+    if notes_changed:
+        qda_notes.write_notes(notes_file, notes)
+
     af = tx_path.parent / (stem + ".annot.json")
     if not af.exists():
         return 0, 0
@@ -229,16 +239,8 @@ def _rewrite_md(tx_path, old_md, new_md, old_spans, new_spans, changed,
     return moved, stale
 
 
-def _browser_text(text):
-    """One character per UTF-16 code unit, matching JavaScript selection offsets."""
-    if text.isascii():
-        return text
-    return "".join(chr(unit) for unit in memoryview(text.encode("utf-16")[2:]).cast("H"))
-
-
-def _move_passages(annotations, old, new):
-    """Keep untouched ends in place and require unique matches inside the edit."""
-    old, new = _browser_text(old), _browser_text(new)
+def _edit_bounds(old, new):
+    """-> (prefix, suffix): how much text the edit left alone at each end."""
     limit = min(len(old), len(new))
     prefix = 0
     while prefix < limit and old[prefix] == new[prefix]:
@@ -246,24 +248,54 @@ def _move_passages(annotations, old, new):
     suffix = 0
     while suffix < limit - prefix and old[-suffix - 1] == new[-suffix - 1]:
         suffix += 1
-    moved = 0
-    for ann in annotations:
-        start, end = ann["start"], ann["end"]
-        quote = _browser_text(ann["text"])
-        if not quote or old[start:end] != quote or end > len(old) or ann.get("stale"):
+    return prefix, suffix
+
+
+def _move_passage(item, old, new, prefix, suffix):
+    """Move one passage onto the edited text. -> whether it moved.
+
+    Raises ValueError if the passage changed or cannot be found uniquely."""
+    start, end = item["start"], item["end"]
+    quote = qda_notes.browser_text(item["text"])
+    if not quote or old[start:end] != quote or end > len(old) or item.get("stale"):
+        raise ValueError
+    if end <= prefix:
+        return False
+    if start >= len(old) - suffix:
+        position = start + len(new) - len(old)
+    else:
+        position = new.find(quote)
+        if position < 0 or new.find(quote, position + 1) >= 0 or old.find(quote) != old.rfind(quote):
             raise ValueError
-        if end <= prefix:
+    if position == start:
+        return False
+    item.update(start=position, end=position + len(quote))
+    return True
+
+
+def _move_passages(annotations, old, new):
+    """Keep untouched ends in place and require unique matches inside the edit."""
+    old, new = qda_notes.browser_text(old), qda_notes.browser_text(new)
+    bounds = _edit_bounds(old, new)
+    return sum(_move_passage(ann, old, new, *bounds) for ann in annotations)
+
+
+def _move_notes(notes, old, new):
+    """Move passage notes onto the edited text. Unlike a coding, a note on a
+    passage that changed does not stop the edit: it is marked stale and keeps
+    its quote. -> whether any note changed."""
+    old, new = qda_notes.browser_text(old), qda_notes.browser_text(new)
+    bounds = _edit_bounds(old, new)
+    changed = False
+    for note in notes:
+        if note["start"] is None or note.get("stale"):
             continue
-        if start >= len(old) - suffix:
-            position = start + len(new) - len(old)
-        else:
-            position = new.find(quote)
-            if position < 0 or new.find(quote, position + 1) >= 0 or old.find(quote) != old.rfind(quote):
-                raise ValueError
-        if position != start:
-            ann.update(start=position, end=position + len(quote))
-            moved += 1
-    return moved
+        try:
+            changed |= _move_passage(note, old, new, *bounds)
+        except ValueError:
+            note["stale"] = True
+            changed = True
+    return changed
 
 
 def edit_text(request: Handler, params):
@@ -302,12 +334,17 @@ def edit_text(request: Handler, params):
     if ocr and (not target.with_suffix(".pdf").is_file() or marker.exists()):
         request._json({"error": "OCR cleanup is no longer available. Reload the document."}, status=409)
         return
+    notes_file = qda_notes.notes_path(target)
+    notes = qda_notes.read_notes(notes_file)
+    notes_moved = _move_notes(notes, old, text)
     txfmt.write_text_atomic(target, text)
     try:
         if ocr:
             write_json(marker, {"engine": "olmocr", "reviewed": True})
         if moved:
             write_json(af, annotations)
+        if notes_moved:
+            qda_notes.write_notes(notes_file, notes)
     except OSError:
         txfmt.write_text_atomic(target, old)
         if ocr:

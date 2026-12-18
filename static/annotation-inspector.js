@@ -1,4 +1,4 @@
-import {state, getCodeById, getCodePathLabel, getEffectiveColor} from './state.js';
+import {state, getCodeById, getCodePathLabel, getEffectiveColor, timeAgo} from './state.js';
 import {lineRects} from './text-geometry.js';
 import {isTouch, layoutViewport, onPress} from './touch.js';
 
@@ -7,7 +7,7 @@ import {isTouch, layoutViewport, onPress} from './touch.js';
 const UNDO_NOTICE_MS = 3000;
 
 export function createAnnotationInspector({textDisplay, transcriptText, main, fileBar, isResizing,
-  onInspect, onLocate, onResize, onMove, onAddCode, onRemove}) {
+  onInspect, onLocate, onResize, onMove, onAddCode, onRemove, notesOn, canAddNotes, onOpenNotes}) {
   const card = document.createElement('div');
   card.id = 'annotation-card';
   card.hidden = true;
@@ -283,6 +283,11 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
           hide();
           onMove(annotation.id, r);
         }),
+        ...(canAddNotes() ? [button('Add note about this code', '', () => {
+          const r = card.getBoundingClientRect();
+          hide();
+          onOpenNotes(annotation, r, {compose: true, codeIds: [annotation.codeId]});
+        })] : []),
         button('Remove coding', 'annotation-remove', () => remove(annotation))
       );
       tools.append(add, resize, more);
@@ -301,10 +306,65 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
       });
       card.append(row);
     }
-    const hint = document.createElement('div');
+    renderNotes(annotations);
+    const footer = document.createElement('div');
+    footer.className = 'annotation-card-footer';
+    const hint = document.createElement('span');
     hint.className = 'annotation-card-hint';
     hint.textContent = `${isTouch() ? 'Tap' : 'Click'} a name to find it in Codes.`;
-    card.append(hint);
+    footer.append(hint);
+    if (canAddNotes()) {
+      footer.append(button('Add note', 'annotation-add-note', () => {
+        const passage = state.annotations.find(a => a.id === selectedId) || mostSpecific(annotations);
+        const r = card.getBoundingClientRect();
+        hide();
+        onOpenNotes(passage, r, {compose: true});
+      }, 'Add a note on this passage'));
+    }
+    card.append(footer);
+  }
+
+  // Notes on the passages coded here, each passage's once: every code on a
+  // passage shares its notes.
+  function renderNotes(annotations) {
+    const spans = new Map();
+    for (const annotation of annotations) spans.set(`${annotation.start}:${annotation.end}`, annotation);
+    const found = [...spans.values()].flatMap(passage => notesOn(passage.start, passage.end)
+      .map(note => ({note, passage})));
+    if (!found.length) return;
+    const section = document.createElement('div');
+    section.className = 'annotation-notes';
+    const heading = document.createElement('div');
+    heading.className = 'annotation-notes-heading';
+    heading.textContent = found.length === 1 ? 'Note' : `Notes · ${found.length}`;
+    section.append(heading);
+    for (const {note, passage} of found) {
+      const [first] = note.entries;
+      const replies = note.entries.length - 1;
+      const item = button('', 'annotation-note', () => {
+        const r = card.getBoundingClientRect();
+        hide();
+        onOpenNotes(passage, r);
+      }, `Open note: ${first.body.slice(0, 80)}`);
+      item.classList.toggle('is-resolved', Boolean(note.resolved));
+      const body = document.createElement('span');
+      body.className = 'annotation-note-body';
+      body.textContent = first.body;
+      const meta = document.createElement('span');
+      meta.className = 'annotation-note-meta';
+      meta.textContent = [first.by, timeAgo(first.ts),
+        replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`,
+        note.resolved && 'resolved'].filter(Boolean).join(' · ');
+      item.append(body, meta);
+      if (spans.size > 1) {
+        item.addEventListener('mouseenter', () => drawScope(passage.id));
+        item.addEventListener('focus', () => drawScope(passage.id));
+        item.addEventListener('mouseleave', () => drawScope(selectedId));
+        item.addEventListener('blur', () => drawScope(selectedId));
+      }
+      section.append(item);
+    }
+    card.append(section);
   }
 
   function show(span, event, pin = false) {

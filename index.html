@@ -88,6 +88,10 @@
       <button id="edit-text-btn" type="button" hidden>Edit</button>
       <button id="inline-cancel" type="button" hidden>Cancel</button>
       <button id="inline-save" type="button" hidden disabled>Save changes</button>
+      <details id="notes-menu">
+        <summary>Notes<span id="notes-count"></span></summary>
+        <div class="notes-panel" role="group" aria-label="Notes in this document"></div>
+      </details>
       <details id="reading-settings">
         <summary>Reading</summary>
         <div class="reading-panel">
@@ -162,6 +166,7 @@
   <div id="popover-main-row">
     <input id="code-input" placeholder="search or create a code…" aria-label="Search or create a code" autocomplete="off" spellcheck="false">
     <button id="code-save">Apply</button>
+    <button id="code-note" type="button" title="Add a note on this passage" hidden>Note</button>
   </div>
   <div id="code-suggestions" hidden></div>
   <div id="code-choice-hint" hidden>Choose a code, or select + Create new code.</div>

@@ -37,7 +37,7 @@ from qda_store import STATE_DIR_MODE, STATE_FILE_MODE, StateDirError, ensure_pri
 ROOT = Path(__file__).resolve().parent
 STARTER_DIR = ROOT / "starter"
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
-DOCUMENT_SUFFIXES = (".md", ".tx.json", ".annot.json", ".pdf", ".ocr.json")
+DOCUMENT_SUFFIXES = (".md", ".tx.json", ".annot.json", ".notes.json", ".pdf", ".ocr.json")
 MAX_TEXT_LENGTH = 1_000_000
 SLUG_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?")
 SANDBOX = "sandbox"

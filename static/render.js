@@ -3,6 +3,7 @@ import {PAST, bottomOf, firstVisibleIndex, markPlace, placeAt, readingLine} from
 import {searchCodes} from './code-search.js';
 import {createAnnotationResizer} from './annotation-resize.js';
 import {createAnnotationInspector} from './annotation-inspector.js';
+import {createNotes} from './notes.js';
 import {lineRects} from './text-geometry.js';
 import {createTranscriptText} from './transcript-text.js';
 import {renderCodebookMap} from './codebook-map.js';
@@ -20,7 +21,8 @@ import {
   hashColor,
   getOverviewChildren,
   getOverviewEffectiveColor,
-  overviewIsDescendant
+  overviewIsDescendant,
+  timeAgo
 } from './state.js';
 
 const dom = {
@@ -40,6 +42,7 @@ const dom = {
   codeSuggestions: document.getElementById('code-suggestions'),
   codeChoiceHint: document.getElementById('code-choice-hint'),
   codeSave: document.getElementById('code-save'),
+  codeNote: document.getElementById('code-note'),
   selectionBar: document.getElementById('selection-bar'),
   selectionBarText: document.getElementById('selection-bar-text'),
   selectionCode: document.getElementById('selection-code-btn'),
@@ -57,6 +60,19 @@ const dom = {
 const TREE_INDENT_PX = 7;
 const INSTANCE_OFFSET_PX = 16;
 const transcriptText = createTranscriptText(dom.textDisplay);
+const notes = createNotes({
+  textDisplay: dom.textDisplay,
+  transcriptText,
+  main: document.getElementById('main'),
+  fileBar: dom.fileBar,
+  menu: document.getElementById('notes-menu'),
+  scrollTo: offset => scrollToOffset(offset)
+});
+
+export const loadNotes = (name, options) => notes.load(name, options);
+export const reloadNotes = () => notes.reload();
+export const reconnectNotes = () => notes.reconnected();
+export const clearNotes = () => notes.clear();
 
 function makeInstance(annotation, depth, handlers) {
   const instance = document.createElement('div');
@@ -941,6 +957,7 @@ function renderCodeSuggestions(query) {
 function openCodePopover({rect, range = null, anchorRange = null, initialText = '', onPick}) {
   cancelAnnotationResize();
   popoverOnPick = onPick;
+  dom.codeNote.hidden = true;
   const lines = range ? lineRects(range) : [];
   // For an existing passage, use the line beside the clicked action. For a
   // fresh selection, the live caret range follows the end of the user's drag.
@@ -975,7 +992,10 @@ function openPopoverForSpan({start, end, text, typeset}, rect, anchorRange = nul
     initialText: anchorRange && !typeset && query.split(/\s+/).length <= 3 ? query : '',
     onPick: codeId => uiHandlers.onApplyCode(codeId)
   });
-  if (!dom.popover.hidden) state.pendingSelection = {start, end, text: state.rawText.slice(start, end)};
+  if (!dom.popover.hidden) {
+    state.pendingSelection = {start, end, text: state.rawText.slice(start, end)};
+    dom.codeNote.hidden = !notes.available();
+  }
 }
 
 // Open the same combobox to move an existing annotation to another code.
@@ -1162,7 +1182,10 @@ function setupAnnotationInspector() {
     onResize: beginAnnotationResize,
     onMove: openMovePopover,
     onAddCode: (annotation, rect) => openPopoverForSpan(annotation, rect),
-    onRemove: id => uiHandlers.onDeleteAnnotation(id)
+    onRemove: id => uiHandlers.onDeleteAnnotation(id),
+    notesOn: notes.on,
+    canAddNotes: notes.available,
+    onOpenNotes: (span, rect, options) => notes.open(span, rect, options)
   });
 }
 
@@ -1219,6 +1242,15 @@ export function bindUiEvents(handlers) {
 
   dom.codeSave.addEventListener('click', () => {
     if (highlightIndex >= 0) chooseSuggestion(highlightIndex);
+  });
+  // A note instead of, or as well as, a code: the passage stays the same.
+  dom.codeNote.addEventListener('click', () => {
+    const selection = state.pendingSelection;
+    if (!selection) return;
+    const rect = dom.popover.getBoundingClientRect();
+    hidePopover();
+    window.getSelection()?.removeAllRanges();
+    notes.open(selection, rect, {compose: true});
   });
   dom.codeInput.addEventListener('input', () => {
     renderCodeSuggestions(dom.codeInput.value);
@@ -1311,19 +1343,6 @@ function progressIcon(codingStatus, through) {
   }
   return `<svg class="file-progress file-progress-${codingStatus}" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">`
     + `<circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/>${fill}</svg>`;
-}
-
-function timeAgo(ts) {
-  const elapsed = Date.now() - Date.parse(ts);
-  if (!Number.isFinite(elapsed)) return '';
-  const minutes = Math.floor(elapsed / 60000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(ts).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
 }
 
 function fileSummary(codingStatus, coding, change) {
@@ -1493,6 +1512,7 @@ export function renderText() {
     mark.style.cssText = buildSpanStyle(annotations, lanes);
     return mark;
   }, state.currentFile, state.currentFileHasPdf);
+  notes.redraw();
 }
 
 // --- keeping your place -----------------------------------------------------

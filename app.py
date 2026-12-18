@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING
 import qda_coding
 import qda_editing
 import qda_media
+import qda_notes
 from qda_hosted import HostedMixin
 from qda_projects import Project, local_project, safe_name
 
@@ -126,6 +127,7 @@ PROJECT_ROUTES = {
     ("GET", "/api/codes-overview"): (qda_coding.get_codes_overview, False),
     ("GET", "/api/instances"): (qda_coding.get_instances, False),
     ("GET", "/api/tx"): (qda_editing.get_tx, False),
+    ("GET", "/api/notes"): (qda_notes.get_notes, False),
     ("GET", "/api/audio"): (qda_media.get_audio, False),
     ("HEAD", "/api/audio"): (qda_media.get_audio, False),
     ("POST", "/api/codes"): (qda_coding.save_codes, True),
@@ -136,6 +138,7 @@ PROJECT_ROUTES = {
     ("POST", "/api/save-codes"): (qda_coding.save_shared_tree, True),
     ("POST", "/api/clean-ocr"): (qda_media.clean_ocr, "self-locking"),
     ("POST", "/api/edit-text"): (qda_editing.edit_text, True),
+    ("POST", "/api/notes"): (qda_notes.change_notes, True),
     ("POST", "/api/tx-edit"): (qda_editing.tx_edit, True),
     ("POST", "/api/upload"): (qda_media.upload, "stream"),   # reads its own raw body
     ("GET", "/api/recordings"): (qda_media.list_recordings, False),

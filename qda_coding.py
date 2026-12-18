@@ -464,6 +464,12 @@ def save_codes(request: Handler, params):
     stamp_annotations(annotations, previous, author, now_stamp())
     text = json.dumps(annotations, indent=2, ensure_ascii=False)
     txfmt.write_text_atomic(af, text)
+    # Notes about a coding that was resized or recoded go with it.
+    import qda_notes  # here, not at the top: qda_notes builds on this module
+    notes_file = qda_notes.notes_path(fp)
+    notes = qda_notes.read_notes(notes_file)
+    if qda_notes.follow_codings(notes, previous, annotations):
+        qda_notes.write_notes(notes_file, notes)
     result = {"ok": True, "rev": hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]}
     if redirected:
         result["redirected"] = True  # what the tab shows is out of date: reload
@@ -543,6 +549,11 @@ def get_instances(request: Handler, params):
             }
         )
     request._json(instances)
+
+
+def codebook_ids(project: Project):
+    """The ids of every code in the project's codebook."""
+    return set(sanitize_code_tree(_load_shared_tree(project)))
 
 
 def _load_shared_tree(project: Project):
@@ -736,15 +747,26 @@ def merge_code(request: Handler, params):
         request._json({"ok": False, "error": "a code cannot be merged into itself or a code inside it"})
         return
 
+    import qda_notes  # here, not at the top: qda_notes builds on this module
     rewrites = []
     for af in sorted(project.documents(".annot.json")):
         annotations, moved, dropped = redirect_codings(_read_annotations(af), {source: target})
         if moved or dropped:
             rewrites.append((af, annotations, moved, dropped))
+    # Notes about `from` become notes about `into`. A note is never dropped,
+    # even where its coding was: the passage it describes is still there.
+    note_rewrites = []
+    for path in sorted(project.documents(".notes.json")):
+        notes = qda_notes.read_notes(path)
+        if qda_notes.redirect_notes(notes, {source: target}):
+            note_rewrites.append((path, notes))
     backup = _backup(project, [project.codes_file, project.code_merges_file,
-                               *(af for af, *_ in rewrites)], f"merge-{source}-into-{target}")
+                               *(af for af, *_ in rewrites), *(p for p, _ in note_rewrites)],
+                     f"merge-{source}-into-{target}")
     for af, annotations, _, _ in rewrites:
         txfmt.write_text_atomic(af, json.dumps(annotations, indent=2, ensure_ascii=False))
+    for path, notes in note_rewrites:
+        qda_notes.write_notes(path, notes)
 
     children = sorted((n for n in nodes.values() if n["parentId"] == source), key=lambda n: n["order"])
     first = max((n["order"] for n in nodes.values() if n["parentId"] == target), default=-1) + 1
