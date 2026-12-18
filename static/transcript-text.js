@@ -1,3 +1,4 @@
+import {apiUrl} from './api.js';
 import {compile, parse, postprocess, preprocess} from './micromark.js';
 
 const displayedTokens = new Set([
@@ -93,6 +94,55 @@ function tableMarkup(source, start, end) {
   return `<div class="reading-table">${output.join('')}</div>`;
 }
 
+// OCR sometimes puts the filename on the next line, which CommonMark
+// treats as two lines of literal text. Keep the original Markdown offsets.
+function prepareFigures(content, source) {
+  const splitFigure = /!\[([^\]]*)\]\s+\(([^()\n]+\.(?:png|jpe?g|webp|gif))\)(?=\s|$)/iy;
+  for (const paragraph of content.querySelectorAll('p')) {
+    const first = paragraph.firstElementChild;
+    const start = Number(first?.dataset.sourceStart);
+    if (!Number.isInteger(start) || !source.startsWith('![', start)) continue;
+    splitFigure.lastIndex = start;
+    const split = splitFigure.exec(source);
+    if (!split) continue;
+    const end = splitFigure.lastIndex;
+    const last = paragraph.querySelector(':scope > [data-source-end="' + end + '"]');
+    if (!last) continue;
+    // Leave a following caption, including its source markers, intact.
+    const after = last.nextSibling;
+    while (first.nextSibling !== after) first.nextSibling.remove();
+    first.dataset.sourceEnd = end;
+    first.dataset.figure = split[2];
+    first.textContent = split[1];
+  }
+  // Drop the original URL while the template is still inert. Only the
+  // project's figure endpoint may supply an image to the live document.
+  for (const image of content.querySelectorAll('img')) {
+    image.parentElement.dataset.figure = image.getAttribute('src') || '';
+    image.replaceWith(document.createTextNode(image.alt));
+  }
+}
+
+function figureImage(name, path, page, alt) {
+  let src;
+  try { src = decodeURIComponent(path).replace(/^\.\//, ''); }
+  catch { return null; }
+  if (!name || !/\.(?:png|jpe?g|webp|gif)$/i.test(src) || /[:\\?#]/.test(src)
+      || src.split('/').some(part => !part || part.startsWith('.'))) return null;
+  const image = document.createElement('img');
+  image.alt = alt;
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  // Reserve the crop's space while loading so the reading position is stable.
+  const box = /^page_(?:\d{1,3}_)?\d{1,4}_\d{1,4}_(\d{1,4})_(\d{1,4})\.png$/.exec(src);
+  if (box && +box[1] && +box[2] && +box[1] <= 2048 && +box[2] <= 2048) {
+    image.width = Number(box[1]);
+    image.height = Number(box[2]);
+  }
+  image.src = apiUrl('/api/figure?' + new URLSearchParams({name, src, page}));
+  return image;
+}
+
 function markdownTemplate(source) {
   const bom = source.startsWith('\uFEFF') ? 1 : 0;
   let replaced = null;
@@ -144,11 +194,7 @@ function markdownTemplate(source) {
     }
   }]})(marked);
 
-  // Show image descriptions as selectable transcript text and avoid fetching
-  // resources named in an uploaded document.
-  for (const image of template.content.querySelectorAll('img')) {
-    image.replaceWith(document.createTextNode(image.alt));
-  }
+  prepareFigures(template.content, source);
   for (const link of template.content.querySelectorAll('a')) {
     if (!link.getAttribute('href')) link.removeAttribute('href');
     link.target = '_blank';
@@ -174,19 +220,29 @@ export function createTranscriptText(container) {
   let runs = [];
   let byNode = new WeakMap();
   let cachedSource;
+  let cachedName;
+  const figures = new Map();
   let template;
 
-  function render(source, groups, makeMark) {
-    if (source !== cachedSource) {
+  function render(source, groups, makeMark, name) {
+    if (source !== cachedSource || name !== cachedName) {
       template = markdownTemplate(source);
       cachedSource = source;
+      cachedName = name;
+      figures.clear();
     }
     const content = template.content.cloneNode(true);
     runs = [];
     byNode = new WeakMap();
     let groupIndex = 0;
 
-    for (const marker of content.querySelectorAll('[data-source-start]')) {
+    let page = 1;
+    for (const marker of content.querySelectorAll('h2, [data-source-start]')) {
+      if (marker.tagName === 'H2') {
+        const heading = /^Page\s+(\d+)$/i.exec(marker.textContent.trim());
+        if (heading) page = Number(heading[1]);
+        continue;
+      }
       const {sourceStart, sourceEnd} = marker.dataset;
       const start = Number(sourceStart), end = Number(sourceEnd);
       // Autolinks have one element around their text. Keep it when applying marks.
@@ -210,6 +266,26 @@ export function createTranscriptText(container) {
       }
 
       while (groups[groupIndex]?.end <= start) groupIndex++;
+      if (marker.dataset.figure) {
+        // Reuse loaded crops when a coding change repaints the text.
+        const image = figures.get(start) || figureImage(name, marker.dataset.figure, page, value);
+        if (image) {
+          figures.set(start, image);
+          const coded = groups[groupIndex]?.start < end;
+          image.onerror = () => {
+            if (figures.get(start) !== image) return;
+            figures.delete(start);
+            if (coded) image.remove();
+            else image.replaceWith(value || 'Figure unavailable');
+          };
+          if (!coded) {
+            marker.replaceWith(image);
+            continue;
+          }
+          // Keep previously coded image descriptions visible and selectable.
+          marker.before(image);
+        }
+      }
       if (value.length === end - start) {
         let at = start;
         for (let i = groupIndex; i < groups.length && groups[i].start < end; i++) {

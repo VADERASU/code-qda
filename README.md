@@ -36,6 +36,14 @@ Code the text as usual. Check OCR, tables and multi-column reading order
 against the original before quoting passages. If you move a document on
 disk, move its matching files together and update any bookmarks.
 
+The reader displays figures inline. For olmOCR references such as
+`![Golf experiment](page_1096_1342_410_180.png)`, it uses the preceding
+`## Page N` heading to crop the matching PDF on demand. Existing imports
+work without another OCR run. Check the crop against the PDF if the OCR
+coordinates look wrong. You can also place PNG, JPEG, WebP or GIF files
+beside the Markdown or in a subfolder and use relative image links.
+The reader never fetches remote images.
+
 If a PDF already contains garbled text, choose **Clean OCR** beside
 **Reading**. This runs olmOCR on every page, including pages with an existing
 text layer. Review the editable result and choose **Save changes** or
@@ -44,11 +52,16 @@ corrections. The original PDF stays intact. Saving the OCR review creates
 a matching `.ocr.json` file and hides **Clean OCR** for that document.
 **Edit** remains available for further corrections.
 
-Use **Edit** to correct the current Markdown directly. Both actions require
-a connection to the server. Codes follow unchanged passages when the app
-can locate them safely. If a coded passage changes or becomes ambiguous,
-the app keeps the draft open and refuses the save. For timestamped
-transcripts use **Verify against audio** to keep timings in sync.
+Choose **Edit** to correct Markdown in the reading pane. The editor opens
+at the passage you're reading and keeps your font, width and spacing.
+Use **Save changes** (Ctrl+S or ⌘S) to resume reading at the edit, or
+**Cancel** (Esc) to discard changes and return to where you started.
+
+**Edit** and **Clean OCR** require a connection to the server. Codes follow
+unchanged passages when the app can locate them safely. If a coded passage
+changes or becomes ambiguous, the app keeps the draft open and refuses the
+save. For timestamped transcripts use **Verify against audio** to keep
+timings in sync.
 
 PDF processing runs on the machine hosting the app. Poppler extracts
 embedded text and separates scanned pages. Install it with

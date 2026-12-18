@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import unittest
@@ -147,6 +148,45 @@ class Documents(unittest.TestCase):
         self.assertEqual(upload(self.client, "Notes/sample.txt", b"x", "").status, 409)
         self.assertEqual(upload(self.client, "broken.pdf", b"%PDF-1.5 junk", "").status, 400)
         self.assertFalse((self.root / "broken.pdf").exists())
+
+    def test_relative_figures_are_scoped_to_the_document_folder(self):
+        folder = self.root / "Notes"
+        (folder / "Images").mkdir(parents=True)
+        (folder / "paper.md").write_text("![Chart](Images/chart.png)")
+        chart = folder / "Images" / "chart.png"
+        chart.write_bytes(b"\x89PNG\r\n\x1a\n")
+        url = "/api/figure?name=Notes%2Fpaper.md&src="
+        response = self.client.get(url + "Images%2Fchart.png")
+        self.assertEqual(response.body, chart.read_bytes())
+        self.assertEqual(response.header("Content-Type"), "image/png")
+        self.assertEqual(response.header("Cache-Control"), "no-store")
+        (folder / "link.png").symlink_to(chart)
+        (folder / "redirect").symlink_to(folder / "Images")
+        (folder / "active.svg").write_text("<svg/>")
+        (self.root / "other.png").write_bytes(chart.read_bytes())
+        for src in ("../other.png", "/other.png", "link.png", "redirect/chart.png",
+                    "active.svg", "paper.md", r"Images\chart.png", "https://example.org/chart.png"):
+            with self.subTest(src=src):
+                self.assertEqual(self.client.get(url + quote(src)).status, 404)
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler unavailable")
+    def test_pdf_figure_coordinates(self):
+        (self.root / "paper.md").write_text("## Page 2\n\n![Plot](page_1096_1342_410_180.png)")
+        (self.root / "paper.pdf").write_bytes(
+            sample_pdf(bytes(600 * 300)).replace(b"600 300]", b"600 600]"))
+        url = "/api/figure?name=paper.md&src=page_"
+        crop = "1096_1342_410_180.png"
+        response = self.client.get(url + crop + "&page=2")
+        self.assertEqual(response.header("Content-Type"), "image/png")
+        self.assertEqual(response.body[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", response.body[16:24]), (410, 180))
+        self.assertEqual(self.client.get(url + "2_" + crop).body, response.body)
+        self.assertNotEqual(self.client.get(url + crop + "&page=1").body, response.body)
+        with patch("qda_pdf._run") as run:
+            for invalid in (crop + "&page=0", crop + "&page=301", "1_1_0_1.png",
+                            "5000_1_1_1.png", "1_1_30000_30000.png", "other.png"):
+                self.assertEqual(self.client.get(url + invalid).status, 404)
+            run.assert_not_called()
 
     @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
     def test_existing_pdf_requires_explicit_import(self):

@@ -903,7 +903,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
 #empty-state:has(#open-status:empty):has(#retry-open[hidden]) { display: none; }
 #main[data-reading-width="wide"] { --reading-width: 1080px; }
 #main[data-reading-width="full"] { --reading-width: 100%; }
-#text-display {
+#text-display, #inline-editor {
   max-width: var(--reading-width, min(68ch, 800px));
   margin: 0;
   overflow-wrap: anywhere;
@@ -913,6 +913,25 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
   font-weight: 400;
   cursor: text;
 }
+#inline-editor { position: relative; }
+#inline-editor textarea, #inline-editor .measure {
+  display: block;
+  width: 100%;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+#inline-editor textarea {
+  field-sizing: content;
+  resize: none;
+  overflow: hidden;
+  border: 0;
+  outline: none;
+  color: inherit;
+  background: transparent;
+  caret-color: var(--reading-outline);
+}
+#inline-editor .measure { position: absolute; top: 0; visibility: hidden; }
 #text-display :is(p, h1, h2, h3, h4, h5, h6, pre) { white-space: pre-wrap; }
 #text-display > :first-child { margin-top: 0; }
 #text-display :is(h1, h2, h3, h4, h5, h6) {
@@ -936,6 +955,13 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
   background: var(--reading-control);
 }
 #text-display a[href] { color: inherit; text-underline-offset: 0.15em; }
+#text-display img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.5em auto;
+  background: white;
+}
 #text-display .reading-table { overflow-x: auto; margin-bottom: 1em; }
 #text-display table {
   width: 100%;
@@ -1402,7 +1428,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 #file-bar-name { flex: 1; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #offline-status { color: var(--reading-fg); font-size: 11px; }
-#verify-btn, #clean-ocr-btn, #edit-text-btn {
+#file-bar-inner > button {
   border: 1px solid var(--reading-border);
   background: var(--reading-control);
   color: var(--reading-fg);
@@ -1413,6 +1439,11 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 #file-bar-inner > button:hover:not(:disabled) { border-color: var(--reading-fg); }
 #file-bar-inner > button:disabled { opacity: .55; cursor: default; }
+#main.editing #file-bar-inner > :is(#reading-settings, #offline-status, #clean-ocr-btn, #edit-text-btn, #verify-btn) {
+  display: none;
+}
+#file-bar-inner #inline-save { color: white; border-color: #1967c2; background: #1967c2; }
+#inline-message:not(:empty) { max-width: var(--reading-width, 800px); margin-top: 6px; line-height: 1.5; }
 #text-editor {
   margin: auto;
   width: min(840px, 94vw);
@@ -1429,8 +1460,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 #editor-title { font-size: 18px; }
 #editor-file { font-size: 13px; color: var(--reading-muted); overflow-wrap: anywhere; }
 #editor-message { line-height: 1.5; }
-#editor-message.error { color: #b3261e; }
-#main[data-reading-theme="dark"] #editor-message.error { color: #ffaba5; }
+:is(#editor-message, #inline-message).error { color: #b3261e; }
+#main[data-reading-theme="dark"] :is(#editor-message, #inline-message).error { color: #ffaba5; }
 #ocr-progress:not([hidden]) {
   display: flex;
   align-items: center;
@@ -1854,7 +1885,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
     color: #333;
     cursor: pointer;
   }
-  body:has(#verify-view:not([hidden])) #sidebar-toggle { display: none; }
+  body:has(#verify-view:not([hidden])) #sidebar-toggle, #sidebar-toggle:disabled { display: none; }
   /* Over a transcript, the toggle wears the reading theme like the bar's buttons. */
   body:has(#main[data-reading-theme="warm"] #file-bar:not([hidden])) #sidebar-toggle { background: #fffcf6; }
   body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar-toggle {
@@ -1864,11 +1895,12 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   }
   /* Leave the toggle its corner. */
   #file-bar-inner, .map-header, .instance-list-back { margin-left: 40px; }
+  #main.editing #file-bar-inner { margin-left: 0; }
   /* One row, as tall as the toggle beside it. */
   #file-bar { padding: 6px 10px; }
   #file-bar-inner { flex-wrap: nowrap; gap: 6px; }
   #file-bar-name { min-width: 0; font-size: 13px; }
-  #reading-settings summary, #verify-btn, #clean-ocr-btn, #edit-text-btn {
+  #reading-settings summary, #file-bar-inner > button {
     display: flex;
     align-items: center;
     height: 36px;
@@ -1886,7 +1918,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 @media (pointer: coarse) {
   /* iOS zooms the whole page into a field under 16px when it gets focus. */
-  input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea:not(.vf-edit) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea:not(.vf-edit, #inline-editor textarea) {
     font-size: 16px !important;
   }
   /* [type] outranks the card's own #annotation-card .annotation-* sizes. */

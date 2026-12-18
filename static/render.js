@@ -1,5 +1,5 @@
 import {apiUrl} from './api.js';
-import {PAST, markPlace, placeAt, readingLine} from './place.js';
+import {PAST, bottomOf, firstVisibleIndex, markPlace, placeAt, readingLine} from './place.js';
 import {searchCodes} from './code-search.js';
 import {createAnnotationResizer} from './annotation-resize.js';
 import {createAnnotationInspector} from './annotation-inspector.js';
@@ -1269,7 +1269,7 @@ export function renderText() {
   const lanes = annotationColorLanes(valid);
   // Reserve the same painting space throughout the transcript so continuing
   // colors stay aligned across fragments and wrapped lines.
-  dom.textDisplay.style.setProperty('--annotation-stack-height', `${lanes.count * 2}px`);
+  document.getElementById('main').style.setProperty('--annotation-stack-height', `${lanes.count * 2}px`);
 
   // Split annotations into non-overlapping segments at every boundary point
   const cuts = new Set();
@@ -1300,7 +1300,7 @@ export function renderText() {
     mark.dataset.title = titles.join('\n');
     mark.style.cssText = buildSpanStyle(annotations, lanes);
     return mark;
-  });
+  }, state.currentFile);
 }
 
 // --- keeping your place -----------------------------------------------------
@@ -1310,18 +1310,6 @@ export function renderText() {
 // read starts below it.
 function readingLineHere() {
   return readingLine(dom.fileBar.hidden ? null : dom.fileBar);
-}
-
-// The bottom of the last line a character range occupies. Ranges over a bare
-// newline can report no rects at all, hence the fallback.
-function bottomOf(node, from, to) {
-  const range = document.createRange();
-  range.setStart(node, from);
-  range.setEnd(node, to);
-  const rects = range.getClientRects();
-  return rects.length
-    ? rects[rects.length - 1].bottom
-    : range.getBoundingClientRect().bottom;
 }
 
 // The .md offset of the first character still on screen, or null when there is
@@ -1350,16 +1338,7 @@ export function readingOffset() {
     }
   }
   const {node} = runs[lo];
-  let from = 0;
-  let to = node.length;
-  while (from < to) {
-    const mid = (from + to) >> 1;
-    if (bottomOf(node, mid, mid + 1) > y + PAST) {
-      to = mid;
-    } else {
-      from = mid + 1;
-    }
-  }
+  const from = firstVisibleIndex(node, y);
   return transcriptText.offsetAt(node, from, 'start');
 }
 
@@ -1370,12 +1349,17 @@ export function markOffsets(start, end) {
   if (range) markPlace(lineRects(range));
 }
 
-export function scrollToOffset(offset) {
-  if (typeof offset !== 'number' || dom.textDisplay.hidden) return;
+export function characterTop(offset) {
+  if (typeof offset !== 'number' || dom.textDisplay.hidden) return null;
   const range = transcriptText.characterAt(offset);
-  if (!range) return;
-  const rect = range.getClientRects()[0] || range.getBoundingClientRect();
-  placeAt(rect.top, readingLineHere(), dom.textDisplay);
+  return range?.getBoundingClientRect().top ?? null;
+}
+
+export function scrollToOffset(offset, top) {
+  const current = characterTop(offset);
+  if (current === null) return;
+  if (top != null) document.getElementById('main').scrollTop += current - top;
+  else placeAt(current, readingLineHere(), dom.textDisplay);
 }
 
 // Match full paths so a parent name also finds its descendants. Keep ancestors

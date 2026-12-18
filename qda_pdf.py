@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import selectors
 import signal
 import socket
@@ -18,6 +19,7 @@ from qda_projects import MAX_TEXT_LENGTH
 MAX_PAGES = 300
 OCR_IDLE_SECONDS = 300
 _imports = threading.BoundedSemaphore(2)
+_figures = threading.BoundedSemaphore(2)
 _gpu = threading.Lock()
 
 
@@ -44,6 +46,27 @@ def _run(directory, tool, *args):
         raise PDFError("PDF processing timed out. Try a shorter document.") from exc
     except subprocess.CalledProcessError as exc:
         raise PDFError("Cannot read this PDF. Check for damage or password protection.") from exc
+
+
+def figure(source, filename, page):
+    """Render an olmOCR figure from its page-relative pixel coordinates."""
+    match = re.fullmatch(r"page_(?:([0-9]{1,3})_)?([0-9]{1,4})_([0-9]{1,4})_"
+                         r"([0-9]{1,4})_([0-9]{1,4})\.png", filename)
+    if not match:
+        return None
+    number, x, y, width, height = match.groups()
+    number = number or page
+    # olmOCR's figure coordinates use a 2048 px long edge and top-left origin.
+    if (not re.fullmatch(r"[0-9]{1,3}", number) or not 1 <= int(number) <= MAX_PAGES
+            or int(x) >= 2048 or int(y) >= 2048
+            or not 0 < int(width) <= 2048 or not 0 < int(height) <= 2048):
+        return None
+    with _figures, tempfile.TemporaryDirectory(prefix="qda-figure-") as tmp:
+        _run(tmp, "pdftoppm", "-png", "-singlefile", "-f", number, "-l", number,
+             "-scale-to", "2048", "-x", x, "-y", y, "-W", width, "-H", height,
+             str(source.absolute()), "figure")
+        output = Path(tmp) / "figure.png"
+        return output.read_bytes() if output.is_file() else None
 
 
 class _Progress:

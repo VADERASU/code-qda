@@ -27,6 +27,32 @@ export function readingLine(pinned) {
   return Math.max(top, bar) + PAD;
 }
 
+// The bottom of the last line a character range occupies. Ranges over a bare
+// newline can report no rects at all, hence the fallback.
+export function bottomOf(node, from, to) {
+  const range = document.createRange();
+  range.setStart(node, from);
+  range.setEnd(node, to);
+  const rects = range.getClientRects();
+  return rects.length
+    ? rects[rects.length - 1].bottom
+    : range.getBoundingClientRect().bottom;
+}
+
+export function firstVisibleIndex(node, y) {
+  let from = 0;
+  let to = node.length;
+  while (from < to) {
+    const mid = (from + to) >> 1;
+    if (bottomOf(node, mid, mid + 1) > y + PAST) {
+      to = mid;
+    } else {
+      from = mid + 1;
+    }
+  }
+  return from;
+}
+
 // Reset the pane when there is no coding to resume, or before an explicit
 // navigation target. The pane otherwise keeps its previous scroll offset.
 export function toTop() {

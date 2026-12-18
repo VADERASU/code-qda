@@ -32,6 +32,7 @@ import {
 import {
   bindUiEvents,
   cancelAnnotationResize,
+  characterTop,
   clearOverview,
   getCodeInputValue,
   getCodeScopeId,
@@ -307,7 +308,8 @@ async function loadOverview() {
   }
 }
 
-async function loadFile(name, {resume = true, updateUrl = true} = {}) {
+async function loadFile(name, {resume = true, updateUrl = true, afterEdit = false} = {}) {
+  if (editor.inline && !afterEdit) return;
   cancelAnnotationResize();
   closeSidebarDrawer();
   const requestedName = name;
@@ -371,7 +373,7 @@ async function loadFile(name, {resume = true, updateUrl = true} = {}) {
   if (offline) setCodingConnection(!offline.offline);
   displayFiles();
   showMainContent();
-  textDisplay.hidden = false;
+  textDisplay.hidden = editor.inline;
   fileBar.hidden = false;
   fileBarName.textContent = name;
   refreshOfflineControls();
@@ -389,6 +391,7 @@ async function loadFile(name, {resume = true, updateUrl = true} = {}) {
       else window.history.pushState(null, '', url);
     }
   }
+  if (editor.inline) return; // The editor restores the visible line when it closes.
   if (name === previous && placeToRestore) {
     restorePlace();     // same transcript: the verification view's place
   } else {
@@ -399,6 +402,12 @@ async function loadFile(name, {resume = true, updateUrl = true} = {}) {
 }
 
 async function restoreFromUrl() {
+  if (!editor.canNavigate()) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('file', state.currentFile);
+    window.history.pushState(null, '', url);
+    return;
+  }
   const name = new URL(window.location.href).searchParams.get('file');
   if (name) {
     const request = fileLoad + 1;
@@ -1011,8 +1020,11 @@ const codeLoads = new Map();
 let syncedCodeTree = null;
 let treeLoads = 0;
 
-initTextEditor(editText, cleanOcr, {
+const editor = initTextEditor(editText, cleanOcr, {
+  restore: scrollToOffset,
   async snapshot() {
+    cancelAnnotationResize();
+    hideColorPicker();
     const name = state.currentFile;
     const generation = fileLoad;
     await codeSaveQueue;
@@ -1021,12 +1033,13 @@ initTextEditor(editText, cleanOcr, {
       throw new Error('Wait for your coding changes to sync before editing.');
     }
     if (generation !== fileLoad || !name || loadingFile) return null;
+    const offset = readingOffset() ?? 0;
     return {name, content: state.rawText, textRev: currentTextRev, rev: codeRevs.get(name),
-      offset: readingOffset() ?? 0};
+      offset, top: characterTop(offset)};
   },
   async saved(name, moved, offset) {
     if (state.currentFile === name) {
-      await loadFile(name, {resume: false, updateUrl: false});
+      await loadFile(name, {resume: false, updateUrl: false, afterEdit: true});
       if (state.currentFile === name && offset) scrollToOffset(offset);
       showSaveStatus(moved ? `Saved · ${moved} coding positions updated` : 'Text saved');
     }

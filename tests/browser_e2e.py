@@ -332,11 +332,12 @@ class E2E(unittest.TestCase):
         b.wait_for("document.getElementById('offline-status')?.hidden === false")
         b.wait_for("!document.getElementById('clean-ocr-btn').hidden")
         b.js("document.getElementById('edit-text-btn').click()")
-        field = "document.querySelector('#text-editor textarea')"
-        b.wait_for(f"{field}.value === 'Old text'")
+        field = "document.querySelector('#inline-editor textarea')"
+        b.wait_for(f"{field}.value === 'Old text' && document.activeElement === {field}")
+        self.assertFalse(b.js("document.querySelector('dialog').open"))
         b.js(f"{field}.value = 'New text'; {field}.dispatchEvent(new Event('input'))")
-        b.js("document.getElementById('editor-save').click()")
-        b.wait_for("document.getElementById('text-display').textContent.includes('New text') && !document.querySelector('dialog').open")
+        b.js("document.getElementById('inline-save').click()")
+        b.wait_for("document.getElementById('text-display').textContent.includes('New text') && document.getElementById('inline-editor').hidden")
         self.assertEqual((root / "notes.md").read_text(), "New text")
 
         ready = threading.Event()
@@ -345,6 +346,7 @@ class E2E(unittest.TestCase):
             ready.wait(10)
             return "## Page 1\n\nClean text", [1]
 
+        field = "document.querySelector('#text-editor textarea')"
         progress = "document.getElementById('ocr-progress')"
         with mock.patch("qda_pdf.extract", side_effect=slow_preview) as extract:
             for action in ("cancel", "save"):
@@ -371,6 +373,130 @@ class E2E(unittest.TestCase):
         b.js("document.querySelector('.file-item:not(.active)').click()")
         b.wait_for("!document.getElementById('verify-btn').hidden")
         self.assertTrue(b.js("document.getElementById('edit-text-btn').hidden"))
+
+    def test_inline_editor_keeps_reading_place(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        path = project.md_dir / "notes.md"
+        # Markdown links and page headings put the source and the rendered
+        # paragraph at very different scroll offsets.
+        source = "".join(f"## Page {i}\n\nPassage {i} with **bold** and [links](https://example.org/).\n\n"
+                         for i in range(1, 81))
+        path.write_text(source)
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/?file=notes.md")
+        b.wait_for("document.querySelectorAll('#text-display p').length === 80")
+        b.js("""window.reader = document.getElementById('main');
+            window.field = document.querySelector('#inline-editor textarea');
+            window.paragraph = () => document.querySelectorAll('#text-display p')[39];
+            reader.scrollTop += paragraph().getBoundingClientRect().top -
+                document.getElementById('file-bar').getBoundingClientRect().bottom - 8;""")
+        original = b.js("reader.scrollTop")
+        point = b.js("""(() => {
+            const {left, top} = paragraph().getBoundingClientRect();
+            return {x: left + 1, y: top + 14};
+        })()""")
+        for action in ("cancel", "save"):
+            b.js("document.getElementById('edit-text-btn').click()")
+            b.wait_for("document.activeElement === field")
+            self.assertFalse(b.js("!!document.querySelector('dialog[open]')"))
+            self.assertTrue(b.js("field.scrollHeight <= field.clientHeight + 1 && field.scrollTop === 0"))
+            self.assertEqual(b.js("field.selectionStart"), source.index("Passage 40"))
+            # Click where the paragraph was before entering edit mode.
+            for kind in ("mousePressed", "mouseReleased"):
+                b.call("Input.dispatchMouseEvent", type=kind, button="left", clickCount=1, **point)
+            b.call("Input.insertText", text="Revised ")
+            self.assertTrue(b.js("field.value.includes('Revised Passage 40')"))
+            b.js(f"document.getElementById('inline-{action}').click()")
+            b.wait_for("document.getElementById('inline-editor').hidden")
+            self.assertAlmostEqual(b.js("reader.scrollTop"), original, delta=1)
+            expected = source if action == "cancel" else source.replace("Passage 40", "Revised Passage 40")
+            self.assertEqual(path.read_text(), expected)
+            self.assertTrue(b.js("!!paragraph().querySelector('strong') && !document.getElementById('sidebar').inert"))
+
+        # Scrolling on before saving should not snap back to an offscreen caret.
+        b.js("document.getElementById('edit-text-btn').click()")
+        b.wait_for("document.activeElement === field")
+        b.call("Input.insertText", text="Another edit. ")
+        b.js("reader.scrollTop = reader.scrollHeight")
+        b.call("Input.dispatchKeyEvent", type="rawKeyDown", key="s", code="KeyS", modifiers=2)
+        b.call("Input.dispatchKeyEvent", type="keyUp", key="s", code="KeyS")
+        b.wait_for("document.getElementById('inline-editor').hidden")
+        self.assertTrue(b.js("document.querySelector('#text-display p:last-child').getBoundingClientRect().top < innerHeight"))
+        self.assertIn("Another edit. ", path.read_text())
+
+    def test_inline_editor_protects_coded_passages(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        (project.md_dir / "alpha.tx.json").unlink()
+        path = project.md_dir / "alpha.md"
+        original = path.read_text()
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("!!document.querySelector('#text-display .coded')")
+        b.js("document.getElementById('edit-text-btn').click()")
+        b.wait_for("document.activeElement === document.querySelector('#inline-editor textarea')")
+        b.js("""window.field = document.activeElement;
+            const start = field.value.indexOf('simulator');
+            field.setSelectionRange(start, start + 'simulator'.length)""")
+        b.call("Input.insertText", text="device")
+        self.expected.add((409, "/api/edit-text?name=alpha.md"))
+        b.js("document.getElementById('inline-save').click()")
+        b.wait_for("document.getElementById('inline-message').textContent.includes('coded passage')")
+        self.assertTrue(b.js("field.value.includes('device') && !field.readOnly && field.clientHeight > 0"))
+        self.assertEqual(path.read_text(), original)
+        self.send_key("Escape", "Escape", 27)
+        b.wait_for("document.getElementById('inline-editor').hidden")
+        self.assertIn("simulator", b.js("document.querySelector('#text-display .coded').textContent"))
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler unavailable")
+    def test_document_figures(self):
+        from test_documents import sample_pdf
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        folder = project.md_dir / "Book"
+        folder.mkdir()
+        # Page two is black in the requested crop. The same area on page one is white.
+        (folder / "chapter.pdf").write_bytes(
+            sample_pdf(bytes(600 * 300)).replace(b"600 300]", b"600 600]"))
+        caption = "FIGURE 1.2 Golf experiment"
+        source = ("## Page 1\n\n![White](page_1096_1342_410_180.png)\n\n"
+                  "## Page 2\n\n![Golf experiment]\n(page_1096_1342_410_180.png)\n" + caption +
+                  "\n\n![Local](./plot%20copy.png)\n\n![Remote](https://example.org/test.png)\n\n"
+                  "![Outside](../outside.png)\n\n`![Literal](literal.png)`\n")
+        (folder / "chapter.md").write_text(source)
+        start = source.index(caption)
+        (folder / "chapter.annot.json").write_text(json.dumps([
+            {"id": "note", "codeId": "code-root1", "text": caption,
+             "start": start, "end": start + len(caption)}
+        ]))
+        (folder / "plot copy.png").write_bytes(subprocess.check_output(
+            ["pdftoppm", "-singlefile", "-png", "-scale-to", "50", "-"], input=sample_pdf()))
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/?file=Book%2Fchapter.md")
+        b.wait_for("document.querySelectorAll('#text-display img').length === 3")
+        b.wait_for("[...document.images].every(img => img.complete && img.naturalWidth)")
+        self.assertEqual(b.js("""Array.from(document.querySelectorAll('#text-display img'), img =>
+            [img.alt, img.naturalWidth, img.naturalHeight])"""),
+                         [["White", 410, 180], ["Golf experiment", 410, 180], ["Local", 50, 25]])
+        self.assertEqual(b.js("""Array.from(document.querySelectorAll('#text-display img'), img => {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            return ctx.getImageData(0, 0, 1, 1).data[0];
+        }).slice(0, 2)"""), [255, 0])
+        self.assertEqual(b.js("document.querySelector('#text-display .coded').textContent"), caption)
+        text = b.js("document.getElementById('text-display').textContent")
+        self.assertNotIn("page_1096", text)
+        self.assertIn("Remote", text)
+        self.assertIn("Outside", text)
+        self.assertIn("![Literal](literal.png)", text)
+        b.js("""window.firstFigure = document.querySelector('#text-display img');
+            import('/static/render.js').then(module => module.renderText())""")
+        self.assertTrue(b.js("firstFigure === document.querySelector('#text-display img')"))
+        b.js("document.getElementById('edit-text-btn').click()")
+        b.wait_for("!document.getElementById('inline-editor').hidden")
+        self.assertEqual(b.js("document.querySelector('#inline-editor textarea').value"), source)
+        b.js("document.getElementById('inline-cancel').click()")
 
     def test_ocr_tables(self):
         b = self.browser

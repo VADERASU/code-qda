@@ -86,6 +86,8 @@
       <span id="offline-status" role="status" hidden></span>
       <button id="clean-ocr-btn" type="button" hidden title="Run olmOCR on all PDF pages and review the result">Clean OCR</button>
       <button id="edit-text-btn" type="button" hidden>Edit</button>
+      <button id="inline-cancel" type="button" hidden>Cancel</button>
+      <button id="inline-save" type="button" hidden disabled>Save changes</button>
       <details id="reading-settings">
         <summary>Reading</summary>
         <div class="reading-panel">
@@ -132,6 +134,7 @@
       </details>
       <button id="verify-btn" title="Check the transcript against the audio">Verify<span class="file-bar-wide"> against audio</span></button>
     </div>
+    <p id="inline-message" role="status"></p>
   </div>
   <dialog id="text-editor" aria-labelledby="editor-title">
     <h2 id="editor-title"></h2>
@@ -147,6 +150,9 @@
       <button type="button" id="editor-save" disabled>Save changes</button>
     </footer>
   </dialog>
+  <div id="inline-editor" hidden>
+    <textarea aria-label="Document Markdown" spellcheck="true" rows="1"></textarea>
+  </div>
   <div id="text-display"></div>
   <section id="verify-view" aria-label="Audio verification" tabindex="-1" hidden></section>
 </div>

@@ -120,6 +120,7 @@ PROJECT_ROUTES = {
     ("GET", "/api/files"): (qda_coding.list_files, False),
     ("POST", "/api/import-pdf"): (qda_media.import_pdf, "self-locking"),
     ("GET", "/api/pdf"): (qda_media.get_pdf, False),
+    ("GET", "/api/figure"): (qda_media.get_figure, False),
     ("GET", "/api/file"): (qda_coding.get_file, False),
     ("GET", "/api/codes"): (qda_coding.get_codes, False),
     ("GET", "/api/codes-overview"): (qda_coding.get_codes_overview, False),
