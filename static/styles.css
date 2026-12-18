@@ -881,6 +881,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
   --side-error: #ff938a;
 }
 #main.resizing-annotation { padding-bottom: max(150px, 35vh); }
+#main.code-sheet-open { padding-bottom: var(--code-sheet-room); }  /* render.js */
 #place-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; }
 .place-mark {
   position: absolute;
@@ -1288,8 +1289,9 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 /* Browsing a level: the open code, then the codes inside it. */
 .suggestion-item.is-scope { border-bottom: 1px solid #eee; }
 .suggestion-item.is-child { padding-left: 23px; }
-/* Opens a code to list and add the codes inside it (render.js). */
-.suggestion-open {
+/* Opens a code to list and add the codes inside it, or (on the create row)
+   shows the palette for a new top-level code (render.js). */
+:is(.suggestion-open, .suggestion-color) {
   flex: none;
   align-self: stretch;
   display: flex;
@@ -1308,8 +1310,28 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   line-height: 1;
   cursor: pointer;
 }
-.suggestion-open:hover { background: #dce7f7; color: #1a73e8; }
+:is(.suggestion-open, .suggestion-color):hover { background: #dce7f7; color: #1a73e8; }
 .suggestion-count { font-size: 11px; }
+.suggestion-color { font-size: 11px; color: #5f6b76; }
+.suggestion-color[aria-expanded="true"] { background: #eaf1fb; color: #1a73e8; }
+.suggestion-palette {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 4px;
+  padding: 8px 9px;
+  border-bottom: 1px solid #eee;
+  background: #fafbfc;
+}
+.palette-color {
+  position: relative;
+  height: 22px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.palette-color:hover { border-color: #555; }
+.palette-color[aria-pressed="true"] { border-color: #111; box-shadow: 0 0 0 1px #fff inset; }
 #code-scope {
   display: flex;
   flex-wrap: wrap;
@@ -1462,6 +1484,86 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 #file-bar-inner #inline-save { color: white; border-color: #1967c2; background: #1967c2; }
 #inline-message:not(:empty) { max-width: var(--reading-width, 800px); margin-top: 6px; line-height: 1.5; }
+/* Merging one code into another (merge-codes.js). */
+#merge-dialog {
+  margin: auto;
+  width: min(440px, 94vw);
+  max-height: min(600px, 88dvh);
+  padding: 18px;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  background: #fff;
+  color: #222;
+  box-shadow: 0 12px 48px #0003;
+}
+#merge-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+#merge-dialog::backdrop { background: #10182866; }
+#merge-title { font-size: 17px; overflow-wrap: anywhere; outline: none; }
+#merge-search {
+  padding: 7px 10px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+#merge-search:focus { border-color: #1a73e8; }
+#merge-list {
+  flex: 1;
+  min-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #eee;
+  border-radius: 6px;
+}
+.merge-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-bottom: 1px solid #f2f2f2;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.merge-option:hover { background: #f5f8fc; }
+.merge-option[aria-pressed="true"] { background: #eaf1fb; box-shadow: inset 3px 0 #1a73e8; }
+.merge-swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12);
+}
+.merge-label { min-width: 0; overflow-wrap: anywhere; }
+.merge-name { display: block; font-weight: 500; }
+.merge-path { display: block; margin-top: 1px; color: #737d87; font-size: 12px; }
+.merge-empty { padding: 14px 10px; color: #777; font-size: 13px; }
+#merge-summary { min-height: 3em; color: #444; font-size: 13px; line-height: 1.5; }
+#merge-summary.error { color: #b3261e; }
+#merge-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
+#merge-dialog footer button {
+  padding: 8px 14px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+#merge-dialog footer #merge-confirm { border-color: #1a73e8; background: #1a73e8; color: #fff; }
+#merge-dialog footer button:disabled { opacity: 0.5; cursor: default; }
+@media (pointer: coarse) {
+  .merge-option { min-height: 48px; }
+  #merge-dialog footer button { min-height: 44px; }
+}
+
 #text-editor {
   margin: auto;
   width: min(840px, 94vw);
@@ -1944,7 +2046,22 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   .annotation-resize-bar button { min-height: 44px; }
   .suggestion-item { align-items: center; }
   .suggestion-swatch { margin-top: 0; }
-  .suggestion-open { min-width: 52px; justify-content: center; padding: 0 10px; }
+  /* A thumb-sized button that shows its edges, so a tap aims at all of it. */
+  :is(.suggestion-open, .suggestion-color) {
+    min-width: 64px;
+    justify-content: center;
+    padding: 0 12px;
+    border-left-color: #e3e8ee;
+    background: #f3f6fa;
+    color: #5f6b76;
+    font-size: 24px;
+  }
+  .suggestion-open > [aria-hidden] { font-size: 30px; font-weight: 700; }
+  :is(.suggestion-open, .suggestion-color):active { background: #dce7f7; color: #1a73e8; }
+  .suggestion-count { font-size: 13px; }
+  .suggestion-color { font-size: 13px; }
+  .suggestion-palette { grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 10px 12px; }
+  .palette-color { height: 40px; }
   #code-scope button, #code-scope [aria-current] { min-height: 36px; padding: 0 8px; font-size: 14px; }
   /* Wider targets for a finger without changing what is drawn. */
   .annotation-resize-handle::before { content: ''; position: absolute; inset: -6px -10px; }

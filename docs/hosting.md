@@ -385,6 +385,10 @@ copies, or the two will diverge. Audio stays out of every repository.
   person actually changed or created. A tab left open for an hour can't erase
   codes created since, or undo someone else's renames, moves or deletions. A
   code that someone's codings use is never dropped.
+- **A merge rewrites every transcript's codings of the merged code.** Anyone
+  with an affected transcript open reloads it on their next save. A tab that
+  still lists the merged code can keep using it: the server saves those codings
+  under the code it was merged into, and the tab reloads to show that.
 - If two people change the codings of the *same transcript* at the same time,
   the second save is refused. The view reloads with the server version and
   offers the browser's saved draft for download.

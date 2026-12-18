@@ -131,6 +131,11 @@ class Project:
         return self.md_dir / "codes.json"
 
     @property
+    def code_merges_file(self):
+        """The log of codes merged into others (qda_coding.merge_code)."""
+        return self.md_dir / "code-merges.json"
+
+    @property
     def lock(self):
         return lock_for(self.md_dir)
 

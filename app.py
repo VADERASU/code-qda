@@ -131,6 +131,7 @@ PROJECT_ROUTES = {
     ("POST", "/api/codes"): (qda_coding.save_codes, True),
     ("POST", "/api/prune-codes"): (qda_coding.prune_codes, True),
     ("POST", "/api/delete-code"): (qda_coding.delete_code_node, True),
+    ("POST", "/api/merge-code"): (qda_coding.merge_code, True),
     ("POST", "/api/add-code"): (qda_coding.add_code_node, True),
     ("POST", "/api/save-codes"): (qda_coding.save_shared_tree, True),
     ("POST", "/api/clean-ocr"): (qda_media.clean_ocr, "self-locking"),

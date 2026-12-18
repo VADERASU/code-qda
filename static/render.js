@@ -317,6 +317,20 @@ function makeRenameButton(node, handlers) {
   return button;
 }
 
+function makeMergeButton(node, handlers) {
+  const button = document.createElement('button');
+  button.className = 'code-action code-merge';
+  button.type = 'button';
+  button.textContent = 'merge';
+  button.title = 'Merge into another code';
+  button.setAttribute('aria-label', `Merge ${node.name} into another code`);
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    handlers.onMergeCode(node.id);
+  });
+  return button;
+}
+
 function makeAddChildButton(node, handlers) {
   const button = document.createElement('button');
   button.className = 'code-action code-add-child';
@@ -462,6 +476,7 @@ function makeCodeGroup(node, grouped, depth, handlers, visibleIds, nameHighlight
   label.appendChild(countElement);
 
   label.appendChild(makeRenameButton(node, handlers));
+  label.appendChild(makeMergeButton(node, handlers));
   label.appendChild(makeAddChildButton(node, handlers));
 
   const deleteButton = makeDeleteCodeButton(node, handlers, count);
@@ -564,6 +579,10 @@ let popoverAnchor = null;
 // The code the popover is open inside, or null for the top level. Searches
 // and new codes stay below it, so a new code takes its parent's color.
 let codeScopeId = null;
+// A color picked for the code the popover would create at the top level
+// (null: the name's own hashColor), and whether its palette is showing.
+let newCodeColor = null;
+let paletteOpen = false;
 // Phones get the code popover as a sheet; keep in step with styles.css.
 const PHONE = matchMedia('(max-width: 600px)');
 
@@ -578,7 +597,8 @@ function positionCodePopover() {
   }
   const anchor = anchorRange?.getBoundingClientRect()
     || (range ? lineRects(range)[lineIndex] : rect);
-  const main = document.getElementById('main').getBoundingClientRect();
+  const mainEl = document.getElementById('main');
+  const main = mainEl.getBoundingClientRect();
   const visibleTop = Math.max(main.top, dom.fileBar.hidden ? main.top : dom.fileBar.getBoundingClientRect().bottom);
   if (!anchor || (range && (anchor.bottom < visibleTop || anchor.top > Math.min(main.bottom, layoutViewport().height)))) {
     hidePopover();
@@ -589,14 +609,23 @@ function positionCodePopover() {
   dom.popover.classList.toggle('is-sheet', sheet);
   if (sheet) {
     // A phone has no room beside the passage. Dock along the bottom of what
-    // is visible, which is just above the keyboard once it opens.
-    const height = Math.round(Math.min(300, view.height / 2));
+    // is visible, which is just above the keyboard once it opens. Half of
+    // that view left the list two rows, so take all but about three lines of
+    // the passage. A phone with no keyboard up is tall enough for 300px.
+    const passageRoom = 3 * (parseFloat(getComputedStyle(dom.textDisplay).lineHeight) || 32);
+    const spare = view.bottom - Math.max(visibleTop, view.top) - passageRoom - 2 * gap;
+    const height = Math.round(Math.min(300, Math.max(view.height / 2, spare)));
     const sheetTop = view.bottom - height - gap;
     Object.assign(dom.popover.style, {left: `${view.left + gap}px`, top: `${sheetTop}px`,
       width: `${view.width - 2 * gap}px`, height: `${height}px`});
+    // Room below the transcript's end, so a passage there can still rise
+    // above the sheet and the keyboard.
+    mainEl.style.setProperty('--code-sheet-room', `${Math.ceil(main.bottom - sheetTop + gap)}px`);
+    mainEl.classList.add('code-sheet-open');
     if (range && performance.now() < popoverAnchor.revealUntil) revealAbove(range, sheetTop - gap, visibleTop);
     return;
   }
+  mainEl.classList.remove('code-sheet-open');
   dom.popover.style.width = dom.popover.style.height = '';
   const {width, height} = dom.popover.getBoundingClientRect();
   const {left, top, bottom} = anchor;
@@ -634,14 +663,16 @@ function highlightedHtml(label, ranges = []) {
 }
 
 function setHighlight(index, {scroll = true} = {}) {
-  const items = dom.codeSuggestions.children;
+  const items = dom.codeSuggestions.querySelectorAll(':scope > .suggestion-item');
   if (items.length === 0) return;
   highlightIndex = (index + items.length) % items.length;
   Array.from(items).forEach((el, i) => {
     el.classList.toggle('active', i === highlightIndex);
   });
   dom.codeSave.disabled = false;
-  dom.codeChoiceHint.hidden = true;
+  // Keep the hint's room. Freed, it would lengthen the list, and a list
+  // scrolled to its end would slide every row down under the pointer.
+  dom.codeChoiceHint.style.visibility = 'hidden';
   if (scroll) items[highlightIndex].scrollIntoView({block: 'nearest'});
 }
 
@@ -658,6 +689,10 @@ function chooseSuggestion(index) {
 
 export function getCodeScopeId() {
   return codeScopeId;
+}
+
+export function getNewCodeColor() {
+  return newCodeColor;
 }
 
 // Open a level of the codebook: list the codes inside `codeId` (null for the
@@ -718,15 +753,62 @@ function renderCodeScope(scope) {
   });
 }
 
+const firstSegment = label => label.split('/').map(s => s.trim()).filter(Boolean)[0] || label;
+
+// Whether committing `label` makes a new top-level code, the only kind with
+// a color of its own.
+function createsRoot(label) {
+  if (codeScopeId) return false;
+  const first = firstSegment(label).toLowerCase();
+  return !state.codeTree.some(n => n.parentId === null && n.name.toLowerCase() === first);
+}
+
 // Color a not-yet-created code will get once committed, mirroring
 // resolveCodeFromInput: nested codes inherit their root's color; a new
-// top-level code gets a deterministic hashColor of its name.
+// top-level code gets the color picked for it, or a hashColor of its name.
 function previewCreateColor(label) {
   if (codeScopeId) return getEffectiveColor(codeScopeId);
-  const firstSegment = label.split('/').map(s => s.trim()).filter(Boolean)[0] || label;
+  const first = firstSegment(label);
   const existingRoot = state.codeTree.find(n =>
-    n.parentId === null && n.name.toLowerCase() === firstSegment.toLowerCase());
-  return existingRoot ? getEffectiveColor(existingRoot.id) : hashColor(firstSegment);
+    n.parentId === null && n.name.toLowerCase() === first.toLowerCase());
+  return existingRoot ? getEffectiveColor(existingRoot.id) : newCodeColor || hashColor(first);
+}
+
+// The palette for a new top-level code, under its create row. Each color
+// counts the top-level codes already wearing it.
+function renderNewCodePalette(current) {
+  const usage = {};
+  for (const root of getChildren(null)) {
+    const color = getEffectiveColor(root.id);
+    usage[color] = (usage[color] || 0) + 1;
+  }
+  const palette = document.createElement('div');
+  palette.className = 'suggestion-palette';
+  palette.setAttribute('role', 'group');
+  palette.setAttribute('aria-label', 'Color for the new code');
+  PALETTE.forEach((color, i) => {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.className = 'palette-color';
+    swatch.style.background = color;
+    swatch.setAttribute('aria-pressed', String(color === current));
+    const used = usage[color] || 0;
+    swatch.title = used ? `Used by ${used} code${used > 1 ? 's' : ''}` : 'Not used yet';
+    swatch.setAttribute('aria-label', `Color ${i + 1}: ${swatch.title.toLowerCase()}`);
+    if (used) swatch.innerHTML = `<span class="cp-badge">${used}</span>`;
+    swatch.addEventListener('click', () => {
+      newCodeColor = color;
+      paletteOpen = false;
+      renderCodeSuggestions(dom.codeInput.value);
+      // The color is for the code about to be created: make it the choice.
+      setHighlight(suggestionItems.findIndex(item => item.isCreate));
+      dom.codeInput.focus({preventScroll: true});
+    });
+    palette.appendChild(swatch);
+  });
+  // Keep the caret, and a phone's keyboard, in the field.
+  palette.addEventListener('mousedown', event => event.preventDefault());
+  return palette;
 }
 
 function renderCodeSuggestions(query) {
@@ -763,6 +845,7 @@ function renderCodeSuggestions(query) {
 
   dom.codeSave.disabled = true;
   dom.codeChoiceHint.hidden = false;
+  dom.codeChoiceHint.style.visibility = '';
   const verb = isTouch() ? 'tap' : 'click';
   dom.codeChoiceHint.textContent = q ? 'Choose a code, or select + Create new code.'
     : scope && !childCounts.get(scope.id) ? `Nothing under ${scope.name} yet. Type a name to add a code here.`
@@ -812,12 +895,34 @@ function renderCodeSuggestions(query) {
       open.addEventListener('click', () => setCodeScope(item.codeId));
       el.appendChild(open);
     }
+    const offerColor = item.isCreate && createsRoot(item.label);
+    if (offerColor) {
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'suggestion-color';
+      pick.innerHTML = `Color<span aria-hidden="true">${paletteOpen ? '▴' : '▾'}</span>`;
+      pick.title = 'Choose a color for the new code';
+      pick.setAttribute('aria-label', pick.title);
+      pick.setAttribute('aria-expanded', String(paletteOpen));
+      pick.addEventListener('click', () => {
+        paletteOpen = !paletteOpen;
+        renderCodeSuggestions(dom.codeInput.value);
+        dom.codeSuggestions.querySelector('.suggestion-palette')?.scrollIntoView({block: 'nearest'});
+        dom.codeInput.focus({preventScroll: true});
+      });
+      el.appendChild(pick);
+    }
     el.addEventListener('mousedown', event => {
       event.preventDefault();
-      if (!event.target.closest('.suggestion-open')) chooseSuggestion(i);
+      if (!event.target.closest('.suggestion-open, .suggestion-color')) chooseSuggestion(i);
     });
-    el.addEventListener('mouseenter', () => setHighlight(i, {scroll: false}));
+    // Hover highlights under a mouse only. A tap sends its compatibility
+    // mouseenter just before its click, and should change nothing in between.
+    el.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse') setHighlight(i, {scroll: false});
+    });
     list.appendChild(el);
+    if (offerColor && paletteOpen) list.appendChild(renderNewCodePalette(color));
   });
   list.hidden = false;
   positionCodePopover();
@@ -848,6 +953,8 @@ function openCodePopover({rect, range = null, anchorRange = null, initialText = 
     revealUntil: performance.now() + 1000};
   dom.popover.hidden = false;
   codeScopeId = null;
+  newCodeColor = null;
+  paletteOpen = false;
   dom.codeInput.value = initialText;
   renderCodeSuggestions(initialText);
   if (dom.popover.hidden) return;
@@ -865,7 +972,7 @@ function openPopoverForSpan({start, end, text, typeset}, rect, anchorRange = nul
   const query = text.trim();
   openCodePopover({
     rect, range, anchorRange,
-    initialText: anchorRange && !typeset && query.split(/\s+/).length <= 2 ? query : '',
+    initialText: anchorRange && !typeset && query.split(/\s+/).length <= 3 ? query : '',
     onPick: codeId => uiHandlers.onApplyCode(codeId)
   });
   if (!dom.popover.hidden) state.pendingSelection = {start, end, text: state.rawText.slice(start, end)};
@@ -1602,6 +1709,7 @@ export function renderSidebar(handlers) {
       countElement.textContent = subtreeTotal;
       label.appendChild(countElement);
       label.appendChild(makeRenameButton(node, handlers));
+      label.appendChild(makeMergeButton(node, handlers));
       label.appendChild(makeAddChildButton(node, handlers));
       const deleteButton = makeDeleteCodeButton(node, handlers);
       if (deleteButton) label.appendChild(deleteButton);
@@ -1791,8 +1899,11 @@ export function getCodeInputValue() {
 
 export function hidePopover() {
   dom.popover.hidden = true;
+  document.getElementById('main').classList.remove('code-sheet-open');
   popoverAnchor = null;
   codeScopeId = null;
+  newCodeColor = null;
+  paletteOpen = false;
   state.pendingSelection = null;
   CSS.highlights?.delete('pending-code');
   dom.codeSuggestions.hidden = true;

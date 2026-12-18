@@ -172,6 +172,18 @@
   <button id="selection-code-btn" type="button">Code selection</button>
 </div>
 
+<dialog id="merge-dialog" aria-labelledby="merge-title">
+  <h2 id="merge-title" tabindex="-1" autofocus></h2>
+  <input id="merge-search" type="search" placeholder="search codes…" aria-label="Search for the code to merge into"
+    autocomplete="off" spellcheck="false">
+  <div id="merge-list" role="group" aria-label="Codes to merge into"></div>
+  <p id="merge-summary" role="status"></p>
+  <footer>
+    <button type="button" id="merge-cancel">Cancel</button>
+    <button type="button" id="merge-confirm" disabled>Merge</button>
+  </footer>
+</dialog>
+
 <div id="color-picker" hidden>
   <div id="cp-title"></div>
   <div id="cp-grid"></div>

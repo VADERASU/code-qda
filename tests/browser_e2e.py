@@ -926,6 +926,92 @@ class E2E(unittest.TestCase):
         self.assertFalse(b.js("document.getElementById('popover').classList.contains('is-sheet')"))
         self.assertEqual(b.js("getComputedStyle(document.getElementById('sidebar')).position"), "static")
 
+    def test_touch_open_code_in_scrolled_list(self):
+        """With the keyboard up the sheet's list is short, and scrolled to its
+        end. A tap on a row's › opens that row's code. The tap's mouseenter once
+        hid the hint below the list, the list grew, and the click landed on the
+        › of the row above."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        codes = [{"id": f"code-{i}", "name": f"Code {i}", "parentId": None, "order": i, "color": "#1a73e8"}
+                 for i in range(12)]
+        codes[0]["id"] = "code-root1"  # the fixture's coded passage uses it
+        project.codes_file.write_text(json.dumps(codes), encoding="utf-8")
+        server = support.local_server(self, project)
+        # 420 tall: what an 844 phone has left above its keyboard.
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=420, deviceScaleFactor=1, mobile=True)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("document.querySelectorAll('.file-item').length === 1")
+        b.js("document.querySelector('.file-item').click()")
+        b.wait_for("document.querySelector('#text-display').textContent.includes('Tell me more about that.')")
+        b.js("""(() => {
+            const nodes = document.createTreeWalker(document.querySelector('#text-display'), NodeFilter.SHOW_TEXT);
+            const phrase = 'Tell me more about that.';
+            let node;
+            while ((node = nodes.nextNode()) && !node.textContent.includes(phrase)) {}
+            const start = node.textContent.indexOf(phrase);
+            window.getSelection().setBaseAndExtent(node, start, node, start + phrase.length);
+        })()""")
+        b.wait_for("!document.getElementById('selection-bar').hidden")
+        self.tap("#selection-code-btn")
+        b.wait_for("!document.getElementById('popover').hidden")
+        # The sheet takes more than half the short view, and the passage's
+        # first line still shows between the file bar and the sheet.
+        b.drain(0.3)
+        sheet = b.js("""(() => {
+            const nodes = document.createTreeWalker(document.querySelector('#text-display'), NodeFilter.SHOW_TEXT);
+            const phrase = 'Tell me more about that.';
+            let node;
+            while ((node = nodes.nextNode()) && !node.textContent.includes(phrase)) {}
+            const range = document.createRange();
+            const start = node.textContent.indexOf(phrase);
+            range.setStart(node, start);
+            range.setEnd(node, start + phrase.length);
+            const line = range.getClientRects()[0];
+            const popover = document.getElementById('popover').getBoundingClientRect();
+            return {height: popover.height, rows: document.getElementById('code-suggestions').clientHeight / 44,
+                    lineShows: line.top >= document.getElementById('file-bar').getBoundingClientRect().bottom
+                        && line.bottom <= popover.top};
+        })()""")
+        self.assertGreater(sheet["height"], 420 / 2 + 40)
+        self.assertGreaterEqual(sheet["rows"], 3.5)
+        self.assertTrue(sheet["lineShows"], sheet)
+        b.js("const list = document.getElementById('code-suggestions'); list.scrollTop = list.scrollHeight", settle=0.2)
+        # Near the top of the last row's ›, where an 18px slide reaches the row above.
+        point = b.js("""(() => {
+            const open = document.querySelector('.suggestion-item[data-code-id="code-11"] .suggestion-open');
+            const r = open.getBoundingClientRect();
+            return {x: r.left + r.width / 2, y: r.top + 10};
+        })()""")
+        self.assertGreaterEqual(b.js("""document.querySelector('.suggestion-item[data-code-id="code-11"] .suggestion-open')
+            .getBoundingClientRect().width"""), 64)
+        self.tap(point=point)
+        b.wait_for("!document.getElementById('code-scope').hidden")
+        self.assertEqual(b.js("document.querySelector('#code-scope [aria-current]').textContent"), "Code 11")
+        self.assertFalse(b.js("document.getElementById('popover').hidden"))
+
+        # Back at the top, a new code's color is picked with a thumb, the
+        # keyboard staying up throughout.
+        self.tap("#code-scope button")
+        b.wait_for("document.getElementById('code-scope').hidden")
+        b.js("""(() => {
+            const input = document.getElementById('code-input');
+            input.value = 'Rapport';
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+        })()""")
+        self.tap(".suggestion-item.is-create .suggestion-color")
+        b.wait_for("document.querySelectorAll('.suggestion-palette .palette-color').length === 12")
+        self.assertGreaterEqual(b.js("document.querySelector('.palette-color').getBoundingClientRect().height"), 40)
+        self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        self.tap(".suggestion-palette .palette-color:nth-child(2)")
+        b.wait_for("!document.querySelector('.suggestion-palette')")
+        self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        self.tap("#code-save")
+        self.assertEqual(self.wait_for_code(project, "Rapport")["color"], "#1f78b4")
+
     def wait_for_code(self, project, name):
         """The saved codebook entry called `name`, once the page has saved it."""
         end = time.time() + 8
@@ -1188,6 +1274,132 @@ class E2E(unittest.TestCase):
         select("Tell me more about that.")
         self.assertTrue(b.js(f"{trail}.hidden"))
         self.assertEqual(b.js("document.getElementById('code-input').placeholder"), "search or create a code…")
+
+        # A new top-level code takes a color picked right there. A name that
+        # lands under an existing code has no color of its own, so none is offered.
+        color_button = ".suggestion-item.is-create .suggestion-color"
+        type_code("Tools / Lidar")
+        self.assertEqual(listed()[-1], ["create", ""])
+        self.assertFalse(b.js(f"Boolean(document.querySelector({json.dumps(color_button)}))"))
+        type_code("Rapport")
+        self.press(color_button)
+        self.assertEqual(b.js("document.querySelectorAll('.suggestion-palette .palette-color').length"), 12)
+        self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        self.assertFalse(b.js("document.getElementById('popover').hidden"))
+        self.press(".suggestion-palette .palette-color:nth-child(6)")
+        self.assertFalse(b.js("Boolean(document.querySelector('.suggestion-palette'))"))
+        self.assertTrue(b.js("document.querySelector('.suggestion-item.active')?.classList.contains('is-create')"))
+        self.assertEqual(b.js("getComputedStyle(document.querySelector('.is-create .suggestion-swatch')).backgroundColor"),
+                         "rgb(227, 26, 28)")
+        self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        # Arrow keys still step through the codes, not the palette.
+        self.send_key("ArrowDown", "ArrowDown", 40)
+        self.assertTrue(b.js("document.querySelector('.suggestion-item.active')?.classList.contains('is-create')"))
+        self.send_key("Enter", "Enter", 13)
+        rapport = self.wait_for_code(project, "Rapport")
+        self.assertEqual(rapport["color"], "#e31a1c")
+        self.assertIsNone(rapport["parentId"])
+
+    def test_merge_code(self):
+        """A code merges into another from the sidebar, with or without a
+        transcript open. A tab still holding a code someone else merged away
+        saves its new coding under the code that took over, and reloads."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self), stems=("alpha", "beta"))
+        md = project.md_dir
+        md.joinpath("codes.json").write_text(json.dumps([
+            {"id": "code-root1", "name": "Tools", "parentId": None, "order": 0, "color": "#1a73e8"},
+            {"id": "dup", "name": "Instruments", "parentId": None, "order": 1, "color": "#e31a1c"},
+            {"id": "dup-child", "name": "Lidar", "parentId": "dup", "order": 0},
+            {"id": "spare", "name": "Spare", "parentId": None, "order": 2, "color": "#33a02c"},
+            {"id": "gadgets", "name": "Gadgets", "parentId": None, "order": 3, "color": "#ff7f00"},
+        ]), encoding="utf-8")
+        for stem, code in (("alpha", "dup"), ("beta", "spare")):
+            annotations = json.loads((md / f"{stem}.annot.json").read_text())
+            text = (md / f"{stem}.md").read_text()
+            start = text.index("Tell me more about that.")
+            annotations.append({"id": f"ann-{code}", "codeId": code, "text": "Tell me more about that.",
+                                "start": start, "end": start + len("Tell me more about that.")})
+            (md / f"{stem}.annot.json").write_text(json.dumps(annotations))
+        server = support.local_server(self, project)
+
+        def codes():
+            return {n["id"]: n for n in json.loads((md / "codes.json").read_text())}
+
+        def coded(stem):
+            return {a["id"]: a["codeId"] for a in json.loads((md / f"{stem}.annot.json").read_text())}
+
+        def merge_button(code_id):
+            return f'.code-group[data-code-id="{code_id}"] > .code-label .code-merge'
+
+        def options():
+            return b.js("[...document.querySelectorAll('#merge-list .merge-option')].map(el => el.dataset.codeId)")
+
+        # In a transcript: the dialog offers every code outside the merged one's subtree.
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 2")
+        b.wait_for(f"document.querySelector({json.dumps(merge_button('dup'))}) !== null")
+        self.press(merge_button("dup"))
+        b.wait_for("document.getElementById('merge-dialog').open")
+        self.assertEqual(b.js("document.getElementById('merge-title').textContent"), "Merge “Instruments” into…")
+        self.assertEqual(b.js("document.activeElement.id"), "merge-search")
+        self.assertEqual(options(), ["gadgets", "spare", "code-root1"])
+        self.assertTrue(b.js("document.getElementById('merge-confirm').disabled"))
+        b.js("""(() => { const search = document.getElementById('merge-search');
+            search.value = 'tool'; search.dispatchEvent(new Event('input', {bubbles: true})); })()""")
+        self.assertEqual(options(), ["code-root1"])
+        self.send_key("Enter", "Enter", 13)
+        summary = b.js("document.getElementById('merge-summary').textContent")
+        self.assertIn("1 coding of “Instruments” becomes “Tools”.", summary)
+        self.assertIn("Its sub-code moves under “Tools”.", summary)
+        self.assertEqual(b.js("document.getElementById('merge-confirm').textContent"), "Merge into “Tools”")
+        self.press("#merge-confirm")
+        b.wait_for("!document.getElementById('merge-dialog').open")
+        b.wait_for("document.getElementById('save-status').textContent.includes('merged “Instruments” into “Tools”')")
+        self.assertNotIn("dup", codes())
+        self.assertEqual(codes()["dup-child"]["parentId"], "code-root1")
+        self.assertEqual(coded("alpha"), {"ann-1": "code-root1", "ann-dup": "code-root1"})
+        self.assertFalse(b.js("Boolean(document.querySelector('.code-group[data-code-id=\"dup\"]'))"))
+        # The tab reloaded the rewritten file: its next save is not refused as
+        # stale (that would say "changed by someone else" below).
+        b.js("""(() => {
+            const display = document.querySelector('#text-display');
+            const nodes = document.createTreeWalker(display, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = nodes.nextNode()) && !node.textContent.includes('How do you')) {}
+            const start = node.textContent.indexOf('How do you');
+            window.getSelection().setBaseAndExtent(node, start, node, start + 'How do you'.length);
+            display.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+        })()""")
+        b.wait_for("!document.getElementById('popover').hidden")
+
+        # Someone else merges Spare away while this tab still lists it. Coding
+        # with it here saves under Tools, and the tab reloads to show so.
+        self.assertTrue(support.Client(server).post("/api/merge-code?from=spare&into=code-root1").json()["ok"])
+        self.assertEqual(coded("beta"), {"ann-1": "code-root1", "ann-spare": "code-root1"})
+        b.js("""(() => { const input = document.getElementById('code-input');
+            input.value = 'Spare'; input.dispatchEvent(new Event('input', {bubbles: true})); })()""")
+        self.send_key("Enter", "Enter", 13)
+        b.wait_for("document.getElementById('save-status').textContent.includes('merged into another; reloaded')")
+        self.assertEqual(sorted(set(coded("alpha").values())), ["code-root1"])
+        self.assertEqual(len(coded("alpha")), 3)
+        self.assertNotIn("spare", codes())
+        b.wait_for("!document.querySelector('.code-group[data-code-id=\"spare\"]')")
+
+        # With no transcript open, from the codebook overview.
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for(f"document.querySelector({json.dumps(merge_button('gadgets'))}) !== null")
+        self.press(merge_button("gadgets"))
+        b.wait_for("document.getElementById('merge-dialog').open")
+        self.assertEqual(sorted(options()), ["code-root1", "dup-child"])
+        self.press('#merge-list .merge-option[data-code-id="code-root1"]')
+        self.assertIn("“Gadgets” has no codings of its own.", b.js("document.getElementById('merge-summary').textContent"))
+        self.press("#merge-confirm")
+        b.wait_for("!document.getElementById('merge-dialog').open")
+        self.assertEqual(set(codes()), {"code-root1", "dup-child"})
+        b.wait_for(f"document.querySelector({json.dumps(merge_button('gadgets'))}) === null")
+        log = json.loads((md / "code-merges.json").read_text())
+        self.assertEqual([e["name"] for e in log], ["Instruments", "Spare", "Gadgets"])
 
     def test_retries_failed_app_download(self):
         b = self.browser

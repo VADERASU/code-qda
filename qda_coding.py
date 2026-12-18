@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -424,6 +425,14 @@ def save_codes(request: Handler, params):
         return
     previous = _read_annotations(af)
     shared = _load_shared_tree(request.project)
+    # A tab loaded before a merge still holds the merged-away code: its
+    # codings go to the code that took them over, and its tree lets go of it.
+    redirects = code_redirects(request.project, {n.get("id") for n in shared if isinstance(n, dict)})
+    annotations, redirected, _ = redirect_codings(annotations, redirects)
+    if redirects:
+        for key in ("codeTree", "codeTreeBase"):
+            if isinstance(data.get(key), list):
+                data[key] = _redirect_tree(data[key], redirects)
     merged = shared
     if "codeTree" in data:
         if not isinstance(data["codeTree"], list):
@@ -456,6 +465,8 @@ def save_codes(request: Handler, params):
     text = json.dumps(annotations, indent=2, ensure_ascii=False)
     txfmt.write_text_atomic(af, text)
     result = {"ok": True, "rev": hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]}
+    if redirected:
+        result["redirected"] = True  # what the tab shows is out of date: reload
     if offline:
         result.update(annotations=annotations, codeTree=merged)
     request._json(result)
@@ -597,6 +608,164 @@ def delete_code_node(request: Handler, params):
     ]
     write_json(request.project.codes_file, new_tree)
     request._json({"ok": True, "codeTree": new_tree})
+
+
+def _code_merges(project: Project):
+    """The project's merge log, oldest first: one entry per merge."""
+    try:
+        log = json.loads(project.code_merges_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [entry for entry in log if isinstance(entry, dict)
+            and isinstance(entry.get("from"), str) and isinstance(entry.get("into"), str)
+            ] if isinstance(log, list) else []
+
+
+def code_redirects(project: Project, present):
+    """-> {merged-away code id: the code in `present` holding its codings now}.
+
+    A code merged into one that was itself merged later follows the chain. An
+    id still in the codebook (`present`) is not redirected, nor is one whose
+    chain ends at a code since deleted.
+    """
+    direct = {entry["from"]: entry["into"] for entry in _code_merges(project)}
+    redirects = {}
+    for code_id, target in direct.items():
+        if code_id in present:
+            continue
+        seen = {code_id}
+        while target in direct and target not in seen and target not in present:
+            seen.add(target)
+            target = direct[target]
+        if target in present:
+            redirects[code_id] = target
+    return redirects
+
+
+def _coding_key(ann, code_id):
+    """What makes two codings the same: code and span. None if malformed."""
+    start, end = ann.get("start"), ann.get("end")
+    if isinstance(start, int) and isinstance(end, int):
+        return code_id, start, end
+    return None
+
+
+def redirect_codings(annotations, redirects):
+    """-> (annotations, moved, dropped): each coding of a code in `redirects`
+    moved to the code it maps to, keeping its id and stamps. One that would
+    repeat a coding already on that span with that code is dropped. Every
+    other entry, malformed ones included, passes through unchanged."""
+    def code_of(ann):
+        code_id = ann.get("codeId") if isinstance(ann, dict) else None
+        return code_id if isinstance(code_id, str) else None
+
+    if not any(code_of(ann) in redirects for ann in annotations):
+        return annotations, 0, 0
+    taken = {_coding_key(ann, code_of(ann)) for ann in annotations
+             if code_of(ann) is not None and code_of(ann) not in redirects}
+    out, moved, dropped = [], 0, 0
+    for ann in annotations:
+        target = redirects.get(code_of(ann))
+        if target is None:
+            out.append(ann)
+            continue
+        key = _coding_key(ann, target)
+        if key is not None and key in taken:
+            dropped += 1
+            continue
+        taken.add(key)
+        out.append({**ann, "codeId": target})
+        moved += 1
+    return out, moved, dropped
+
+
+def _redirect_tree(tree, redirects):
+    """A client's code tree without merged-away codes, their children under
+    the codes they were merged into."""
+    out = []
+    for raw in tree:
+        if isinstance(raw, dict):
+            code_id, parent_id = raw.get("id"), raw.get("parentId")
+            if isinstance(code_id, str) and code_id in redirects:
+                continue
+            if isinstance(parent_id, str) and parent_id in redirects:
+                raw = {**raw, "parentId": redirects[parent_id]}
+        out.append(raw)
+    return out
+
+
+def _backup(project: Project, paths, label):
+    """Copy the existing `paths` to md/.backups/<time>-<label>/, each at its
+    place under md/. -> that directory. Hidden, so never listed as a document."""
+    root = project.md_dir / ".backups"
+    name = f"{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}-{label}"
+    dest, n = root / name, 2
+    while dest.exists():
+        dest, n = root / f"{name}-{n}", n + 1
+    for path in paths:
+        if path.is_file():
+            copy = dest / path.relative_to(project.md_dir)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, copy)
+    return dest
+
+
+def merge_code(request: Handler, params):
+    """Merge code `from` into code `into`, across every transcript.
+
+    Codings of `from` become codings of `into`, keeping their ids, authors and
+    dates; one that would repeat a coding of `into` on the same span is
+    dropped. Codes nested in `from` move under `into`, and `from` leaves the
+    codebook. Everything touched is first copied to md/.backups/, and the
+    merge is logged in code-merges.json, which also sends a stale tab's
+    codings of `from` to `into` when it saves. Transcripts are written before
+    the codebook, so a merge cut short still lists `from`, and repeating it
+    finishes the job.
+    """
+    source = params.get("from", [""])[0]
+    target = params.get("into", [""])[0]
+    if not (ID_RE.fullmatch(source) and ID_RE.fullmatch(target)):
+        request._status(400)
+        return
+    project = request.project
+    nodes = sanitize_code_tree(_load_shared_tree(project))
+    if source not in nodes or target not in nodes:
+        request._json({"ok": False, "error": "code not found"})
+        return
+    if target in _subtree_ids(nodes, source):
+        request._json({"ok": False, "error": "a code cannot be merged into itself or a code inside it"})
+        return
+
+    rewrites = []
+    for af in sorted(project.documents(".annot.json")):
+        annotations, moved, dropped = redirect_codings(_read_annotations(af), {source: target})
+        if moved or dropped:
+            rewrites.append((af, annotations, moved, dropped))
+    backup = _backup(project, [project.codes_file, project.code_merges_file,
+                               *(af for af, *_ in rewrites)], f"merge-{source}-into-{target}")
+    for af, annotations, _, _ in rewrites:
+        txfmt.write_text_atomic(af, json.dumps(annotations, indent=2, ensure_ascii=False))
+
+    children = sorted((n for n in nodes.values() if n["parentId"] == source), key=lambda n: n["order"])
+    first = max((n["order"] for n in nodes.values() if n["parentId"] == target), default=-1) + 1
+    for offset, child in enumerate(children):
+        child.update(parentId=target, order=first + offset, color=None)
+    removed = nodes.pop(source)
+    files = [af.relative_to(project.md_dir).as_posix().removesuffix(".annot.json") + ".md"
+             for af, *_ in rewrites]
+    moved = sum(r[2] for r in rewrites)
+    dropped = sum(r[3] for r in rewrites)
+    entry = {"from": source, "into": target, "name": removed["name"], "intoName": nodes[target]["name"],
+             "at": now_stamp(), "codings": moved, "duplicates": dropped, "files": files,
+             "subcodes": len(children)}
+    if request.user is not None and request.user.get("handle"):
+        entry["by"] = request.user["handle"]
+    write_json(project.code_merges_file, _code_merges(project) + [entry])
+    tree = disk_tree(sanitize_code_tree(list(nodes.values())))
+    write_json(project.codes_file, tree)
+    request._json({"ok": True, "codeTree": tree, "moved": moved, "duplicates": dropped,
+                   "files": files, "subcodes": len(children),
+                   "backup": backup.relative_to(project.md_dir).as_posix()})
 
 
 def add_code_node(request: Handler, params):

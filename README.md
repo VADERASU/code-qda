@@ -163,6 +163,13 @@ batch. Other file types work without the PDF tools.
 - **Edit codes** from either the overview or a transcript: hover a code and
   click **edit** to rename it, or click a root's color block to recolor it.
   **×** deletes a code and its children only when none are used in any transcript.
+- **Merge a code** into another: hover it and click **merge**, then choose the
+  code that takes over. Its codings in every transcript move to that code
+  (a coding that would repeat one already on the same passage is dropped), its
+  sub-codes move under it, and the merged code leaves the codebook. The dialog
+  says how many codings will move before anything changes. Each merge first
+  copies the files it rewrites to `md/.backups/`, and is logged in
+  `md/code-merges.json`.
 - **Search codes** at the bottom of the sidebar to filter by name or path,
   including unused codes. Both searches ignore separator differences. For
   example, `sim to real` and `sim real` both find `sim-to-real`. Code-name matches
@@ -384,6 +391,8 @@ study. [Creating and registering projects](docs/hosting.md#creating-and-register
 ```
 md/
   codes.json                  ← shared codebook
+  code-merges.json            ← log of codes merged into others, if any
+  .backups/                   ← copies taken before each merge
   interview-01.md
   interview-01.tx.json        ← transcript and review history, if present
   interview-01.annot.json     ← saved coding annotations

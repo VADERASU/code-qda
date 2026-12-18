@@ -217,5 +217,147 @@ class Saves(unittest.TestCase):
         self.assertEqual({n["id"] for n in self.codes()}, {"code-root1"})
 
 
+class Merges(unittest.TestCase):
+    """Merging one code into another rewrites every transcript's codings."""
+
+    def setUp(self):
+        self.project = fixture_project(temp_dir(self), stems=("alpha", "beta", "gamma"))
+        self.server = local_server(self, self.project)
+        self.client = Client(self.server)
+        self.md = self.project.md_dir
+        for code in ({"id": "dup", "name": "Instruments", "parentId": None, "color": "#e31a1c"},
+                     {"id": "dup-child", "name": "Lidar", "parentId": "dup"},
+                     {"id": "kid", "name": "Simulators", "parentId": "code-root1", "order": 0}):
+            self.assertTrue(self.client.post("/api/add-code", code).json()["ok"])
+        alpha = self.annotations("alpha")
+        first = alpha[0]
+        other = {"start": 0, "end": 5, "text": first["text"][:5]}
+        self.write("alpha", alpha + [
+            dict(first, id="ann-2", codeId="dup"),                        # repeats ann-1
+            dict(first, **other, id="ann-3", codeId="dup", ts="2026-12-01T10:00:00+00:00", by="ana"),
+            dict(first, **other, id="ann-4", codeId="dup-child"),
+        ])
+        self.write("beta", self.annotations("beta") + [dict(first, **other, id="ann-5", codeId="dup")])
+        self.before = {stem: (self.md / f"{stem}.annot.json").read_text() for stem in ("alpha", "beta")}
+
+    def annotations(self, stem):
+        return json.loads((self.md / f"{stem}.annot.json").read_text())
+
+    def write(self, stem, annotations):
+        (self.md / f"{stem}.annot.json").write_text(json.dumps(annotations))
+
+    def codes(self):
+        return {n["id"]: n for n in json.loads((self.md / "codes.json").read_text())}
+
+    def merge(self, source, target):
+        return self.client.post(f"/api/merge-code?from={source}&into={target}")
+
+    def test_merge_moves_codings_and_subcodes_and_keeps_a_backup(self):
+        resp = self.merge("dup", "code-root1")
+        self.assertEqual(resp.status, 200, resp.body)
+        data = resp.json()
+        self.assertEqual((data["ok"], data["moved"], data["duplicates"], data["subcodes"]), (True, 2, 1, 1))
+        self.assertEqual(data["files"], ["alpha.md", "beta.md"])
+
+        alpha = {a["id"]: a for a in self.annotations("alpha")}
+        self.assertNotIn("ann-2", alpha)  # code-root1 already coded that span
+        self.assertEqual(alpha["ann-3"]["codeId"], "code-root1")
+        self.assertEqual((alpha["ann-3"]["ts"], alpha["ann-3"]["by"]), ("2026-12-01T10:00:00+00:00", "ana"))
+        self.assertEqual(alpha["ann-4"]["codeId"], "dup-child")
+        self.assertEqual({a["codeId"] for a in self.annotations("beta")}, {"code-root1"})
+
+        codes = self.codes()
+        self.assertNotIn("dup", codes)
+        self.assertEqual(codes["dup-child"]["parentId"], "code-root1")
+        self.assertNotIn("color", codes["dup-child"])
+        self.assertGreater(codes["dup-child"]["order"], codes["kid"]["order"])
+        self.assertEqual({n["id"] for n in data["codeTree"]}, set(codes))
+
+        log = json.loads((self.md / "code-merges.json").read_text())
+        self.assertEqual([(e["from"], e["into"], e["name"], e["codings"]) for e in log],
+                         [("dup", "code-root1", "Instruments", 2)])
+
+        # The backup holds everything as it was, and is never listed as a transcript.
+        backup = self.md / data["backup"]
+        self.assertTrue(data["backup"].startswith(".backups/"))
+        self.assertIn('"dup"', (backup / "codes.json").read_text())
+        for stem, text in self.before.items():
+            self.assertEqual((backup / f"{stem}.annot.json").read_text(), text)
+        self.assertFalse((backup / "gamma.annot.json").exists())
+        listed = [f["name"] for f in self.client.get("/api/files").json()]
+        self.assertEqual(sorted(listed), ["alpha.md", "beta.md", "gamma.md"])
+
+    def test_refused_merges_change_nothing(self):
+        codes = self.codes()
+        for source, target in (("dup", "dup"), ("dup", "dup-child"), ("dup", "missing")):
+            data = self.merge(source, target).json()
+            self.assertFalse(data["ok"], (source, target))
+        self.assertEqual(self.merge("dup", "bad%20id").status, 400)
+        self.assertEqual(self.codes(), codes)
+        self.assertFalse((self.md / ".backups").exists())
+        self.assertFalse((self.md / "code-merges.json").exists())
+
+    def test_stale_tab_saves_to_the_merged_code(self):
+        """A tab that loaded gamma before the merge still has the old code. Its
+        new codings go to the code that took over, and it cannot bring the old
+        code back by editing it."""
+        stale = self.client.get("/api/codes?name=gamma.md").json()
+        self.assertTrue(self.merge("dup", "code-root1").json()["ok"])
+        first = stale["annotations"][0]
+        tree = [dict(n, name="Instruments (renamed)") if n["id"] == "dup" else n for n in stale["codeTree"]]
+        tree = [dict(n, name="Lidar scans") if n["id"] == "dup-child" else n for n in tree]
+        annotations = stale["annotations"] + [
+            dict(first, id="ann-8", codeId="dup"),                        # repeats ann-1
+            dict(first, start=0, end=5, id="ann-9", codeId="dup"),
+        ]
+        resp = self.client.post("/api/codes?name=gamma.md",
+                                {"codeTree": tree, "codeTreeBase": stale["codeTree"],
+                                 "annotations": annotations, "rev": stale["rev"]})
+        self.assertEqual(resp.status, 200, resp.body)
+        self.assertTrue(resp.json()["redirected"])
+        saved = {a["id"]: a["codeId"] for a in self.annotations("gamma")}
+        self.assertEqual(saved, {"ann-1": "code-root1", "ann-9": "code-root1"})
+        codes = self.codes()
+        self.assertNotIn("dup", codes)
+        # Its own edit to the moved sub-code stands, under the new parent.
+        self.assertEqual((codes["dup-child"]["name"], codes["dup-child"]["parentId"]),
+                         ("Lidar scans", "code-root1"))
+        # A save with nothing to redirect says nothing about it.
+        resp = self.client.post("/api/codes?name=gamma.md",
+                                {"annotations": self.annotations("gamma"), "rev": resp.json()["rev"]})
+        self.assertNotIn("redirected", resp.json())
+
+    def test_redirects_follow_chained_merges(self):
+        import qda_coding
+        (self.md / "code-merges.json").write_text(json.dumps([
+            {"from": "x", "into": "dup"}, {"from": "dup", "into": "code-root1"},
+            {"from": "gone", "into": "deleted"}, {"from": "loop-a", "into": "loop-b"},
+            {"from": "loop-b", "into": "loop-a"}, "junk"]))
+        present = {"code-root1", "kid"}
+        self.assertEqual(qda_coding.code_redirects(self.project, present),
+                         {"x": "code-root1", "dup": "code-root1"})
+        # A code back in the codebook is left alone.
+        self.assertEqual(qda_coding.code_redirects(self.project, present | {"dup"}), {"x": "dup"})
+
+    def test_repeating_a_merge_cut_short_finishes_it(self):
+        import qda_coding
+        write_json = qda_coding.write_json
+
+        def fail_on_log(path, data, **kw):
+            if path.name == "code-merges.json":
+                raise OSError("disk full")
+            return write_json(path, data, **kw)
+
+        with mock.patch.object(qda_coding, "write_json", fail_on_log):
+            self.assertEqual(self.merge("dup", "code-root1").status, 500)
+        self.assertIn("dup", self.codes())  # the codebook still lists it
+        data = self.merge("dup", "code-root1").json()
+        self.assertTrue(data["ok"])
+        self.assertEqual((data["moved"], data["duplicates"]), (0, 0))
+        self.assertNotIn("dup", self.codes())
+        self.assertEqual({a["codeId"] for a in self.annotations("beta")}, {"code-root1"})
+        self.assertEqual(sorted(a["id"] for a in self.annotations("alpha")), ["ann-1", "ann-3", "ann-4"])
+
+
 if __name__ == "__main__":
     unittest.main()

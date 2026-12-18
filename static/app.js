@@ -10,6 +10,7 @@ import {toTop} from './place.js';
 import {closeVerify, initVerify, isVerifying, openVerify} from './verify.js';
 import {revealInCodebookMap} from './codebook-map.js';
 import {closeSidebarDrawer, openSidebarDrawer} from './sidebar-drawer.js';
+import {openMergeDialog} from './merge-codes.js';
 import {
   compareColors,
   compareNodes,
@@ -37,6 +38,7 @@ import {
   figureSources,
   getCodeInputValue,
   getCodeScopeId,
+  getNewCodeColor,
   hideColorPicker,
   hidePopover,
   markOffsets,
@@ -57,6 +59,7 @@ import {
 const sidebarHandlers = {
   onDeleteAnnotation: deleteCode,
   onDeleteCodeNode: deleteCodeNode,
+  onMergeCode: openMergeCode,
   onToggleOverview: showOverviewInstances,
   onOpenColorPicker: openColorPickerForCode,
   onReparentCode: reparentCode,
@@ -871,7 +874,7 @@ function resolveCodeFromInput() {
         order: nextOrder(parentId)
       };
       if (parentId === null) {
-        node.color = hashColor(segment);
+        node.color = getNewCodeColor() || hashColor(segment);
       }
       state.codeTree = [...state.codeTree, node];
     }
@@ -1269,6 +1272,7 @@ async function saveCodes() {
   const direct = loadedCoding?.name === file && !loadedCoding.cached ? loadedCoding : null;
   const loaded = codeLoads.get(file);
   const treeLoaded = treeLoads;
+  let redirected = false;
   const request = codeSaveQueue.then(async () => {
     if (codeLoads.get(file) !== loaded) return;
     // Read at send time: the save queued before this one may have moved it.
@@ -1279,6 +1283,7 @@ async function saveCodes() {
     if (!response.ok) throw new Error(response.status);
     const data = await response.json().catch(() => ({}));
     if (typeof data.rev === 'string') codeRevs.set(file, data.rev);
+    redirected = data.redirected === true;
     if (direct && typeof data.rev === 'string') {
       offlineCoding.noteSaved(file, direct.supersedes, {rev: data.rev, textRev: payload.expectedTextRev,
         annotations: payload.annotations, codeTree: payload.codeTree});
@@ -1290,6 +1295,12 @@ async function saveCodes() {
   codeSaveQueue = request.catch(() => {});
   try {
     await request;
+    if (redirected && state.currentFile === file) {
+      // A code here was merged into another since this tab loaded the
+      // codebook. The server saved its codings under that code: show them so.
+      await reloadTranscript(file, 'saved — a code here had been merged into another; reloaded', false);
+      return;
+    }
     if (state.currentFile === file) showSaveStatus('saved');
     loadOverview().catch(() => {});
     loadFiles().catch(() => {});   // this file's coding progress just moved
@@ -1305,14 +1316,71 @@ async function saveCodes() {
 
 // Someone else saved this transcript's codes after this tab loaded them.
 // Show theirs, keep the reader's place, and say what happened.
-async function reloadAfterConflict(file) {
+function reloadAfterConflict(file) {
+  return reloadTranscript(file, 'changed by someone else — reloaded; redo your last change');
+}
+
+// Load the open transcript's codes again, after saves queued before it, at
+// the same place in the text.
+async function reloadTranscript(file, message, error = true) {
   codeSaveQueue = codeSaveQueue.then(async () => {
     const offset = readingOffset();
     if (offset != null) placeToRestore = [offset, offset];
     await loadFile(file, {resume: false, updateUrl: false});
-    showSaveStatus('changed by someone else — reloaded; redo your last change', true);
+    showSaveStatus(message, error);
   }).catch(() => showSaveStatus('save failed', true));
   await codeSaveQueue;
+}
+
+function openMergeCode(codeId) {
+  const overview = state.currentFile === null;
+  const tree = overview ? state.overviewCodeTree : state.codeTree;
+  const source = tree.find(node => node.id === codeId);
+  if (!source) return;
+  hideColorPicker();
+  state.pickerTarget = null;
+  openMergeDialog({
+    source, tree,
+    colorOf: overview ? getOverviewEffectiveColor : getEffectiveColor,
+    count: state.overviewLoaded ? state.overviewCountsById.get(codeId) || 0 : null,
+    onMerge: targetId => mergeCode(source, tree.find(node => node.id === targetId))
+  });
+}
+
+// Merge `source` into `target` across the project. -> null, or an error to show.
+async function mergeCode(source, target) {
+  if (disconnected) return 'Merging needs a connection to the server.';
+  const file = state.currentFile;
+  // This tab's codings reach the server before the merge rewrites them.
+  await codeSaveQueue;
+  let data;
+  try {
+    const response = await apiPost(`/api/merge-code?from=${encodeURIComponent(source.id)}`
+      + `&into=${encodeURIComponent(target.id)}`);
+    data = await response.json().catch(() => null);
+    if (!data) throw new Error(response.status);
+  } catch {
+    return 'The server could not be reached to merge. Try again.';
+  }
+  if (!data.ok) return data.error ? `Not merged: ${data.error}.` : 'Not merged.';
+
+  const moved = data.moved === 1 ? '1 coding' : `${data.moved} codings`;
+  const message = `merged “${source.name}” into “${target.name}” — ${moved} moved`;
+  if (file === null) {
+    state.overviewCodeTree = sanitizeCodeTree(data.codeTree);
+    state.overviewById = new Map(state.overviewCodeTree.map(node => [node.id, node]));
+    if (state.currentOverviewCode === source.id) state.currentOverviewCode = target.id;
+    renderSidebar(sidebarHandlers);
+    await loadOverview().catch(() => {});
+    if (state.currentOverviewCode) await renderOverviewInstancesFor(state.currentOverviewCode);
+    showSaveStatus(message);
+  } else if (state.currentFile === file) {
+    // The merge may have rewritten this transcript's codings: load them again.
+    await reloadTranscript(file, message, false);
+    loadOverview().catch(() => {});
+  }
+  loadFiles().catch(() => {});
+  return null;
 }
 
 async function deleteCodeNode(codeId) {
