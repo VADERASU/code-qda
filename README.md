@@ -52,6 +52,14 @@ then top to bottom. If the counts differ, it leaves the captions alone.
 This adds images only in the reader and preserves the Markdown and coding
 offsets.
 
+If the page also lacks captions, the reader checks figure numbers mentioned
+in the prose against the printed captions on that PDF page. This uses
+DocLayout-YOLO and an optional local `tesseract` executable with English
+language data. A unique match appears with its printed caption above the
+first paragraph that mentions it. Stacked diagrams with separate side
+captions can be split at a blank band between them. If the number cannot
+be verified, the reader leaves the text alone.
+
 Existing imports work without another OCR run. The server caches up to
 32 MB of figure crops in memory and discards them on restart. You can
 also place PNG, JPEG, WebP or GIF files beside the Markdown or in a

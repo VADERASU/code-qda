@@ -94,6 +94,31 @@ time.sleep(.5)
 
 
 class FigureLayout(unittest.TestCase):
+    def test_split_stacked_figures_only_at_blank_band(self):
+        try:
+            import numpy  # noqa: F401
+            from PIL import Image, ImageDraw
+        except ImportError:
+            self.skipTest("Optional layout packages unavailable")
+        image = Image.new("RGB", (1000, 1000), "lightgray")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((100, 100, 500, 350), fill="black")
+        draw.rectangle((100, 450, 500, 700), fill="black")
+        detections = [
+            ("figure", (100, 100, 500, 700)),
+            ("figure_caption", (530, 450, 900, 550)),
+            ("figure_caption", (530, 100, 900, 200)),
+            ("figure_caption", (100, 780, 900, 860)),  # Distant prose.
+        ]
+        with patch("qda_layout.subprocess.run") as ocr:
+            ocr.side_effect = [subprocess.CompletedProcess([], 0, b"a FIGURE 1.7 Full"),
+                               subprocess.CompletedProcess([], 0, b"FIGURE 1.8 Fractional")]
+            self.assertEqual(list(qda_layout._numbered_boxes(image, detections)),
+                             [("1.7", (84, 84, 912, 400)), ("1.8", (84, 400, 912, 716))])
+            draw.rectangle((100, 350, 500, 450), fill="black")
+            self.assertEqual(list(qda_layout._numbered_boxes(image, detections)), [])
+            self.assertEqual(ocr.call_count, 2)
+
     def test_padding_stops_at_page_and_caption_edges(self):
         detections = [
             ("figure", (5, 35, 195, 190)), ("figure_caption", (0, 200, 200, 230)),
@@ -109,7 +134,8 @@ class FigureLayout(unittest.TestCase):
         pdf = temp_dir(self) / "chapter.pdf"
         pdf.write_bytes(b"original")
 
-        def detect(config, page):
+        def detect(config, page, *, references):
+            self.assertFalse(references)
             (page.parent / "0.png").write_bytes(b"lower")
             (page.parent / "1.png").write_bytes(b"upper")
             return [(712, 1397, 1412, 1975), (529, 214, 1405, 761)]
@@ -221,13 +247,39 @@ class Documents(unittest.TestCase):
             response = self.client.get(url + str(index))
             self.assertEqual(response.body, expected)
             self.assertEqual(response.header("Content-Type"), "image/png")
-        detect.assert_called_with(pdf, "5", ("python", "model"))
+        detect.assert_called_with(pdf, "5", ("python", "model"), references=False)
         detect.return_value = detect.return_value[:2]
         self.assertEqual(self.client.get(url + "1").status, 204)
         detector.return_value = None
         self.assertEqual(self.client.get(url + "1").status, 204)
         pdf.unlink()
         self.assertEqual(self.client.get(url + "1").status, 404)
+
+    @patch("qda_pdf._run")
+    @patch("qda_layout.detector", return_value=("python", "model"))
+    def test_prose_references_require_unique_printed_numbers(self, detector, render):
+        (self.root / "chapter.md").write_text("## Page 7\n\nSee Figure 1.7 and Figure 1.8.")
+        (self.root / "chapter.pdf").write_bytes(b"pdf")
+        url = "/api/figure?name=chapter.md&page=7&reference="
+
+        def detect(config, page, *, references):
+            self.assertTrue(references)
+            for i, data in enumerate((b"lower", b"upper", b"ambiguous", b"duplicate")):
+                (page.parent / f"{i}.png").write_bytes(data)
+            return ["1.8", "1.7", "1.9", "1.9"]
+
+        with patch("qda_pdf.shutil.which", return_value=None):
+            self.assertEqual(self.client.get(url + "1.7").status, 204)
+        with patch("qda_pdf.shutil.which", return_value="/bin/tesseract"), \
+                patch("qda_layout.detect", side_effect=detect):
+            self.assertEqual(self.client.get(url + "../1.7").status, 404)
+            self.assertEqual(self.client.get(url.replace("page=7", "page=0") + "1.8").status, 404)
+            render.assert_not_called()
+            self.assertEqual(self.client.get(url + "1.7").body, b"upper")
+            self.assertEqual(self.client.get(url + "1.8").body, b"lower")
+            self.assertEqual(self.client.get(url + "1.9").status, 204)
+            self.assertEqual(self.client.get(url + "1.10").status, 204)
+            self.assertEqual(render.call_count, 1)
 
     @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler unavailable")
     @patch("qda_layout.detector", return_value=None)

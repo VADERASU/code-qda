@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import atexit
+import io
 import json
 import os
+import re
 import selectors
 import subprocess
 import sys
@@ -62,8 +64,8 @@ def _expire():
             _stop()
 
 
-def detect(config, page):
-    """One request at a time. The child sees just a temporary rasterized page."""
+def detect(config, page, *, references=False):
+    """Return the box (or verified printed number) for each numbered PNG."""
     global _process, _config, _idle
     with _lock:
         if _idle:
@@ -78,7 +80,7 @@ def detect(config, page):
                          OPENBLAS_NUM_THREADS="1", HF_HUB_OFFLINE="1", YOLO_AUTOINSTALL="false"))
             _config = config
         try:
-            _process.stdin.write(json.dumps(str(page)).encode() + b"\n")
+            _process.stdin.write(json.dumps([str(page), references]).encode() + b"\n")
             _process.stdin.flush()
             with selectors.DefaultSelector() as selector:
                 selector.register(_process.stdout, selectors.EVENT_READ)
@@ -125,6 +127,88 @@ def figure_boxes(detections, width, height):
         yield max(0, x0), max(0, y0), min(width, x1), min(height, y1)
 
 
+def _printed_number(image, box):
+    """Read only a detected caption, never a mention in the surrounding prose."""
+    left, top, right, bottom = box
+    region = image.crop((max(0, left - 9), max(0, top - 9),
+                         min(image.width, right + 9), min(image.height, bottom + 9)))
+    raster = io.BytesIO()
+    region.save(raster, format="PPM")
+    try:
+        result = subprocess.run(
+            ["tesseract", "stdin", "stdout", "--psm", "6"], input=raster.getvalue(),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=True,
+            env=dict(os.environ, OMP_THREAD_LIMIT="1"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # A printed square bullet sometimes comes back as a single letter.
+    match = re.match(r"^\s*(?:\S\s+)?(?:figure|fig\.?)\s+(\d+(?:\.\d+)*)\b(?!\.\d)",
+                     result.stdout.decode(errors="replace"), re.I)
+    return match[1] if match else None
+
+
+def _caption_gap(image, left, right, start, end):
+    """Find a blank band between stacked diagrams, allowing for gray scans."""
+    import numpy as np
+
+    if end - start < 12:
+        return None
+    rows = np.asarray(image.crop((left, start, right, end)).convert("L"))
+    background = np.percentile(rows, 95)
+    blank = (rows <= background * 0.75).sum(axis=1) < 3
+    edges = np.flatnonzero(np.diff(blank, prepend=False, append=False))
+    lo, hi = max(zip(edges[::2], edges[1::2]), key=lambda pair: pair[1] - pair[0], default=(0, 0))
+    if hi - lo >= 12:
+        return start + int(lo + hi) // 2
+
+
+def _numbered_boxes(image, detections):
+    """Keep the original printed caption when OCR dropped it from the text."""
+    captions = [box for kind, box in detections if kind == "figure_caption"]
+    if not captions or len(captions) > 12:
+        return
+    figures = list(figure_boxes(detections, image.width, image.height))
+    pairs = [[] for _ in figures]
+    for caption in captions:
+        x0, y0, x1, y1 = caption
+        candidates = []
+        for i, (left, top, right, bottom) in enumerate(figures):
+            # Require a close neighbor sharing one axis with the diagram.
+            dx, dy = max(left - x1, x0 - right), max(top - y1, y0 - bottom)
+            # Boxes already include padding. A full paragraph gap below
+            # them can be the first line of prose mistaken for a caption.
+            if min(dx, dy) < 0 and -12 <= max(dx, dy) <= 32:
+                candidates.append((max(dx, dy), i))
+        if candidates:
+            pairs[min(candidates)[1]].append(caption)
+
+    for (left, top, right, bottom), nearby in zip(figures, pairs):
+        if not nearby:
+            continue
+        nearby.sort(key=lambda box: box[1])
+        # A single layout box can cover multiple vertically stacked plots.
+        # Only split for aligned side captions and a clear gap in the ink.
+        cuts = [top]
+        for previous, current in zip(nearby, nearby[1:]):
+            if (abs(current[0] - previous[0]) > 48 or previous[1] < top - 32
+                    or current[1] >= bottom or (current[0] < right - 12 and current[2] > left + 12)):
+                break
+            search_from = max(previous[3], (previous[1] + current[1]) // 2)
+            gap = _caption_gap(image, left, right, search_from, current[1])
+            if gap is None:
+                break
+            cuts.append(gap)
+        if len(cuts) != len(nearby):
+            continue
+        cuts.append(bottom)
+        for caption, start, end in zip(nearby, cuts, cuts[1:]):
+            number = _printed_number(image, caption)
+            if number:
+                x0, y0, x1, y1 = caption
+                yield number, (max(0, min(left, x0 - 12)), max(0, min(start, y0 - 12)),
+                               min(image.width, max(right, x1 + 12)), min(image.height, max(end, y1 + 12)))
+
+
 def _worker():
     # DocLayout probes internet connectivity at import time. Keep this child
     # offline and give its settings and font caches a private working directory.
@@ -146,15 +230,19 @@ def _worker():
         torch.set_num_threads(3)
         model = YOLOv10(sys.argv[1])
         for line in sys.stdin:
-            path = Path(json.loads(line))
+            filename, references = json.loads(line)
+            path = Path(filename)
             with Image.open(path) as image:
                 result = model.predict(np.asarray(image), device="cpu", conf=0.35, verbose=False)[0]
                 detections = [(result.names[int(label)], tuple(map(round, coords)))
                               for label, coords in zip(result.boxes.cls, result.boxes.xyxy.tolist())]
-                boxes = list(figure_boxes(detections, image.width, image.height))
-                for i, box in enumerate(boxes):
+                if references:
+                    crops = list(_numbered_boxes(image, detections))
+                else:
+                    crops = [(box, box) for box in figure_boxes(detections, image.width, image.height)]
+                for i, (_, box) in enumerate(crops):
                     image.crop(box).save(path.parent / f"{i}.png", compress_level=2)
-            print(json.dumps(boxes), file=output, flush=True)
+            print(json.dumps([key for key, _ in crops]), file=output, flush=True)
 
 
 if __name__ == "__main__":

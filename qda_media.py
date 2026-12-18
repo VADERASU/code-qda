@@ -430,6 +430,8 @@ def get_figure(request: Handler, params):
     try:
         if src:
             data = qda_pdf.figure(pdf, Path(src).name, page)
+        elif "reference" in params:
+            data = qda_pdf.referenced_figure(pdf, page, params["reference"][0])
         else:
             data = qda_pdf.caption_figure(pdf, page, params.get("caption", [""])[0],
                                           params.get("count", [""])[0])

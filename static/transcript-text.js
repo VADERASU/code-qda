@@ -133,25 +133,40 @@ const mixedCaseLabel = /^(?:[■▪●]\s*)?(?:Figure|Fig\.)\s+\d+(?:\.\d+)*[a-z
 function prepareCaptions(content, name) {
   let page = 1;
   let captions = [];
+  const references = new Map();
   let hasImage = false;
   function finishPage() {
     if (hasImage || page < 1 || page > 300 || captions.length > 99) return;
     captions.forEach((paragraph, index) => {
       paragraph.dataset.caption = new URLSearchParams({name, page, caption: index + 1, count: captions.length});
     });
+    // When OCR omitted even the captions, let the server verify the printed
+    // number on this page before showing a crop at the first mention.
+    if (captions.length || references.size > 12) return;
+    for (const [reference, paragraph] of references) {
+      const slot = document.createElement('span');
+      slot.dataset.caption = new URLSearchParams({name, page, reference});
+      slot.dataset.reference = reference;
+      paragraph.before(slot);
+    }
   }
-  for (const block of content.children) {
+  for (const block of [...content.children]) {
     const heading = block.tagName === 'H2' && pageHeading.exec(block.textContent.trim());
     if (heading) {
       finishPage();
       page = Number(heading[1]);
       captions = [];
+      references.clear();
       hasImage = false;
     } else if (block.querySelector('[data-figure]')) {
       hasImage = true;
     } else if (block.tagName === 'P' && !block.querySelector('code')) {
       const text = block.textContent.trim();
       if (captionLabel.test(text) || mixedCaseLabel.test(text)) captions.push(block);
+      const mention = /\b(?:figure|fig\.)\s+(\d{1,4}(?:\.\d{1,4}){0,3})\b(?!\.\d)/gi;
+      for (const match of text.matchAll(mention)) {
+        if (!references.has(match[1])) references.set(match[1], block);
+      }
     }
   }
   finishPage();
@@ -274,11 +289,11 @@ export function createTranscriptText(container) {
       figures.clear();
     }
     const content = template.content.cloneNode(true);
-    for (const paragraph of content.querySelectorAll('[data-caption]')) {
-      const key = paragraph.dataset.caption;
+    for (const slot of content.querySelectorAll('[data-caption]')) {
+      const key = slot.dataset.caption;
       if (!figures.has(key)) {
         const image = document.createElement('img');
-        image.alt = ''; // The original caption immediately follows the image.
+        image.alt = slot.dataset.reference ? 'Figure ' + slot.dataset.reference : '';
         image.loading = 'lazy';
         image.decoding = 'async';
         image.onerror = () => {
@@ -289,7 +304,7 @@ export function createTranscriptText(container) {
         figures.set(key, image);
         image.src = apiUrl('/api/figure?' + key);
       }
-      if (figures.get(key)) paragraph.prepend(figures.get(key));
+      if (figures.get(key)) slot.prepend(figures.get(key));
     }
     runs = [];
     byNode = new WeakMap();

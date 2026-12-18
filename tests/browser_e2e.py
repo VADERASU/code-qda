@@ -473,7 +473,8 @@ class E2E(unittest.TestCase):
         (folder / "plot copy.png").write_bytes(subprocess.check_output(
             ["pdftoppm", "-singlefile", "-png", "-scale-to", "50", "-"], input=sample_pdf()))
         # Return a corrected crop wider than the placeholder in the Markdown.
-        def detect(config, page):
+        def detect(config, page, *, references):
+            self.assertFalse(references)
             # The second page has a solid black lower half. Exercise the
             # original coordinate fallback for that page.
             if bytes(1024) in page.read_bytes():
@@ -518,7 +519,9 @@ class E2E(unittest.TestCase):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))
         source = ("## Page 5\n\nFIGURE 1.3\nDriver and beverage\n\n■ FIGURE 1.4 Driver and ball\n\n"
-                  "Figure 1.5 shows the scores.\n\n`FIGURE 1.6`\n\n## Page 6\n\nFIGURE 1.5 Scores")
+                  "Figure 1.5 shows the scores.\n\n`FIGURE 1.6`\n\n## Page 6\n\nFIGURE 1.5 Scores\n\n"
+                  "## Page 7\n\nFigure 1.7 illustrates a full design.\n\nCompare Figure 1.7 with Figure 1.8."
+                  "\n\nSee Figure 1.9 on the next page.")
         (project.md_dir / "chapter.md").write_text(source)
         (project.md_dir / "chapter.pdf").write_bytes(sample_pdf())
         label = "Driver and beverage"
@@ -534,11 +537,22 @@ class E2E(unittest.TestCase):
 
         crops = [((848, 223, 1279, 601), png(100)), ((331, 230, 709, 586), png(80))]
         server = support.local_server(self, project)
-        with mock.patch("qda_pdf._detected_figures", return_value=crops):
+
+        def reference(pdf, page, number):
+            self.assertEqual(page, "7")
+            return {"1.7": crops[0][1], "1.8": crops[1][1]}.get(number)
+
+        with mock.patch("qda_pdf._detected_figures", return_value=crops), \
+                mock.patch("qda_pdf.referenced_figure", side_effect=reference) as referenced:
             b.go(f"http://localhost:{server.port}/?file=chapter.md")
-            b.wait_for("""document.querySelectorAll('#text-display img').length === 2
+            b.wait_for("""document.querySelectorAll('#text-display img').length === 4
                 && [...document.images].every(img => img.complete && img.naturalWidth)""")
-            self.assertEqual(b.js("""Array.from(document.querySelectorAll('#text-display img'),
+            self.assertEqual(referenced.call_count, 3)
+            self.assertEqual(b.js("""Array.from(document.querySelectorAll('#text-display [data-reference] img'),
+                img => [img.alt, img.parentNode.nextElementSibling.textContent])"""),
+                             [["Figure 1.7", "Figure 1.7 illustrates a full design."],
+                              ["Figure 1.8", "Compare Figure 1.7 with Figure 1.8."]])
+            self.assertEqual(b.js("""Array.from(document.querySelectorAll('#text-display p img'),
                 img => [img.naturalWidth, img.parentNode.textContent])"""),
                              [[80, "FIGURE 1.3\nDriver and beverage"], [100, "■ FIGURE 1.4 Driver and ball"]])
             self.assertEqual(b.js("document.querySelector('#text-display .coded').textContent"), label)

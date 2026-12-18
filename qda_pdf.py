@@ -53,11 +53,11 @@ def _run(directory, tool, *args):
         raise PDFError("Cannot read this PDF. Check for damage or password protection.") from exc
 
 
-def _page_figures(source, number, config):
+def _page_figures(source, number, config, *, references=False):
     """Cache the whole page's crops together, including a successful empty result."""
     global _cache_bytes
     stat = source.stat()
-    key = (source.absolute(), stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size, number, config)
+    key = (source.absolute(), stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size, number, config, references)
     with _page_lock:
         if key in _page_cache:
             _page_cache.move_to_end(key)
@@ -65,8 +65,8 @@ def _page_figures(source, number, config):
         with tempfile.TemporaryDirectory(prefix="qda-page-") as tmp:
             _run(tmp, "pdftoppm", "-singlefile", "-f", number, "-l", number,
                  "-scale-to", "2048", str(source.absolute()), "page")
-            boxes = qda_layout.detect(config, Path(tmp) / "page.ppm")
-            crops = [(box, (Path(tmp) / f"{i}.png").read_bytes()) for i, box in enumerate(boxes)]
+            labels = qda_layout.detect(config, Path(tmp) / "page.ppm", references=references)
+            crops = [(label, (Path(tmp) / f"{i}.png").read_bytes()) for i, label in enumerate(labels)]
 
         # Scans vary greatly in size. Bound both PNG bytes and empty pages.
         _page_cache[key] = crops
@@ -77,14 +77,26 @@ def _page_figures(source, number, config):
         return crops
 
 
-def _detected_figures(source, number):
+def _detected_figures(source, number, *, references=False):
     config = qda_layout.detector()
     if config:
         try:
-            return _page_figures(source, number, config)
+            return _page_figures(source, number, config, references=references)
         except (OSError, ValueError) as exc:
             print(f"Figure detection unavailable: {exc}", flush=True)
     return []
+
+
+def referenced_figure(source, number, reference):
+    """A prose reference can point to another page. Require a unique printed match."""
+    if (not re.fullmatch(r"[0-9]{1,3}", number) or not 1 <= int(number) <= MAX_PAGES
+            or not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){0,3}", reference)):
+        raise PDFError("Invalid figure reference.", 404)
+    if not shutil.which("tesseract"):
+        return None
+    matches = [data for label, data in _detected_figures(source, number, references=True)
+               if label == reference]
+    return matches[0] if len(matches) == 1 else None
 
 
 def caption_figure(source, number, ordinal, count):
