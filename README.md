@@ -217,9 +217,10 @@ batch. Other file types work without the PDF tools.
     category).
 
   In both, click a code to browse its instances; codes also drag between the
-  map and the sidebar. Rest the pointer on a code (or focus it) for **rename**,
-  **+ child** and, for unused codes, **delete**; **F2** renames the focused
-  code. Searching the sidebar dims the map's other codes.
+  map and the sidebar. In the treemap, rest the pointer on a code (or focus
+  it) for **rename**, **+ child** and, for unused codes, **delete**; the grid
+  leaves those to the sidebar. **F2** renames the focused code in either.
+  Searching the sidebar dims the map's other codes.
 - **+ beside a code's edit button** adds a child beneath that code, at any
   nesting level. The **+** in the Codes heading adds a top-level code.
   Child codes inherit their parent's color. Codes appear even before they

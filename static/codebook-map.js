@@ -478,7 +478,8 @@ function row(node, model, options, {fill}) {
         redraw();
       }}, open ? '−' : `+${below}`));
   }
-  chip.append(h('span', {class: 'map-actions'}, actionButtons(node, model, handlers)));
+  // No hover bar here: on a phone a tap is a hover, and the bar covered the
+  // rows. The sidebar renames, adds and deletes; F2 still renames in place.
   attachDrag(chip, item, id);
   attachDrop(chip, id, event => edgeZone(chip, event), handlers);
   return {item, chip, open};

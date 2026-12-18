@@ -1644,9 +1644,8 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js(f"{item('sheet')}.querySelector('.map-toggle').textContent"), "+1")
         b.js(f"{item('sheet')}.querySelector('.map-toggle').click()")
         self.assertTrue(b.js(f"Boolean({item('formulas')})"))
-        # Only codes unused everywhere, subtree included, offer deletion.
-        self.assertTrue(b.js(f"Boolean({item('notebook')}.querySelector('.map-actions .delete'))"))
-        self.assertFalse(b.js(f"Boolean({item('code-root1')}.querySelector('.map-actions .delete'))"))
+        # No hover bar on the grid's rows: on a phone a tap would summon it.
+        self.assertEqual(b.js("document.querySelectorAll('.map-grid .map-actions').length"), 0)
 
         self.assertTrue(b.js("dragCode('notebook', 'sheet')"))
         wait_saved(lambda c: c["notebook"]["parentId"] == "sheet")

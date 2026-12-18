@@ -632,11 +632,11 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
   visibility: hidden; opacity: 0;
   transition: opacity 0.1s, visibility 0s 0.1s;
 }
-.map-node:hover > .map-actions, .map-tile:hover > .map-actions {
+.map-tile:hover > .map-actions {
   visibility: visible; opacity: 1;
   transition: opacity 0.12s 0.35s, visibility 0s 0.35s;
 }
-.map-node:focus-within > .map-actions, .map-tile:focus-within > .map-actions {
+.map-tile:focus-within > .map-actions {
   visibility: visible; opacity: 1; transition: none;
 }
 #codebook-map.dragging .map-actions { display: none; }
