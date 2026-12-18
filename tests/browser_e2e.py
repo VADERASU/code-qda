@@ -2146,6 +2146,128 @@ class E2E(unittest.TestCase):
         self.assertEqual(names()["code-root1"], "Tools v3")
         self.assertEqual(json.loads((env["alpha"].md_dir / "one.annot.json").read_text()), [])
 
+    def test_code_memo_in_overview_and_document(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        origin = f"http://localhost:{support.local_server(self, project).port}"
+        b.go(origin + "/")
+        b.wait_for("!!document.querySelector('.code-memo')")
+        b.js("document.querySelector('.code-memo').click()")
+        b.call("Input.insertText", text="Shared definition")
+        b.js("document.getElementById('memo-save').click()")
+        b.wait_for("!!document.querySelector('.code-memo.has-memo')")
+        b.go(origin + "/?file=alpha.md")
+        b.wait_for("!!document.querySelector('.code-memo.has-memo')")
+        b.js("document.querySelector('.code-memo').click()")
+        self.assertEqual(b.js("document.getElementById('memo-field').value"), "Shared definition")
+        b.js("document.getElementById('memo-clear').click(); document.getElementById('memo-save').click()")
+        b.wait_for("document.getElementById('save-status').textContent === 'saved'")
+        self.assertNotIn("memo", json.loads(project.codes_file.read_text())[0])
+
+    def test_offline_notes_and_code_memo(self):
+        b = self.browser
+        env = support.hosted_setup(self)
+        port = env["server"].port
+        origin = f"http://localhost:{port}"
+        root = env["alpha"].md_dir
+        path = root / "one.notes.json"
+        api = "/p/alpha/api/notes?name=one.md"
+        alice = support.signed_in(env, "alice@example.edu")
+        ann = json.loads((root / "one.annot.json").read_text())[0]
+        first = alice.post(api, dict(ann, action="add", body="Existing passage", codeIds=[ann["codeId"]]))
+        self.assertEqual(first.status, 200)
+        env["app"].public_origin = origin
+        env["app"].allowed_hosts = frozenset({f"localhost:{port}"})
+        b.go(f"{origin}/login?next=" + urllib.parse.quote("/p/alpha/?file=one.md"))
+        b.js(f"""(() => {{ const f = document.getElementById('login-form');
+            f.email.value = 'carol@example.edu';
+            f.password.value = {json.dumps(env['passwords']['carol@example.edu'])};
+            f.requestSubmit(); }})()""")
+        badge = "document.getElementById('offline-status')"
+        b.wait_for(f"{badge}?.hidden === false && {badge}.textContent === 'Available offline'")
+        self.assertTrue(b.js("!!navigator.serviceWorker.controller"))
+        self.expected_disconnections.update(("/auth/me", "/p/alpha/api/files", api,
+                                             "/p/alpha/api/codes?name=one.md",
+                                             "/p/alpha/api/codes?name=one.md&text=1"))
+        pending = "import('/static/offline-store.js').then(module => module.hasPendingOfflineEdits())"
+
+        def connect(online):
+            b.call("Network.emulateNetworkConditions", offline=not online, latency=0,
+                   downloadThroughput=-1, uploadThroughput=-1)
+
+        self.addCleanup(connect, True)
+        connect(False)
+        b.wait_for(f"{badge}.textContent === 'Offline'")
+        b.call("Page.reload")
+        b.drain(0.5)
+        b.wait_for("!!document.querySelector('.note-marker')")
+        self.press(".note-marker")
+        self.assertFalse(b.js("!!document.querySelector('.note-entry-actions')"))
+        self.press(".note-thread-actions button")
+        b.call("Input.insertText", text="Offline reply")
+        self.press(".note-thread-actions .note-primary")
+        b.wait_for("document.querySelectorAll('.note-entry').length === 2")
+        self.press(".note-thread-actions button:last-child")
+        b.wait_for("!!document.querySelector('.note-resolved')")
+        self.assertTrue(b.js(pending))
+        self.press(".note-close")
+        self.press("#notes-menu summary")
+        self.press(".notes-new")
+        b.call("Input.insertText", text="New thread")
+        self.press(".note-compose .note-primary")
+        self.press(".note-thread-actions button")
+        b.call("Input.insertText", text="New reply")
+        self.press(".note-thread-actions .note-primary")
+        self.press(".note-close")
+        b.js("document.querySelector('.code-memo').click()")
+        b.call("Input.insertText", text="Definition on the plane")
+        b.js("document.getElementById('memo-save').click()")
+        b.wait_for("document.getElementById('save-status').textContent.startsWith('Saved on this device')")
+        self.assertEqual(len(json.loads(path.read_text())[0]["entries"]), 1)
+        b.call("Page.reload")
+        b.drain(0.5)
+        b.wait_for("!!document.querySelector('.code-memo.has-memo')")
+        self.press("#notes-menu summary")
+        b.wait_for("document.querySelectorAll('.notes-item').length === 2")
+        self.press(".notes-item")
+        b.wait_for("document.getElementById('note-card').textContent.includes('New reply')")
+        self.press(".note-entry button[aria-label='Edit comment']")
+        b.js("document.querySelector('.note-entry textarea').select()")
+        b.call("Input.insertText", text="Revised thread")
+        self.press(".note-entry .note-primary")
+        self.press(".note-entry + .note-entry .note-delete")
+        self.press(".note-delete.is-confirming")
+        b.wait_for("document.querySelectorAll('.note-entry').length === 1")
+        connect(True)
+        b.js("window.dispatchEvent(new Event('online'))")
+        b.wait_for(f"({pending}).then(value => !value)")
+        old, new = json.loads(path.read_text())
+        self.assertEqual(old["entries"][1]["body"], "Offline reply")
+        self.assertEqual(old["resolved"]["by"], "carol")
+        self.assertEqual([e["body"] for e in new["entries"]], ["Revised thread"])
+        self.assertEqual(json.loads((root / "codes.json").read_text())[0]["memo"], "Definition on the plane")
+
+        # Another device changes the same comment while this one is away.
+        # Show the server version and retain the rejected text for copying.
+        connect(False)
+        b.wait_for(f"{badge}.textContent === 'Offline'")
+        self.press(".note-entry button[aria-label='Edit comment']")
+        b.js("document.querySelector('.note-entry textarea').select()")
+        b.call("Input.insertText", text="My offline revision")
+        self.press(".note-entry .note-primary")
+        self.assertTrue(b.js(pending))
+        new["entries"][0]["body"] = "Other device"
+        path.write_text(json.dumps([old, new]))
+        self.expected.add((409, api))
+        connect(True)
+        b.js("window.dispatchEvent(new Event('online'))")
+        b.wait_for("document.getElementById('notes-count').textContent.includes('!')")
+        self.assertEqual(json.loads(path.read_text())[1]["entries"][0]["body"], "Other device")
+        self.press("#notes-menu summary")
+        b.wait_for("document.querySelector('.notes-hint .note-body')?.textContent === 'My offline revision'")
+        self.press(".notes-hint .notes-retry")
+        b.wait_for(f"({pending}).then(value => !value)")
+
     def test_offline_coding_survives_reload_and_syncs(self):
         b = self.browser
         env = support.hosted_setup(self)

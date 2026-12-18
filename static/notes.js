@@ -7,8 +7,9 @@
 //   - the note card, where threads are read, written, replied to and resolved,
 //   - the Notes menu in the file bar, listing every note in the document,
 //     including those on passages whose text has changed since.
-// Notes need the server: offline, the document shows none and offers none.
+// Hosted files keep their notes in the same device copy as their codings.
 
+import {visibleNotes} from './offline-notes.js';
 import {apiFetch, apiPost} from './api.js';
 import {state, getCodeById, getCodePathLabel, getEffectiveColor, timeAgo} from './state.js';
 import {lineRects} from './text-geometry.js';
@@ -68,6 +69,10 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
 
   let file = null;          // the document state.notes belongs to
   let status = 'idle';      // idle | loading | ready | failed
+  let device = null;
+  let pending = 0;
+  let recovery = [];
+  let syncError = '';
   let loads = 0;
   let frame = 0;
   // The card: what it shows, where it points, and what is open in it.
@@ -94,34 +99,65 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
 
   // --- loading and changing -------------------------------------------------
 
-  // `offline`: the app knows the server is out of reach, and asking would
-  // only log a failed request.
-  async function load(name, {keep = false, offline = false} = {}) {
+  function acceptRecord(record) {
+    pending = record.noteQueue?.length || 0;
+    recovery = record.noteRecovery || [];
+    syncError = '';
+    accept(visibleNotes(record));
+    // A transcript edited elsewhere may have different offsets.
+    for (const note of state.notes) {
+      if (note.start != null && state.rawText.slice(note.start, note.end) !== note.text) note.stale = true;
+    }
+    status = 'ready';
+  }
+
+  function synced(name, record, error) {
+    if (!device || file !== name) return;
+    if (record) {
+      ++loads;
+      acceptRecord(record);
+    } else if (error) {
+      syncError = error.status === 401 ? 'Sign in to sync notes.' : 'Notes saved on this device. Waiting to sync.';
+    }
+    refresh();
+  }
+
+  async function load(name, {keep = false, snapshot, store, record} = {}) {
     const request = ++loads;
     if (!keep || name !== file) {
       file = name;
-      accept([]);
-      status = 'loading';
+      device = store;
+      pending = 0;
+      recovery = [];
+      syncError = '';
       hide();
+      if (device && record) {
+        acceptRecord(record);
+      } else {
+        accept(snapshot);
+        status = Array.isArray(snapshot) ? 'ready' : 'loading';
+      }
       refresh();
+      if (status === 'ready') return;
     }
     try {
-      if (offline || !navigator.onLine) throw new TypeError('Offline');
-      const data = await apiFetch(`/api/notes?name=${encodeURIComponent(name)}`,
-        {signal: AbortSignal.timeout(8000)});
+      if (!navigator.onLine) throw new TypeError('Offline');
+      const data = device ? await device.refresh(name)
+        : await apiFetch(`/api/notes?name=${encodeURIComponent(name)}`, {signal: AbortSignal.timeout(8000)});
       if (request !== loads) return;
-      accept(data.notes);
+      if (device) acceptRecord(data);
+      else accept(data.notes);
       status = 'ready';
     } catch {
       if (request !== loads) return;
-      if (!keep) status = 'failed';
+      if (status !== 'ready') status = 'failed';
     }
     refresh();
   }
 
   function clear() {
     ++loads;
-    file = null;
+    file = device = null;
     status = 'idle';
     accept([]);
     hide();
@@ -131,6 +167,19 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   // -> null, or a message saying why nothing changed.
   async function change(body) {
     const name = file;
+    if (body.body && (body.body.length > 20000 || body.body.includes('\0'))) {
+      return 'Write a note of up to 20,000 characters.';
+    }
+    ++loads;
+    if (device) {
+      try {
+        const record = await device.queue(name, body);
+        synced(name, record);
+        return null;
+      } catch {
+        return 'Could not save this note on this device. Keep this tab open and retry.';
+      }
+    }
     let response, data;
     try {
       response = await apiPost(`/api/notes?name=${encodeURIComponent(name)}`, body);
@@ -261,6 +310,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   function textField(key, label, placeholder, onSubmit) {
     const field = element('textarea', 'note-field');
     field.rows = 3;
+    field.dataset.key = key;
     field.placeholder = placeholder;
     field.setAttribute('aria-label', label);
     field.value = drafts.get(draftKey(key)) || '';
@@ -282,16 +332,19 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     if (busy) return;
     busy = true;
     message = '';
+    const original = target;
+    const draft = key && draftKey(key);
     const hadFocus = card.contains(document.activeElement);
     render();
     const error = await change(body);
     busy = false;
-    if (error) {
-      message = error;
-    } else {
-      if (key) drafts.delete(draftKey(key));
-      after();
+    if (!error && draft) drafts.delete(draft);
+    if (target !== original) {
+      if (!card.hidden) render();
+      return;
     }
+    if (error) message = error;
+    else after();
     if (card.hidden) return;
     render();
     position();
@@ -316,7 +369,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
       if (!drafts.has(draftKey(key))) drafts.set(draftKey(key), entry.body);
       const save = () => {
         const body = field.value.trim();
-        if (body) act({action: 'edit', id: note.id, entryId: entry.id, body}, key, () => { editing = null; });
+        if (body) act({action: 'edit', id: note.id, entryId: entry.id, previous: entry.body, body}, key, () => { editing = null; });
       };
       const field = textField(key, 'Edit comment', '', save);
       const actions = element('div', 'note-actions');
@@ -342,7 +395,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
           return;
         }
         confirming = null;
-        act({action: 'delete', id: note.id, entryId: entry.id});
+        act({action: 'delete', id: note.id, entryId: entry.id, previous: entry.body});
       }, confirming === entry.id ? 'Press again to delete this comment' : 'Delete comment');
       remove.classList.toggle('is-confirming', confirming === entry.id);
       actions.append(button('Edit', '', () => {
@@ -388,7 +441,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
           card.querySelector(`.note-thread[data-id="${note.id}"] .note-field`)?.focus();
         }),
         button(note.resolved ? 'Reopen' : 'Resolve', '', () =>
-          act({action: 'resolve', id: note.id, resolved: !note.resolved})));
+          act({action: 'resolve', id: note.id, resolved: !note.resolved, lastEntry: note.entries.at(-1).id})));
       thread.append(actions);
     }
     return thread;
@@ -464,7 +517,8 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     } else if (!list.length) {
       card.append(element('p', 'note-empty', 'This note was deleted.'));
     }
-    const status = element('p', 'note-message', message);
+    const status = element('p', 'note-message', message || syncStatus());
+    status.classList.toggle('error', Boolean(message || recovery.length));
     status.setAttribute('role', 'status');
     card.append(status);
     card.querySelectorAll('button').forEach(control => {
@@ -581,6 +635,12 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     return item;
   }
 
+  function syncStatus() {
+    if (recovery.length) return 'A note change needs review. Open Notes to see it.';
+    if (syncError) return syncError;
+    return pending ? 'Notes saved on this device. Waiting to sync.' : '';
+  }
+
   function renderPanel() {
     panel.replaceChildren();
     if (status === 'loading') {
@@ -588,9 +648,28 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
       return;
     }
     if (status !== 'ready') {
-      panel.append(element('p', 'notes-hint', 'Notes need a connection to the server.'),
+      panel.append(element('p', 'notes-hint', 'Could not load notes.'),
         button('Try again', 'notes-retry', () => file && load(file)));
       return;
+    }
+    if (pending) {
+      panel.append(element('p', 'notes-hint', syncError || 'Notes saved on this device. Waiting to sync.'),
+        button('Retry sync', 'notes-retry', () => device.retry()));
+    }
+    for (const item of recovery) {
+      const name = file;
+      const draft = element('div', 'notes-hint');
+      draft.append(element('strong', '', `Could not sync “${item.data.action}”. ${item.error}`));
+      if (item.data.text) draft.append(element('blockquote', 'note-quote', item.data.text));
+      if (item.data.body) draft.append(element('p', 'note-body', item.data.body));
+      draft.append(button('Dismiss', 'notes-retry', async () => {
+        try {
+          synced(name, await device.dismiss(name, item.key));
+        } catch {
+          draft.append(' Could not dismiss this change.');
+        }
+      }));
+      panel.append(draft);
     }
     panel.append(button('+ Note about this document', 'notes-new', () => {
       menu.open = false;
@@ -617,19 +696,26 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   function refresh() {
     const open = state.notes.filter(note => !note.resolved).length;
     summaryCount.textContent = status === 'ready' && open ? String(open) : '';
-    menu.title = status === 'failed' ? 'Notes need a connection to the server' : '';
+    if (recovery.length) summaryCount.textContent += ' !';
+    menu.title = status === 'failed' ? 'Could not load notes' : syncStatus();
     if (menu.open) renderPanel();
     if (!card.hidden) {
       if (!available()) hide();
       else {
+        // A sync response can arrive in the middle of writing the next reply.
+        const active = card.querySelector('.note-field:focus');
         render();
-        position();
+        if (active) {
+          const field = card.querySelector(`.note-field[data-key="${CSS.escape(active.dataset.key)}"]`);
+          field?.focus({preventScroll: true});
+          field?.setSelectionRange(active.selectionStart, active.selectionEnd);
+        }
       }
     }
     redraw();
   }
 
-  // Back online: fetch the notes the document opened without.
+  // A tab without device storage can also recover after a failed read.
   window.addEventListener('online', () => {
     if (file && status === 'failed') load(file, {keep: true});
   });
@@ -674,7 +760,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   return {
     load,
     reload: () => file && load(file, {keep: true}),
-    reconnected: () => file && status === 'failed' && load(file, {keep: true}),
+    synced,
     clear,
     redraw,
     available,

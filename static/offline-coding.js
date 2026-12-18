@@ -1,3 +1,4 @@
+import {createOfflineNotes} from './offline-notes.js';
 import {apiUrl, isTransientRequestError, retryRead} from './api.js';
 import {
   directSave, figureCache, forgetDirectSave, keepFigure, noteDirectSave, offlineFile, offlineFiles, updateOfflineFile
@@ -58,10 +59,11 @@ function recover(record, draft) {
   record.recovery = [...(record.recovery || []), draft];
 }
 
-export function createOfflineCoding(owner, project, onChange) {
+export function createOfflineCoding(owner, project, onChange, handle) {
   const read = name => offlineFile(owner, project, name);
   const list = () => offlineFiles(owner, project);
   const edit = (name, change) => updateOfflineFile(owner, project, name, change);
+  const notes = createOfflineNotes({owner, handle, read, edit, sync, onChange});
   const path = name => `/api/codes?name=${encodeURIComponent(name)}`;
   let running;
   let timer;
@@ -114,7 +116,11 @@ export function createOfflineCoding(owner, project, onChange) {
       caught = catchUp(name, current, false);
       if (!current.snapshot || current.snapshot.rev === cached?.snapshot?.rev
           && current.snapshot.textRev === cached?.snapshot?.textRev) {
+        if (current.noteVersion !== cached?.noteVersion && current.snapshot?.textRev === snapshot.textRev) {
+          snapshot.notes = current.snapshot.notes;
+        }
         current.snapshot = snapshot;
+        current.noteVersion = crypto.randomUUID();
       }
       return current;
     }).catch(() => null);
@@ -174,7 +180,8 @@ export function createOfflineCoding(owner, project, onChange) {
       if (current.pending?.attempt?.version !== attempt.version) return;
       // Keep what only the server knows, such as whether a PDF has figures.
       current.snapshot = {...current.snapshot, owner, version: 2, content, textRev, rev: data.rev,
-        annotations: data.annotations, codeTree: data.codeTree};
+        annotations: data.annotations, codeTree: data.codeTree, notes: data.notes};
+      current.noteVersion = crypto.randomUUID();
       const ack = {version: attempt.version, rev: data.rev, codeTreeBase: attempt.codeTree};
       current.ack = ack;
       if (current.pending.latest.version === attempt.version) {
@@ -188,13 +195,19 @@ export function createOfflineCoding(owner, project, onChange) {
   }
 
   async function flush() {
-    for (const {name, pending} of await list()) {
-      if (!pending) continue;
+    for (const {name, pending, noteQueue} of await list()) {
+      if (!pending && !noteQueue?.length) continue;
+      let sendingNotes = false;
       try {
-        await send(name);
+        if (pending) await send(name);
+        if (noteQueue?.length) {
+          sendingNotes = true;
+          await notes.send(name);
+        }
       } catch (error) {
-        const retry = isTransientRequestError(error);
-        await onChange(name, {type: retry ? 'waiting' : 'error', error});
+        const retry = isTransientRequestError(error) || error.status === 429;
+        const type = sendingNotes ? 'note-error' : retry ? 'waiting' : 'error';
+        await onChange(name, {type, error});
         if (retry) return true;
       }
     }
@@ -269,5 +282,5 @@ export function createOfflineCoding(owner, project, onChange) {
 
   const noteSaved = (name, supersedes, snapshot) => noteDirectSave(owner, project, name, supersedes, snapshot);
 
-  return {open, queue, sync, list, read, saveFigures, noteSaved};
+  return {open, queue, sync, list, read, saveFigures, noteSaved, notes};
 }

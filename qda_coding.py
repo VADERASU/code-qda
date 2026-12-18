@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 COLOR_RE = re.compile(r"#(?:[0-9A-Fa-f]{3,4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})")
 MAX_NAME_LENGTH = 1000
+MAX_MEMO_LENGTH = 20_000
 
 
 def file_rev(path):
@@ -28,6 +29,13 @@ def file_rev(path):
         return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:32]
     except FileNotFoundError:
         return "none"
+
+
+def _invalid_memo(node):
+    if not isinstance(node, dict) or "memo" not in node:
+        return False
+    memo = node["memo"]
+    return not isinstance(memo, str) or len(memo) > MAX_MEMO_LENGTH or "\x00" in memo
 
 
 def _clean_node(raw, index):
@@ -50,6 +58,9 @@ def _clean_node(raw, index):
             "color": color, "order": order}
     if raw.get("manualOrder") is True:
         node["manualOrder"] = True
+    memo = raw.get("memo")
+    if isinstance(memo, str) and memo.strip() and "\x00" not in memo:
+        node["memo"] = memo.strip()
     return node
 
 
@@ -107,10 +118,18 @@ def _clean_tree(tree):
     return nodes
 
 
+class MemoConflict(Exception):
+    """The memo being edited has changed or its code is gone."""
+
+
+def _without_memo(node):
+    return {k: v for k, v in node.items() if k != "memo"} if node is not None else None
+
+
 def merge_code_trees(server_tree, client_tree, base_tree=None, keep_ids=()):
     """Fold a client's code tree into the shared one, by code id.
 
-    Clients always send their whole tree, and with several people editing, a
+    Clients usually send their whole tree. With several people editing, a
     tab opened an hour ago must neither erase codes created since nor undo
     renames, moves and deletions made since. So the client also sends
     `base_tree`, the tree as it last synced it: a code it sends unchanged from
@@ -142,7 +161,18 @@ def merge_code_trees(server_tree, client_tree, base_tree=None, keep_ids=()):
         untouched = base is not None and base.get(code_id) == node
         if untouched and not (code_id in keep and code_id not in merged):
             continue
-        merged[code_id] = node
+        # A rename or move from a stale tab (including pre-memo clients)
+        # must never replace somebody else's memo, or vice versa.
+        old = (base or {}).get(code_id, {})
+        current = merged.get(code_id, {})
+        memo = node.get("memo")
+        if memo == old.get("memo"):
+            memo = current.get("memo")
+        elif (old and not current) or current.get("memo") not in (memo, old.get("memo")):
+            raise MemoConflict
+        elif current and _without_memo(node) == _without_memo(old):
+            node = current
+        merged[code_id] = {**_without_memo(node), **({"memo": memo} if memo else {})}
     return disk_tree(sanitize_code_tree(list(merged.values())))
 
 
@@ -342,6 +372,7 @@ def get_codes(request: Handler, params):
         result = {"version": 2, "codeTree": _load_shared_tree(request.project),
                   "annotations": _read_annotations(af), "rev": file_rev(af)}
         if params.get("text") == ["1"]:
+            import qda_notes
             try:
                 raw = fp.read_bytes()
             except FileNotFoundError:
@@ -349,6 +380,7 @@ def get_codes(request: Handler, params):
                 return
             result.update(content=raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"),
                           textRev=hashlib.sha256(raw).hexdigest()[:32],
+                          notes=qda_notes.document_notes(request, fp),
                           owner=request.user["email"] if request.user else None)
             if fp.with_suffix(".pdf").is_file():
                 result["pdf"] = True
@@ -430,30 +462,45 @@ def save_codes(request: Handler, params):
     redirects = code_redirects(request.project, {n.get("id") for n in shared if isinstance(n, dict)})
     annotations, redirected, _ = redirect_codings(annotations, redirects)
     if redirects:
+        # Do not silently discard a memo edited offline while its code merged.
+        base = _clean_tree(data.get("codeTreeBase"))
+        for key, node in _clean_tree(data.get("codeTree")).items():
+            if key in redirects and node.get("memo") != base.get(key, {}).get("memo"):
+                request._json({"error": "This code was merged while you edited its memo."}, status=409)
+                return
         for key in ("codeTree", "codeTreeBase"):
             if isinstance(data.get(key), list):
                 data[key] = _redirect_tree(data[key], redirects)
     merged = shared
     if "codeTree" in data:
-        if not isinstance(data["codeTree"], list):
+        if not isinstance(data["codeTree"], list) or any(map(_invalid_memo, data["codeTree"])):
             request._json({"error": "Malformed code tree."}, status=400)
             return
         if offline:
             base = _clean_tree(data.get("codeTreeBase"))
             server = _clean_tree(shared)
             edited = _clean_tree(data["codeTree"])
-            if any(node != base.get(key) and server.get(key) not in (node, base.get(key))
+            # A rename and a memo edit can sync independently. The merge
+            # below checks memo conflicts for all clients.
+            if any(_without_memo(node) != _without_memo(base.get(key))
+                   and _without_memo(server.get(key)) not in (_without_memo(node), _without_memo(base.get(key)))
                    for key, node in edited.items()):
                 request._json({"error": "The same code was changed by someone else.",
                                "rev": current}, status=409)
                 return
-        merged = merge_code_trees(shared, data["codeTree"], data.get("codeTreeBase"),
-                                  keep_ids={a["codeId"] for a in annotations})
+        try:
+            merged = merge_code_trees(shared, data["codeTree"], data.get("codeTreeBase"),
+                                      keep_ids={a["codeId"] for a in annotations})
+        except MemoConflict:
+            request._json({"error": "This memo changed. Reload to see the latest version."}, status=409)
+            return
+    import qda_notes  # here, not at the top: qda_notes builds on this module
     if stale:
         # A retry whose acknowledgement was lost can confirm the earlier
         # write without touching the project again.
         if annotations == clean_annotations(previous) and merged == shared:
-            request._json({"ok": True, "rev": current, "annotations": previous, "codeTree": shared})
+            request._json({"ok": True, "rev": current, "annotations": previous, "codeTree": shared,
+                           "notes": qda_notes.document_notes(request, fp)})
         else:
             request._json({"error": "These codes were changed by someone else.",
                            "rev": current}, status=409)
@@ -465,7 +512,6 @@ def save_codes(request: Handler, params):
     text = json.dumps(annotations, indent=2, ensure_ascii=False)
     txfmt.write_text_atomic(af, text)
     # Notes about a coding that was resized or recoded go with it.
-    import qda_notes  # here, not at the top: qda_notes builds on this module
     notes_file = qda_notes.notes_path(fp)
     notes = qda_notes.read_notes(notes_file)
     if qda_notes.follow_codings(notes, previous, annotations):
@@ -474,7 +520,7 @@ def save_codes(request: Handler, params):
     if redirected:
         result["redirected"] = True  # what the tab shows is out of date: reload
     if offline:
-        result.update(annotations=annotations, codeTree=merged)
+        result.update(annotations=annotations, codeTree=merged, notes=qda_notes.served(request, notes))
     request._json(result)
 
 
@@ -570,15 +616,25 @@ def _load_shared_tree(project: Project):
     return data
 
 
+def _note_references(project: Project):
+    import qda_notes
+    for path in project.documents(".notes.json"):
+        for note in qda_notes.read_notes(path):
+            for code_id in note["codeIds"]:
+                yield path, code_id
+
+
 def _used_code_ids(project: Project, nodes):
-    """Every code used by an annotation, plus all of its ancestors."""
-    used_ids = set()
-    for _, ann in _annotations(project, nodes):
-        current_id = ann["codeId"]
-        while current_id and current_id not in used_ids:
-            used_ids.add(current_id)
-            current_id = nodes.get(current_id, {}).get("parentId")
-    return used_ids
+    """Codings, notes and code memos all keep their branch of the tree."""
+    used = {ann["codeId"] for _, ann in _annotations(project, nodes)}
+    used.update(code_id for _, code_id in _note_references(project) if code_id in nodes)
+    used.update(key for key, node in nodes.items() if node.get("memo"))
+    for code_id in list(used):
+        parent = nodes[code_id]["parentId"]
+        while parent and parent not in used:
+            used.add(parent)
+            parent = nodes[parent]["parentId"]
+    return used
 
 
 def prune_codes(request: Handler, params):
@@ -608,6 +664,14 @@ def delete_code_node(request: Handler, params):
         return
 
     to_delete = _subtree_ids(nodes, code_id)
+    if any(nodes[key].get("memo") for key in to_delete):
+        request._json({"ok": False, "error": "Clear the code memo before deleting this branch."})
+        return
+    for path, key in _note_references(request.project):
+        if key in to_delete:
+            stem = path.relative_to(request.project.md_dir).as_posix().removesuffix(".notes.json")
+            request._json({"ok": False, "error": f"Used by a note in {stem}.md"})
+            return
     for af, _ in _annotations(request.project, to_delete):
         stem = af.relative_to(request.project.md_dir).as_posix().removesuffix(".annot.json")
         request._json({"ok": False, "error": f"still used in {stem}.md"})
@@ -747,6 +811,18 @@ def merge_code(request: Handler, params):
         request._json({"ok": False, "error": "a code cannot be merged into itself or a code inside it"})
         return
 
+    source_memo = nodes[source].get("memo")
+    if source_memo:
+        dest_memo = nodes[target].get("memo")
+        if not dest_memo:
+            nodes[target]["memo"] = source_memo
+        elif dest_memo != source_memo:
+            combined = f"{dest_memo}\n\n{nodes[source]['name']}\n{source_memo}"
+            if len(combined) > MAX_MEMO_LENGTH:
+                request._json({"ok": False, "error": "Shorten the combined memos to 20,000 characters first"})
+                return
+            nodes[target]["memo"] = combined
+
     import qda_notes  # here, not at the top: qda_notes builds on this module
     rewrites = []
     for af in sorted(project.documents(".annot.json")):
@@ -793,7 +869,7 @@ def merge_code(request: Handler, params):
 def add_code_node(request: Handler, params):
     shared_tree = _load_shared_tree(request.project)
     node = _clean_node(request.body, len(shared_tree))
-    if node is None:
+    if node is None or _invalid_memo(request.body):
         request._status(400)
         return
     if any(isinstance(n, dict) and n.get("id") == node["id"] for n in shared_tree):
@@ -815,9 +891,13 @@ def save_shared_tree(request: Handler, params):
     corrupt codes.json.
     """
     tree = request.body.get("codeTree")
-    if not isinstance(tree, list):
+    if not isinstance(tree, list) or any(map(_invalid_memo, tree)):
         request._status(400)
         return
-    merged = merge_code_trees(_load_shared_tree(request.project), tree, request.body.get("codeTreeBase"))
+    try:
+        merged = merge_code_trees(_load_shared_tree(request.project), tree, request.body.get("codeTreeBase"))
+    except MemoConflict:
+        request._json({"error": "This memo changed. Reload to see the latest version."}, status=409)
+        return
     write_json(request.project.codes_file, merged)
     request._json({"ok": True, "codeTree": merged})

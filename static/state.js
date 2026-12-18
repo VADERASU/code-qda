@@ -5,7 +5,7 @@ export const state = {
   currentFileHasPdf: false,
   rawText: '',
   annotations: [],
-  // Notes on the open document (notes.js), as the server last sent them.
+  // Notes on the open document (notes.js), including unsynced comments.
   notes: [],
   codeTree: [],
   overviewCountsById: new Map(),
@@ -224,6 +224,7 @@ export function sanitizeCodeTree(nodes) {
       name,
       parentId: typeof node.parentId === 'string' && node.parentId.trim() ? node.parentId.trim() : null,
       color: typeof node.color === 'string' && node.color ? node.color : undefined,
+      ...(typeof node.memo === 'string' && node.memo.trim() ? {memo: node.memo.trim()} : {}),
       ...(node.manualOrder === true ? {manualOrder: true} : {}),
       order: Number.isFinite(node.order) ? node.order : index
     });

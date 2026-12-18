@@ -89,7 +89,9 @@ def _clean_note(raw):
         text = raw["text"]
     else:
         return None
-    entries = [e for e in map(_clean_entry, raw.get("entries") or []) if e]
+    if not isinstance(raw.get("entries"), list):
+        return None
+    entries = [e for e in map(_clean_entry, raw["entries"]) if e]
     if not entries:
         return None
     codes = raw.get("codeIds")
@@ -221,7 +223,7 @@ def _author(request: Handler):
     return request.user.get("handle") if request.user is not None else None
 
 
-def _served(request: Handler, notes):
+def served(request: Handler, notes):
     """Notes as the client sees them: each entry says whether it is yours to
     edit. Locally there are no accounts, so every entry is."""
     me = _author(request)
@@ -230,8 +232,14 @@ def _served(request: Handler, notes):
                                  for e in note["entries"]]} for note in notes]
 
 
+def document_notes(request: Handler, md_path):
+    """Include the reader's edit permissions in the offline snapshot."""
+    return served(request, read_notes(notes_path(md_path)))
+
+
 def _reply(request: Handler, md_path, notes, **extra):
-    request._json({"ok": True, "notes": _served(request, notes),
+    request._json({"ok": True, "notes": served(request, notes),
+                   "owner": request.user["email"] if request.user else None,
                    "rev": file_rev(notes_path(md_path)), **extra})
 
 
@@ -258,8 +266,8 @@ def _new_id():
     return secrets.token_urlsafe(9)
 
 
-def _entry(request: Handler, body):
-    entry = {"id": _new_id(), "body": body, "ts": now_stamp()}
+def _entry(request: Handler, body, client_id):
+    entry = {"id": client_id or _new_id(), "body": body, "ts": now_stamp()}
     author = _author(request)
     if author:
         entry["by"] = author
@@ -280,6 +288,8 @@ def _code_ids(request: Handler, raw):
         if not isinstance(code_id, str) or not ID_RE.fullmatch(code_id):
             return None
         code_id = redirects.get(code_id, code_id)
+        if "owner" in request.body and code_id not in present:
+            raise _Refused(409, "A code this note refers to no longer exists.")
         if code_id in present and code_id not in out:
             out.append(code_id)
     return out
@@ -304,6 +314,9 @@ def _find_entry(request: Handler, note, data):
         raise _Refused(404, "This comment was deleted.")
     if request.user is not None and entry.get("by") != _author(request):
         raise _Refused(403, "Only the person who wrote a comment can change it.")
+    if "previous" in data and data["previous"] != entry["body"]:
+        if data["action"] != "edit" or _body(data) != entry["body"]:
+            raise _Refused(409, "This comment changed on another device.")
     return entry
 
 
@@ -325,8 +338,9 @@ def _add(request: Handler, md_path, notes, data):
         content = browser_text(md_path.read_text(encoding="utf-8"))
         if end > len(content) or content[start:end] != browser_text(text):
             raise _Refused(409, "The document text changed. Reload it and add the note again.")
-    note = {"id": _new_id(), "start": start, "end": end, "text": text,
-            "codeIds": code_ids, "entries": [_entry(request, body)]}
+    client_id = data.get("clientId")
+    note = {"id": client_id or _new_id(), "start": start, "end": end, "text": text,
+            "codeIds": code_ids, "entries": [_entry(request, body, client_id)]}
     notes.append(note)
     return note["id"]
 
@@ -338,7 +352,7 @@ def _reply_to(request: Handler, notes, data):
         raise _Refused(400, "Write a reply of up to 20,000 characters.")
     if len(note["entries"]) >= MAX_ENTRIES:
         raise _Refused(400, "This note has too many replies.")
-    note["entries"].append(_entry(request, body))
+    note["entries"].append(_entry(request, body, data.get("clientId")))
     note.pop("resolved", None)  # a reply reopens the discussion
 
 
@@ -362,6 +376,8 @@ def _delete(request: Handler, notes, data):
 
 def _resolve(request: Handler, notes, data):
     note = _find(notes, data)
+    if "lastEntry" in data and data["lastEntry"] != note["entries"][-1]["id"]:
+        raise _Refused(409, "This discussion changed on another device.")
     if data.get("resolved") is True:
         note["resolved"] = {"ts": now_stamp()}
         if _author(request):
@@ -372,6 +388,27 @@ def _resolve(request: Handler, notes, data):
         raise _Refused(400, "Say whether the note is resolved.")
 
 
+def _already_added(request: Handler, notes, data):
+    """Use a device-generated id for both a new thread and its first entry.
+    Replies can then refer to it offline, and a lost response is safe to retry."""
+    key = data.get("clientId")
+    if key is None:
+        return False
+    if not isinstance(key, str) or not ID_RE.fullmatch(key):
+        raise _Refused(400, "Invalid comment id.")
+    target = key if data["action"] == "add" else data.get("id")
+    for note in notes:
+        for entry in note["entries"]:
+            if entry["id"] == key:
+                if (note["id"] == target and entry.get("by") == _author(request)
+                        and entry["body"] == _body(data)):
+                    return True
+                raise _Refused(409, "This comment id is already in use.")
+        if note["id"] == key:
+            raise _Refused(409, "The original comment was deleted.")
+    return False
+
+
 def change_notes(request: Handler, params):
     """Add a note, or reply to, edit, delete or resolve one. Runs under the
     project lock; answers with every note on the document, so the tab also
@@ -380,11 +417,19 @@ def change_notes(request: Handler, params):
     if md_path is None:
         return
     data = request.body
+    if "owner" in data and (not request.user or data["owner"] != request.user["email"]):
+        request._status(403)
+        return
     path = notes_path(md_path)
     notes = read_notes(path)
     action = data.get("action")
     extra = {}
     try:
+        if action in ("add", "reply") and _already_added(request, notes, data):
+            if action == "add":
+                extra["id"] = data["clientId"]
+            _reply(request, md_path, notes, **extra)
+            return
         if action == "add":
             extra["id"] = _add(request, md_path, notes, data)
         elif action == "reply":
@@ -398,7 +443,7 @@ def change_notes(request: Handler, params):
         else:
             raise _Refused(400, "Unknown action.")
     except _Refused as refused:
-        request._json({"error": str(refused), "notes": _served(request, read_notes(path))},
+        request._json({"error": str(refused), "notes": served(request, read_notes(path))},
                       status=refused.status)
         return
     write_notes(path, notes)

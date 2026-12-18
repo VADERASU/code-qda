@@ -162,12 +162,17 @@ batch. Other file types work without the PDF tools.
   reloads of the codebook keep whatever you have opened.
 - **Edit codes** from either the overview or a transcript: hover a code and
   click **edit** to rename it, or click a root's color block to recolor it.
-  **×** deletes a code and its children only when none are used in any transcript.
+  **×** deletes a branch only if no code in it has a memo, coding or note.
+- **Write a code memo** with **memo** beside a code in the sidebar. Use it for
+  a definition, examples or a decision about when to apply the code. Everyone
+  in the project can read and edit this shared text. **Clear** followed by
+  **Save memo** removes it. Codes with a memo keep the button visible.
 - **Merge a code** into another: hover it and click **merge**, then choose the
   code that takes over. Its codings in every transcript move to that code
   (a coding that would repeat one already on the same passage is dropped), its
   sub-codes move under it, and the merged code leaves the codebook. Notes
-  about the merged code become notes about the code that took over. The dialog
+  about the merged code follow it. The receiving code keeps both memos,
+  with the incoming memo under the old code name if they differ. The dialog
   says how many codings will move before anything changes. Each merge first
   copies the files it rewrites to `md/.backups/`, and is logged in
   `md/code-merges.json`.
@@ -200,7 +205,7 @@ batch. Other file types work without the PDF tools.
   delete your own comments, and **Resolve** a discussion. Resolved notes leave
   the margin and stay in the list. **Notes** in the file bar lists every note
   in the document, including notes about the whole document. Everyone in the
-  project sees every note. Notes need a connection to the server.
+  project sees every note.
 
   Notes move with their passage when the text is corrected. A note about a
   coding moves with it when you resize the coding or move it to another code;
@@ -242,21 +247,25 @@ batch. Other file types work without the PDF tools.
 - **+ beside a code's edit button** adds a child beneath that code, at any
   nesting level. The **+** in the Codes heading adds a top-level code.
   Child codes inherit their parent's color. Codes appear even before they
-  have annotations. **Prune**, available in the overview, clears out codes
-  nothing uses.
+  have annotations. **Prune** in the overview keeps codes with a coding, a
+  memo or a note anywhere in the project, along with their parent codes.
+  Resolved notes and notes on changed text still count.
 
 Coding changes save automatically. The status below **Search codes** shows
 whether the save succeeded.
 
 In hosted mode, opening a transcript while connected automatically saves its
-text, codes, and annotations in this browser. Its figures follow in the
-background: **Saving figures 3/11** counts them, and a cold server takes a few
+text, codes, memos, annotations and notes in this browser. Figures follow in
+the background. **Saving figures 3/11** counts them, and a cold server takes a few
 seconds per figure. **Available offline** means you can reopen the transcript
 on the same device and keep coding, figures included. On a phone the label
 appears only while saving or offline. Offline edits
-save to the device and sync when the app can reach the server again. Audio
-verification needs a connection. Signing out clears the local copies. When
-the server is updated, the next page load brings the new version.
+save to the device and sync when the app can reach the server again.
+You can add notes, reply, edit or delete your comments and resolve discussions
+offline. Open **Notes** to retry a sync or copy text from a rejected change
+before dismissing it. Audio verification needs a connection. Signing out
+clears local copies, including unsynced drafts. When the server is updated,
+the next page load brings the new version.
 
 ## Reviewing an existing transcript with matching audio
 
@@ -409,13 +418,13 @@ study. [Creating and registering projects](docs/hosting.md#creating-and-register
 
 ```
 md/
-  codes.json                  ← shared codebook
+  codes.json                  ← shared codebook and code memos
   code-merges.json            ← log of codes merged into others, if any
   .backups/                   ← copies taken before each merge
   interview-01.md
   interview-01.tx.json        ← transcript and review history, if present
   interview-01.annot.json     ← saved coding annotations
-  interview-01.notes.json     ← notes on passages, if any
+  interview-01.notes.json     ← document and passage notes, if any
   Reports/
     summary.pdf               ← original PDF
     summary.md                ← extracted text used for coding

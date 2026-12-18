@@ -171,6 +171,49 @@ class LocalNotes(unittest.TestCase):
         [kept] = self.stored()
         self.assertEqual((kept["start"], kept["end"], kept["codeIds"]), (START, END, ["code-root1"]))
 
+    def test_prune_and_delete_keep_note_only_branches(self):
+        self.save_codings([])
+        for key, parent in [("child", "code-root1"), ("empty", None)]:
+            self.client.post("/api/add-code", {"id": key, "name": key, "parentId": parent})
+        folder = self.md / "nested"
+        folder.mkdir()
+        (folder / "other.md").write_text(PASSAGE)
+        data = self.change({"action": "add", "body": "Keep this", "codeIds": ["child"],
+                            "text": PASSAGE, "start": 0, "end": len(PASSAGE)}, name="nested/other.md")
+        self.change({"action": "resolve", "id": data["id"], "resolved": True}, name="nested/other.md")
+        result = self.client.post("/api/prune-codes").json()
+        self.assertEqual(result["pruned"], 1)
+        self.assertEqual({n["id"] for n in result["codeTree"]}, {"code-root1", "child"})
+        for key in ("child", "code-root1"):
+            result = self.client.post(f"/api/delete-code?id={key}").json()
+            self.assertFalse(result["ok"])
+            self.assertIn("nested/other.md", result["error"])
+        self.change({"action": "delete", "id": data["id"], "entryId": data["notes"][0]["entries"][0]["id"]},
+                    name="nested/other.md")
+        self.assertEqual(self.client.post("/api/prune-codes").json()["pruned"], 2)
+
+    def test_code_memos_survive_renames_and_merge_and_can_be_cleared(self):
+        self.save_codings([])
+        base = self.client.get("/api/codes-overview").json()["codeTree"]
+
+        def save(tree, old):
+            return self.client.post("/api/save-codes", {"codeTree": tree, "codeTreeBase": old})
+
+        self.assertEqual(save([dict(base[0], memo="x" * 20001)], base).status, 400)
+        self.assertEqual(save([dict(base[0], memo="First")], base).status, 200)
+        self.assertEqual(save([dict(base[0], memo="Competing")], base).status, 409)
+        tree = save([dict(base[0], name="Renamed")], base).json()["codeTree"]
+        self.assertEqual(tree[0]["memo"], "First")
+        self.client.post("/api/add-code", {"id": "child", "name": "Child", "memo": "Second"})
+        self.assertFalse(self.client.post("/api/delete-code?id=child").json()["ok"])
+        self.assertEqual(self.client.post("/api/prune-codes").json()["pruned"], 0)
+        data = self.client.post("/api/merge-code?from=child&into=code-root1").json()
+        self.assertEqual(data["codeTree"][0]["memo"], "First\n\nChild\nSecond")
+        tree = self.client.get("/api/codes?name=alpha.md").json()["codeTree"]
+        self.assertEqual(tree, data["codeTree"])
+        self.assertNotIn("memo", save([dict(tree[0], memo="")], tree).json()["codeTree"][0])
+        self.assertEqual(self.client.post("/api/prune-codes").json()["pruned"], 1)
+
     def test_merge_rewrites_notes_and_backs_them_up(self):
         tree = json.loads((self.md / "codes.json").read_text())
         tree.append({"id": "code-two", "name": "Two", "parentId": None, "order": 1})
@@ -259,6 +302,31 @@ class HostedNotes(unittest.TestCase):
         self.assertEqual(resp.json()["notes"][0]["resolved"]["by"], "alice")
         stored = json.loads((self.env["alpha"].md_dir / "one.notes.json").read_text())
         self.assertEqual(stored[0]["entries"][0]["body"], "Carol's memo")
+
+    def test_device_actions_retry_safely_and_keep_authorship(self):
+        add = {"action": "add", "body": "First", "clientId": "new-thread", "owner": "carol@example.edu"}
+        self.assertEqual(self.alice.post(self.url, add).status, 403)
+        self.assertEqual(self.carol.post(self.url, dict(add, clientId="bad id")).status, 400)
+        for _ in range(2):
+            result = self.carol.post(self.url, add).json()
+            self.assertEqual(result["id"], "new-thread")
+            self.assertEqual(len(result["notes"]), 1)
+        reply = dict(add, action="reply", id="new-thread", clientId="reply", body="Second")
+        for _ in range(2):
+            result = self.carol.post(self.url, reply).json()
+            self.assertEqual(len(result["notes"][0]["entries"]), 2)
+        self.assertEqual(self.carol.post(self.url, dict(reply, body="Different")).status, 409)
+        edit = {"action": "edit", "id": "new-thread", "entryId": "reply", "body": "Third", "previous": "Second"}
+        for _ in range(2):
+            self.assertEqual(self.carol.post(self.url, edit).status, 200)
+        self.assertEqual(self.carol.post(self.url, dict(edit, body="Fourth")).status, 409)
+        self.assertEqual(self.carol.post(self.url, dict(edit, action="delete")).status, 409)
+        self.assertEqual(self.carol.post(self.url, {"action": "resolve", "id": "new-thread",
+                                                   "lastEntry": "new-thread", "resolved": True}).status, 409)
+        for client, mine in [(self.alice, False), (self.carol, True)]:
+            snapshot = client.get("/p/alpha/api/codes?name=one.md&text=1").json()
+            entry = snapshot["notes"][0]["entries"][1]
+            self.assertEqual((entry["body"], entry["by"], entry["mine"]), ("Third", "carol", mine))
 
     def test_other_projects_cannot_read_or_write(self):
         bob = signed_in(self.env, "bob@example.edu")

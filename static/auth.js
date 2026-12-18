@@ -17,7 +17,7 @@ async function postJson(path, data) {
 async function keepsOtherAccountEdits(email) {
   const normalized = email.normalize('NFKC').trim().toLowerCase();
   return await hasOtherAccountEdits(normalized).catch(() => false)
-    && !window.confirm('This device has coding changes from another account that have not synced. '
+    && !window.confirm('This device has unsynced notes or coding changes from another account. '
       + 'Signing in deletes them. Sign in anyway?');
 }
 

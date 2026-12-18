@@ -70,8 +70,8 @@ const notes = createNotes({
 });
 
 export const loadNotes = (name, options) => notes.load(name, options);
+export const notesSynced = notes.synced;
 export const reloadNotes = () => notes.reload();
-export const reconnectNotes = () => notes.reconnected();
 export const clearNotes = () => notes.clear();
 
 function makeInstance(annotation, depth, handlers) {
@@ -333,6 +333,22 @@ function makeRenameButton(node, handlers) {
   return button;
 }
 
+function makeMemoButton(node, handlers) {
+  const button = document.createElement('button');
+  button.className = 'code-action code-memo';
+  button.classList.toggle('has-memo', Boolean(node.memo));
+  button.type = 'button';
+  button.textContent = 'memo';
+  button.title = node.memo || 'Add a code memo';
+  button.setAttribute('aria-label', `${node.memo ? 'Edit' : 'Add'} memo for ${node.name}`);
+  button.setAttribute('aria-haspopup', 'dialog');
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    handlers.onCodeMemo(node);
+  });
+  return button;
+}
+
 function makeMergeButton(node, handlers) {
   const button = document.createElement('button');
   button.className = 'code-action code-merge';
@@ -369,7 +385,8 @@ function makeDeleteCodeButton(node, handlers, localCount = 0) {
   const pending = [node.id];
   while (pending.length > 0) {
     const id = pending.pop();
-    if ((state.overviewCountsById.get(id) || 0) > 0) return null;
+    if ((state.overviewCountsById.get(id) || 0) > 0 || tree.find(entry => entry.id === id)?.memo
+        || state.notes.some(note => note.codeIds.includes(id))) return null;
     tree.filter(entry => entry.parentId === id).forEach(child => pending.push(child.id));
   }
   const button = document.createElement('button');
@@ -492,6 +509,7 @@ function makeCodeGroup(node, grouped, depth, handlers, visibleIds, nameHighlight
   label.appendChild(countElement);
 
   label.appendChild(makeRenameButton(node, handlers));
+  label.appendChild(makeMemoButton(node, handlers));
   label.appendChild(makeMergeButton(node, handlers));
   label.appendChild(makeAddChildButton(node, handlers));
 
@@ -1729,6 +1747,7 @@ export function renderSidebar(handlers) {
       countElement.textContent = subtreeTotal;
       label.appendChild(countElement);
       label.appendChild(makeRenameButton(node, handlers));
+      label.appendChild(makeMemoButton(node, handlers));
       label.appendChild(makeMergeButton(node, handlers));
       label.appendChild(makeAddChildButton(node, handlers));
       const deleteButton = makeDeleteCodeButton(node, handlers);

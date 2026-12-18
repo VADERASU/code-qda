@@ -43,11 +43,11 @@ import {
   hideColorPicker,
   hidePopover,
   loadNotes,
+  notesSynced,
   markOffsets,
   openColorPicker,
   readingOffset,
   refreshCodebookMap,
-  reconnectNotes,
   reloadNotes,
   renderFiles,
   renderOverviewInstances,
@@ -64,6 +64,7 @@ const sidebarHandlers = {
   onDeleteAnnotation: deleteCode,
   onDeleteCodeNode: deleteCodeNode,
   onMergeCode: openMergeCode,
+  onCodeMemo: openCodeMemo,
   onToggleOverview: showOverviewInstances,
   onOpenColorPicker: openColorPickerForCode,
   onReparentCode: reparentCode,
@@ -395,8 +396,8 @@ async function loadFile(name, {resume = true, updateUrl = true, afterEdit = fals
   else if (loadedCoding?.recovery) showSaveStatus('A coding draft needs review', true, true);
   else showSaveStatus('');
   renderText();
-  // Notes come from the server alone: offline, the document shows none.
-  loadNotes(name, {offline: disconnected});
+  loadNotes(name, {snapshot: codesData.notes, record: offline?.record,
+    store: loadedCoding?.cached ? offlineCoding.notes : null});
   if (loadedCoding?.cached) saveFigures(name, figureSources(), {start: !offline.offline});
   renderSidebar(sidebarHandlers);
   if (updateUrl || requestedName !== name) {
@@ -703,6 +704,76 @@ async function saveOverviewTree(newTree) {
     showSaveStatus('save failed', true);
     renderSidebar(sidebarHandlers);
   }
+}
+
+function openCodeMemo(node) {
+  const dialog = document.getElementById('memo-dialog');
+  const field = document.getElementById('memo-field');
+  const status = document.getElementById('memo-status');
+  const save = document.getElementById('memo-save');
+  const clear = document.getElementById('memo-clear');
+  const cancel = document.getElementById('memo-cancel');
+  const file = state.currentFile;
+  document.getElementById('memo-title').textContent = node.name;
+  field.value = node.memo || '';
+  status.textContent = '';
+  clear.hidden = !node.memo;
+  clear.onclick = () => {
+    field.value = '';
+    field.focus();
+  };
+  cancel.onclick = () => dialog.close();
+  dialog.oncancel = event => {
+    if (save.disabled) event.preventDefault();
+  };
+  field.onkeydown = event => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      save.click();
+    }
+  };
+  save.onclick = async () => {
+    const memo = field.value.trim();
+    if (memo === (node.memo || '')) return dialog.close();
+    const tree = file ? state.codeTree : state.overviewCodeTree;
+    const current = tree.find(entry => entry.id === node.id);
+    if (file !== state.currentFile || !current || current.memo !== node.memo) {
+      status.textContent = 'The code changed. Copy your text and reopen the memo.';
+      return;
+    }
+    const updated = {...current, memo};
+    if (file && loadedCoding?.cached) {
+      saveCodeEdits(tree.map(entry => entry === current ? updated : entry));
+      dialog.close();
+      return;
+    }
+    field.disabled = clear.disabled = save.disabled = cancel.disabled = true;
+    try {
+      // A memo only changes one shared node. Leave transcript edits alone.
+      await codeSaveQueue;
+      const response = await apiPost('/api/save-codes', {codeTree: [updated], codeTreeBase: [current]});
+      const data = await response.json();
+      if (!response.ok || !data.ok) {
+        status.textContent = data.error || 'Could not save this memo.';
+        return;
+      }
+      state.overviewCodeTree = sanitizeCodeTree(data.codeTree);
+      state.overviewById = new Map(state.overviewCodeTree.map(entry => [entry.id, entry]));
+      if (file && state.currentFile === file) {
+        const update = entry => entry.id === node.id ? {...entry, memo} : entry;
+        state.codeTree = state.codeTree.map(update);
+        syncedCodeTree = syncedCodeTree.map(update);
+      }
+      renderSidebar(sidebarHandlers);
+      dialog.close();
+      showSaveStatus('saved');
+    } catch {
+      status.textContent = 'Could not save this memo. Check your connection and try again.';
+    } finally {
+      field.disabled = clear.disabled = save.disabled = cancel.disabled = false;
+    }
+  };
+  dialog.showModal();
 }
 
 function startRenameCode(codeId) {
@@ -1114,7 +1185,7 @@ function refreshOfflineControls() {
   offlineStatus.hidden = !available;
   offlineStatus.dataset.state = disconnected ? 'offline'
     : !unsaved ? 'ready' : figures.done + figures.failed < figures.total ? 'saving' : 'partial';
-  offlineStatus.textContent = {
+  offlineStatus.textContent = !available ? '' : {
     offline: 'Offline',
     ready: 'Available offline',
     saving: `Saving figures ${figures?.done}/${figures?.total}`,
@@ -1138,13 +1209,19 @@ function setCodingConnection(connected) {
   if (!connected) figureSave?.controller.abort();
   else if (reconnected) {
     resumeSavingFigures();
-    reconnectNotes();
+    reloadNotes();
   }
   refreshOfflineControls();
 }
 
 async function onCodingSync(name, {type, record, attempt, error}) {
   const current = loadedCoding;
+  if (type === 'notes' || type === 'note-error') {
+    notesSynced(name, record, error);
+    if (type === 'notes') setCodingConnection(true);
+    else if (isTransientRequestError(error)) setCodingConnection(false);
+    return;
+  }
   if (type === 'waiting') setCodingConnection(false);
   if (type === 'saved') {
     setCodingConnection(true);
@@ -1156,7 +1233,7 @@ async function onCodingSync(name, {type, record, attempt, error}) {
         retryCoding.hidden = true;
         showSaveStatus('saved', false, true);
       }
-      if (state.currentFile === name && state.notes.length) reloadNotes();
+      notesSynced(name, record);
     }
     loadOverview().catch(() => {});
     loadFiles().catch(() => {});
@@ -1546,12 +1623,15 @@ async function setupCodingSession() {
   if (!('serviceWorker' in navigator)) return true;
   try {
     if (!disconnected) await rememberSession(me, project);
-    offlineCoding = createOfflineCoding(me.email, project, onCodingSync);
+    offlineCoding = createOfflineCoding(me.email, project, onCodingSync, me.handle);
     if (!disconnected) {
       reloadForNewVersion();
       navigator.serviceWorker.register('/offline-worker.js').catch(() => {});
     }
-    navigator.serviceWorker.ready.then(() => {
+    navigator.serviceWorker.ready.then(async () => {
+      if (!navigator.serviceWorker.controller) {
+        await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, {once: true}));
+      }
       shellReady = true;
       refreshOfflineControls();
     });

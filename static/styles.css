@@ -379,6 +379,21 @@ html, body { overscroll-behavior: none; }
 .file-progress-mostly { color: #188038; }
 
 /* code tree */
+.code-action.code-memo.has-memo { opacity: 1; color: var(--side-accent, #1a73e8); font-weight: 600; }
+@media (hover: none) { .code-label .code-memo { opacity: 1; } }
+#memo-dialog label { font-size: 13px; color: #556; }
+#memo-field {
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 6em;
+  padding: 10px;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+}
+#memo-status { color: #b3261e; font-size: 13px; }
+#memo-clear { margin-right: auto; }
+
 .code-group { margin-bottom: 2px; }
 .code-label {
   display: flex;
@@ -1518,8 +1533,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 #file-bar-inner #inline-save { color: white; border-color: #1967c2; background: #1967c2; }
 #inline-message:not(:empty) { max-width: var(--reading-width, 800px); margin-top: 6px; line-height: 1.5; }
-/* Merging one code into another (merge-codes.js). */
-#merge-dialog {
+/* Codebook dialogs */
+:is(#merge-dialog, #memo-dialog) {
   margin: auto;
   width: min(440px, 94vw);
   max-height: min(600px, 88dvh);
@@ -1530,9 +1545,9 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   color: #222;
   box-shadow: 0 12px 48px #0003;
 }
-#merge-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
-#merge-dialog::backdrop { background: #10182866; }
-#merge-title { font-size: 17px; overflow-wrap: anywhere; outline: none; }
+:is(#merge-dialog, #memo-dialog)[open] { display: flex; flex-direction: column; gap: 10px; }
+:is(#merge-dialog, #memo-dialog)::backdrop { background: #10182866; }
+#merge-title, #memo-title { font-size: 17px; overflow-wrap: anywhere; outline: none; }
 #merge-search {
   padding: 7px 10px;
   border: 1px solid #ccc;
@@ -1580,8 +1595,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .merge-empty { padding: 14px 10px; color: #777; font-size: 13px; }
 #merge-summary { min-height: 3em; color: #444; font-size: 13px; line-height: 1.5; }
 #merge-summary.error { color: #b3261e; }
-#merge-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
-#merge-dialog footer button {
+:is(#merge-dialog, #memo-dialog) footer { display: flex; justify-content: flex-end; gap: 8px; }
+:is(#merge-dialog, #memo-dialog) footer button {
   padding: 8px 14px;
   border: 1px solid #ccc;
   border-radius: 6px;
@@ -1591,11 +1606,11 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   font-size: 14px;
   cursor: pointer;
 }
-#merge-dialog footer #merge-confirm { border-color: #1a73e8; background: #1a73e8; color: #fff; }
-#merge-dialog footer button:disabled { opacity: 0.5; cursor: default; }
+#merge-dialog footer #merge-confirm, #memo-dialog footer #memo-save { border-color: #1a73e8; background: #1a73e8; color: #fff; }
+:is(#merge-dialog, #memo-dialog) footer button:disabled { opacity: 0.5; cursor: default; }
 @media (pointer: coarse) {
   .merge-option { min-height: 48px; }
-  #merge-dialog footer button { min-height: 44px; }
+  :is(#merge-dialog, #memo-dialog) footer button { min-height: 44px; }
 }
 
 #text-editor {
@@ -2268,7 +2283,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 #note-card .note-add { min-height: 28px; padding: 4px 7px; color: #8a5a00; }
 #note-card .note-add:hover { background: #fbf1da; }
 .note-message:empty, .note-empty:empty { display: none; }
-.note-message { margin: 6px 4px 0; color: #a32e2e; }
+.note-message { margin: 6px 4px 0; color: #687380; }
+.note-message.error { color: #a32e2e; }
 .note-empty { margin: 4px; color: #687380; }
 
 #notes-count:not(:empty) {

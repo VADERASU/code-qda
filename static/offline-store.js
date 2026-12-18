@@ -231,6 +231,10 @@ export async function clearOfflineForOtherAccount(email) {
   await forgetFigures();
 }
 
+function hasEdits(record) {
+  return record.pending || record.recovery || record.noteQueue?.length || record.noteRecovery?.length;
+}
+
 // Signing in as someone else deletes this device's copy, including coding
 // changes that never reached the server.
 export function hasOtherAccountEdits(email) {
@@ -238,14 +242,14 @@ export function hasOtherAccountEdits(email) {
     const active = await requestResult(session.get('active'));
     if (!active || active.email === email) return false;
     const records = await requestResult(files.getAll());
-    return records.some(record => record.pending || record.recovery);
+    return records.some(hasEdits);
   });
 }
 
 export function hasPendingOfflineEdits() {
   return transact('readonly', async (_session, files) => {
     const records = await requestResult(files.getAll());
-    return records.some(record => record.pending || record.recovery);
+    return records.some(hasEdits);
   });
 }
 

@@ -40,7 +40,8 @@ browser ──HTTPS──▶ Tailscale Funnel (TLS ends here, on this machine)
   logs and `.annot.json` files. The server writes these records, so a client
   can't claim someone else's work. Notes and replies record their author the
   same way. Every member sees every note, and only a comment's author can
-  edit or delete it.
+  edit or delete it. Code memos are shared codebook text in `codes.json`
+  that any project member can edit.
 - **State directory.** Accounts and sessions live in a state directory outside
   the repository, so they can never be committed. Passwords are stored only as
   scrypt hashes, and tokens only as SHA-256 digests.
@@ -395,9 +396,11 @@ copies, or the two will diverge. Audio stays out of every repository.
   the second save is refused. The view reloads with the server version and
   offers the browser's saved draft for download.
 
-Opening a transcript saves its text, codebook, and
-annotations in the signed-in user's browser. Draft codings sync when the app
-can reach the server. Sign-out clears the saved copies on that browser.
+Opening a transcript saves its text, codebook, memos, annotations and notes
+in the signed-in user's browser. Offline edits sync when the app can reach
+the server. Notes receive their server timestamp at sync. If another device
+changed the same comment, the **Notes** menu keeps the rejected text for
+review. Signing out clears the saved copies, including unsynced changes.
 Recordings stream from the server during verification.
 
 ## What this protects against, and what it doesn't
