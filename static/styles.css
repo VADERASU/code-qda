@@ -603,13 +603,145 @@ html, body { overscroll-behavior: none; }
 
 /* overview instance list */
 .code-label.ov-selected { background: #e8f0fe; border-radius: 4px; }
-.instance-list { max-width: 720px; margin: 0; }
-.instance-list-back {
-  border: none; background: none; padding: 0; margin-bottom: 0.9rem;
-  font: inherit; font-size: 12px; color: #1a65ad; cursor: pointer;
+/* Passage review uses the reading theme. Keep controls in the UI font. */
+#main:has(.instance-list) {
+  padding-top: 10px;
+  background: var(--reading-bg);
+  color: var(--reading-fg);
 }
-.instance-list-back:hover { text-decoration: underline; }
-
+#main[data-reading-theme="dark"]:has(.instance-list) { color-scheme: dark; }
+.instance-list {
+  --link: #1a609c;
+  --tint: color-mix(in srgb, var(--reading-outline) 9%, var(--reading-bg));
+  --accent: color-mix(in srgb, var(--passage-color) 65%, var(--reading-fg));
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  cursor: auto;
+  padding-bottom: 48px;
+}
+#main[data-reading-theme="dark"] .instance-list { --link: #9acaff; }
+.instance-list :is(button, select) {
+  color: var(--link);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  min-height: 36px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.instance-list summary { cursor: pointer; }
+.instance-list button:hover { background: var(--tint); }
+.instance-list button:disabled { opacity: 0.5; cursor: default; }
+.instance-list .instance-list-back { padding-inline: 0; margin-bottom: 14px; }
+.instance-list-header {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 24px; line-height: 1.25; font-weight: 680; letter-spacing: -0.02em;
+}
+.instance-list-header i, .passage-tags i {
+  display: inline-block; width: 0.64em; height: 0.64em; border-radius: 3px; flex: none;
+  background: var(--tag-color, var(--passage-color));
+  box-shadow: inset 0 0 0 1px #0001;
+}
+.passage-stats { color: var(--reading-muted); margin: 5px 0 10px; font-variant-numeric: tabular-nums; }
+.passage-memo { position: relative; margin-bottom: 12px; }
+.passage-memo > button:only-child { padding-left: 0; }
+.passage-memo details {
+  border-left: 3px solid var(--passage-color);
+  background: color-mix(in srgb, var(--passage-color) 10%, var(--reading-bg));
+  padding: 0 12px; border-radius: 0 6px 6px 0;
+}
+.passage-memo summary { font-weight: 600; padding: 9px 52px 9px 0; }
+.passage-memo details div { padding: 0 0 12px; white-space: pre-wrap; font-size: 15px; }
+.passage-memo details + button { position: absolute; right: 4px; top: 1px; }
+.passage-filters, .passage-actions, .passage-tags, .passage-recode, .passage-tray {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+}
+.passage-filters { margin-bottom: 14px; font-size: 13px; }
+.passage-filters label { display: flex; gap: 7px; align-items: center; min-height: 36px; margin-right: 8px; cursor: pointer; }
+.passage-filters input { width: 16px; height: 16px; }
+.passage-filters button, .passage-tags button { border: 1px solid var(--reading-border); color: inherit; }
+.instance-list button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--link) 10%, var(--reading-control));
+  border-color: var(--link); color: var(--link);
+}
+.passage-distribution {
+  border-top: 1px solid var(--reading-border);
+  padding: 4px 0 8px; margin-bottom: 12px; max-height: 40vh; overflow-y: auto;
+}
+.passage-distribution summary, .passage-notes summary { font-weight: 600; padding-block: 9px; }
+.passage-distribution .passage-row {
+  width: 100%; display: grid; grid-template-columns: minmax(0, 35%) 1fr 3ch;
+  gap: 12px; align-items: center; text-align: left; font-size: 13px;
+}
+.passage-row > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.passage-row strong { text-align: right; font-variant-numeric: tabular-nums; color: var(--reading-fg); }
+.passage-track { height: 14px; border-radius: 2px; background: var(--tint); position: relative; overflow: hidden; }
+.passage-track i {
+  position: absolute; top: 0; height: 100%; min-width: 3px; background: var(--accent);
+  transform: translateX(-1px);
+}
+.passage-doc { margin-bottom: 12px; }
+.passage-doc > summary {
+  position: sticky; z-index: 3; top: 0; background: var(--tint);
+  display: flex; align-items: center; gap: 9px;
+  border-radius: 6px; padding: 10px 12px; font-size: 16px; font-weight: 650;
+  box-shadow: 0 1px 0 var(--reading-border);
+}
+.passage-doc > summary::-webkit-details-marker { display: none; }
+.passage-doc > summary::before { content: '▸'; font-size: 14px; }
+.passage-doc[open] > summary::before { content: '▾'; }
+.passage-doc > summary > :last-child {
+  margin-left: auto; font-size: 13px; font-weight: 500; white-space: nowrap; color: var(--reading-muted);
+}
+.passage-folder, .passage-location { display: block; font-size: 13px; font-weight: 400; color: var(--reading-muted); }
+.passage-location { margin-bottom: 8px; }
+.passage-empty { padding-block: 16px; color: var(--reading-muted); }
+.instance-card { padding: 20px 12px 14px; cursor: pointer; }
+.instance-card + .instance-card { border-top: 1px solid var(--reading-border); }
+.instance-card-text {
+  font-family: var(--reading-font); font-size: var(--reading-size); line-height: var(--reading-spacing);
+  cursor: text;
+}
+#text-display .instance-card-text > :first-child { margin-top: 0; }
+#text-display .instance-card-text > :last-child { margin-bottom: 0; }
+.passage-highlight {
+  color: inherit; background: color-mix(in srgb, var(--passage-color) 30%, transparent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+#main[data-reading-marks="underline"] .passage-highlight { background: transparent; }
+#main[data-reading-marks="hidden"] .passage-highlight { background: transparent; box-shadow: none; }
+.passage-tags { margin-top: 12px; font-size: 13px; }
+.passage-tags button { text-align: left; min-height: 32px; }
+.passage-tags i { margin-right: 6px; }
+.passage-actions { margin: 9px -7px 0; font-size: 13px; gap: 0; }
+.passage-actions button { padding-inline: 7px; }
+.passage-recode { padding: 10px 0; }
+.passage-recode select { border: 1px solid var(--reading-border); max-width: 100%; font-size: 16px; }
+.passage-recode [role="alert"] { width: 100%; }
+.passage-notes { margin-top: 4px; cursor: auto; }
+.passage-notes summary { font-size: 13px; color: var(--reading-muted); }
+.passage-notes button {
+  display: grid; gap: 5px; text-align: left; width: 100%; padding: 10px 12px; margin-bottom: 6px;
+  background: var(--reading-control); border-left: 3px solid #dba93b;
+}
+.passage-notes button > :not(:last-child) { color: var(--reading-fg); white-space: pre-wrap; }
+.passage-tray {
+  position: sticky; bottom: 6px; z-index: 4; margin: 0 auto; width: fit-content; padding: 3px 8px;
+  border-radius: 9px; border: 1px solid var(--reading-border); background: var(--reading-control);
+  box-shadow: 0 2px 12px #0002;
+}
+.passage-compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 12px; }
+.passage-compare section { padding: 12px; border-radius: 8px; border: 1px solid var(--reading-border); }
+.passage-compare article { padding-inline: 0; }
+@media (max-width: 600px) {
+  .passage-doc > summary { padding-left: 42px; min-height: 48px; }
+  .instance-card { padding-inline: 2px; }
+  .instance-list button { min-height: 40px; }
+  .passage-filters label { width: 100%; }
+  .instance-list .instance-list-back { margin-bottom: 8px; }
+}
 /* codebook map: the main pane while no transcript is open */
 #codebook-map { padding: 0 0.75rem 3rem; }
 #codebook-map[data-view="treemap"] { padding-bottom: 0; }
@@ -870,31 +1002,6 @@ button.map-name:hover { text-decoration: underline; text-underline-offset: 2px; 
   display: flex; align-items: flex-end; justify-content: flex-end; padding: 3px 6px;
   font-size: 11px; color: color-mix(in srgb, var(--code-color, #555) 30%, #5f6368); font-style: italic;
 }
-.instance-list-header {
-  font-size: 15px; font-weight: 600; color: #333;
-  margin-bottom: 1.25rem;
-  display: flex; align-items: center; gap: 7px;
-}
-.instance-card {
-  border: 1px solid #e0e0e0; border-radius: 6px;
-  padding: 9px 13px; margin-bottom: 8px;
-  cursor: pointer;
-}
-.instance-card:hover { border-color: #aaa; background: #fafafa; }
-.instance-card-meta {
-  font-size: 11px; color: #888; margin-bottom: 5px;
-  display: flex; gap: 8px;
-}
-.instance-card-code { color: #aaa; }
-.instance-card-text {
-  font-size: 13px; color: #444; line-height: 1.55;
-  white-space: pre-wrap; word-break: break-word;
-}
-.instance-card-text mark {
-  background: none; font-weight: 600; color: #111;
-  text-decoration: underline; text-underline-offset: 2px;
-}
-
 /* main text area */
 /* Positioned so the landing mark (place.js) can be laid over the text in the
    scroll content's own coordinates. */

@@ -1,4 +1,5 @@
 import {BASE, apiFetch, apiPost, apiRead, isTransientRequestError, requestSession, toSignIn} from './api.js';
+import {renderPassages} from './passages.js';
 import {initReading} from './reading.js';
 import {initSession} from './session.js';
 import {createOfflineCoding} from './offline-coding.js';
@@ -52,7 +53,6 @@ import {
   refreshCodebookMap,
   reloadNotes,
   renderFiles,
-  renderOverviewInstances,
   renderSidebar,
   renderText,
   scrollToOffset,
@@ -371,6 +371,11 @@ async function loadFile(name, {resume = true, updateUrl = true, afterEdit = fals
 
   loadingFile = false;
   stopSavingFigures();
+  if (state.currentOverviewCode && passagePane && updateUrl) {
+    history.replaceState({codeId: state.currentOverviewCode, view: passagePane.view,
+      scroll: document.getElementById('main').scrollTop}, '');
+  }
+  passagePane = null;
   state.currentFile = name;
   // A bookmarked chapter can open before the sidebar file list arrives.
   state.currentFileHasPdf = Boolean(codesData.pdf);
@@ -453,8 +458,14 @@ async function restoreFromUrl() {
     }
   } else {
     closeTranscript();
+    const generation = fileLoad;
+    const saved = history.state;
     setOpenStatus(noTranscriptStatus());
     await refreshProject();
+    if (generation === fileLoad && !state.currentOverviewCode && saved?.view
+        && state.overviewById.has(saved.codeId)) {
+      await showOverviewInstances(saved.codeId, saved);
+    }
   }
 }
 
@@ -477,6 +488,7 @@ function closeTranscript() {
   closeVerify({keepPlace: false, notify: false, discardDraft: true});
   placeToRestore = null;
   state.currentFile = null;
+  passagePane = null;
   state.currentOverviewCode = null;
   state.renamingCodeId = null;
   state.rawText = '';
@@ -533,10 +545,27 @@ window.addEventListener('online', () => {
   offlineCoding.sync();
 });
 
-async function onOverviewInstanceClick(instance) {
+async function onOverviewInstanceClick(instance, note) {
   state.navigating = true;
-  await loadFile(instance.file, {resume: false});
-  const element = document.querySelector(`.coded[data-ids~="${CSS.escape(String(instance.annotId))}"]`);
+  try {
+    await loadFile(instance.file, {resume: false});
+  } catch (error) {
+    state.navigating = false;
+    reportLoadError(error);
+    return;
+  }
+  if (state.currentFile !== instance.file || instance.stale) {
+    state.navigating = false;
+    return;
+  }
+  if (note) {
+    state.navigating = false;
+    const current = state.notes.find(n => n.id === note.id);
+    if (current) notes.go(current, () => history.back());
+    else showSaveStatus('This note is no longer available.', true);
+    return;
+  }
+  const element = document.querySelector(`.coded[data-ids~="${CSS.escape(String(instance.matches[0].id))}"]`);
   if (element) {
     element.scrollIntoView({behavior: 'smooth', block: 'center'});
     const previousOutline = element.style.outline;
@@ -552,19 +581,59 @@ async function onOverviewInstanceClick(instance) {
   }
 }
 
-// Fetch and render the instances pane for a code. Used both on click and to
-// refresh the pane after a tree change so its color/contents stay in sync with
-// the sidebar.
-async function renderOverviewInstancesFor(codeId) {
-  const instances = await apiFetch(`/api/instances?codeId=${encodeURIComponent(codeId)}`);
-  if (state.currentOverviewCode !== codeId) {
-    return; // selection changed while fetching
+let passagePane;
+let passageRequest = 0;
+
+async function recodePassage(file, annotation, target) {
+  const codeId = state.currentOverviewCode;
+  const local = await offlineCoding?.read(file);
+  if (local?.pending || local?.noteQueue?.length) {
+    throw new Error('Sync pending edits in this document before recoding.');
   }
-  renderOverviewInstances(codeId, instances, onOverviewInstanceClick, () => showOverviewInstances(codeId));
+  const response = await apiPost('/api/recode?name=' + encodeURIComponent(file), {annotation, target});
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || 'Could not move this coding.');
+  }
+  await loadOverview().catch(() => {});
+  if (state.currentOverviewCode === codeId) await renderOverviewInstancesFor(codeId);
+  showSaveStatus('Coding moved');
 }
 
-async function showOverviewInstances(codeId) {
+async function renderOverviewInstancesFor(codeId, saved) {
+  const request = ++passageRequest;
+  const back = () => showOverviewInstances(codeId);
+  let passages;
+  try {
+    passages = await apiRead('/api/instances?passages=1&codeId=' + encodeURIComponent(codeId));
+  } catch {
+    if (request !== passageRequest || state.currentOverviewCode !== codeId) return;
+    const message = document.createElement('div');
+    message.className = 'instance-list';
+    message.textContent = 'Could not load passages. ';
+    const retry = document.createElement('button');
+    retry.textContent = 'Try again';
+    retry.onclick = () => renderOverviewInstancesFor(codeId, saved);
+    const close = document.createElement('button');
+    close.textContent = 'Back to codebook';
+    close.onclick = back;
+    message.append(retry, close);
+    textDisplay.replaceChildren(message);
+    return;
+  }
+  if (request !== passageRequest || state.currentOverviewCode !== codeId) return;
+  const main = document.getElementById('main');
+  const scroll = saved?.scroll ?? main.scrollTop;
+  passagePane = renderPassages(textDisplay, codeId, passages, {
+    open: onOverviewInstanceClick, memo: openCodeMemo, recode: recodePassage, back
+  }, saved?.view || passagePane?.view);
+  main.scrollTop = scroll;
+}
+
+async function showOverviewInstances(codeId, saved) {
   closeSidebarDrawer();
+  passagePane = null;
+  if (history.state?.view) history.replaceState(null, '');
   if (state.currentOverviewCode === codeId) {
     state.currentOverviewCode = null;
     revealInCodebookMap(codeId);
@@ -576,7 +645,8 @@ async function showOverviewInstances(codeId) {
   state.currentOverviewCode = codeId;
   renderSidebar(sidebarHandlers);
   showOverviewLoading();
-  await renderOverviewInstancesFor(codeId);
+  toTop();
+  await renderOverviewInstancesFor(codeId, saved);
 }
 
 function openColorPickerForCode(codeId, anchorElement) {
@@ -776,6 +846,7 @@ function openCodeMemo(node) {
         syncedCodeTree = syncedCodeTree.map(update);
       }
       renderSidebar(sidebarHandlers);
+      if (!state.currentFile) passagePane?.showMemo();
       dialog.close();
       showSaveStatus('saved');
     } catch {

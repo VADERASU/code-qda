@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import shutil
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -430,7 +431,31 @@ def get_codes_overview(request: Handler, params):
     request._json({"codes": overview, "codeTree": list(nodes.values())})
 
 
-def save_codes(request: Handler, params):
+def recode_passage(request: Handler, params):
+    """Change one application under the project lock without replacing other edits."""
+    path = _md_path(request.project, params)
+    if not path:
+        request._status(404)
+        return
+    target = request.body.get("target")
+    expected = clean_annotations([request.body.get("annotation")])
+    if not expected or not isinstance(target, str):
+        request._status(400)
+        return
+    old = expected[0]
+    annotations = clean_annotations(_read_annotations(_annot_path(path)))
+    if not annotations or old not in annotations or old.get("stale") or target not in codebook_ids(request.project):
+        request._json({"error": "The coding or codebook changed. Reopen this list."}, status=409)
+        return
+    if any(a["codeId"] == target and a["start"] == old["start"] and a["end"] == old["end"]
+           for a in annotations):
+        request._json({"error": "This passage already has that code."}, status=409)
+        return
+    annotations[annotations.index(old)]["codeId"] = target
+    save_codes(request, params, data={"annotations": annotations})
+
+
+def save_codes(request: Handler, params, *, data=None):
     """Save one transcript's annotations (and fold in its code tree).
 
     `rev` is the annotation file's version when the client loaded it. A
@@ -441,7 +466,8 @@ def save_codes(request: Handler, params):
     if fp is None:
         request._status(404)
         return
-    data = request.body
+    if data is None:
+        data = request.body
     af = _annot_path(fp)
     current = file_rev(af)
     rev = data.get("rev")
@@ -552,6 +578,102 @@ def _migrate_to_shared_codes(project: Project):
     print(f"migrated {len(all_nodes)} codes to {project.codes_file.name}", flush=True)
 
 
+def _passage_contexts(content, spans):
+    """Index Markdown once. Stored annotation offsets count UTF-16 code units."""
+    extra = [m.start() for m in re.finditer(r"[\U00010000-\U0010ffff]", content)]
+    units = [offset + i for i, offset in enumerate(extra)]
+
+    def browser(index):
+        return index + bisect_left(extra, index)
+
+    breaks = list(re.finditer(r"\n(?:[ \t]*\n)+", content))
+    starts = [0, *(m.end() for m in breaks)]
+    ends = [*(m.start() for m in breaks), len(content)]
+    headings = iter(re.finditer(r"^ {0,3}(#{1,6})[ \t]+(.+)$", content, re.M))
+    heading = next(headings, None)
+    section = page = None
+    length = browser(len(content))
+    for start, end in spans:
+        if not 0 <= start < end <= length:
+            continue
+        left = start - bisect_left(units, start)
+        right = end - bisect_left(units, end)
+        first = bisect_right(starts, left) - 1
+        last = bisect_left(ends, right)
+        lo, hi = starts[first], ends[last]
+        while heading and heading.start() < lo:
+            title = heading[2].strip()
+            number = re.fullmatch(r"Page\s+(\d+)", title, re.I) if heading[1] == "##" else None
+            if number:
+                page = number[1]
+            else:
+                section = title
+            heading = next(headings, None)
+        yield (start, end), {
+            "length": length, "section": section, "page": page,
+            "context": content[lo:hi], "contextStart": start - browser(lo),
+            "contextEnd": end - browser(lo),
+            "before": content[starts[max(0, first - 1)]:lo],
+            "after": content[hi:ends[min(len(ends) - 1, last + 1)]],
+        }
+
+
+def _document_passages(path, annotations, target_ids):
+    import qda_notes
+
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        content = ""
+    notes = {}
+    for note in qda_notes.read_notes(qda_notes.notes_path(path)):
+        if note["start"] is not None and not note.get("stale"):
+            # The source view fetches the live discussion when opened.
+            first = note["entries"][0]
+            notes.setdefault((note["start"], note["end"]), []).append({
+                "id": note["id"], "resolved": bool(note.get("resolved")),
+                "by": first.get("by"), "body": first["body"], "comments": len(note["entries"]),
+            })
+
+    grouped = {}
+    stale = []
+    for ann in annotations:
+        if not clean_annotations([ann]):
+            continue
+        if ann.get("stale"):
+            if ann["codeId"] in target_ids:
+                stale.append(ann)
+            continue
+        grouped.setdefault((ann["start"], ann["end"]), []).append(ann)
+
+    # Sweep in source order. Touching ranges are not overlapping, and only
+    # identical endpoints can share a passage note.
+    spans = sorted(grouped)
+    hits = {span: [a for a in grouped[span] if a["codeId"] in target_ids] for span in spans}
+    contexts = dict(_passage_contexts(content, (s for s in spans if hits[s])))
+    active = []
+    for span in spans:
+        start, end = span
+        active = [other for other in active if other[1] > start]
+        if hits[span] and span not in contexts:
+            stale.extend(hits[span])
+            continue
+        for other in active:
+            if other in contexts:
+                contexts[other].setdefault("overlap", set()).update(a["codeId"] for a in grouped[span])
+            if span in contexts:
+                contexts[span].setdefault("overlap", set()).update(a["codeId"] for a in grouped[other])
+        active.append(span)
+
+    for span, context in contexts.items():
+        yield {**context, "start": span[0], "end": span[1], "matches": hits[span],
+               "codes": list(dict.fromkeys(a["codeId"] for a in grouped[span])),
+               "overlap": sorted(context.get("overlap", ())), "notes": notes.get(span, [])}
+    for ann in stale:
+        yield {"stale": True, "context": ann.get("text", ""), "matches": [ann],
+               "codes": [ann["codeId"]], "notes": [], "overlap": []}
+
+
 def get_instances(request: Handler, params):
     code_id = params.get("codeId", [""])[0]
     if not code_id:
@@ -563,46 +685,24 @@ def get_instances(request: Handler, params):
         return
 
     target_ids = _subtree_ids(nodes, code_id)
-    file_contents = {}
     instances = []
-    for af, ann in _annotations(request.project, target_ids):
-        file_name = af.relative_to(request.project.md_dir).as_posix().removesuffix(".annot.json") + ".md"
-        if file_name not in file_contents:
-            md_path = request.project.md_dir / file_name
-            try:
-                file_contents[file_name] = (
-                    md_path.read_text(encoding="utf-8")
-                    if md_path.exists()
-                    else ""
-                )
-            except (OSError, ValueError):
-                file_contents[file_name] = ""
-        content = file_contents[file_name]
-        start = ann.get("start", 0)
-        end = ann.get("end", start)
-        if not isinstance(start, int) or not isinstance(end, int):
+    for af in sorted(request.project.documents(".annot.json")):
+        annotations = _read_annotations(af)
+        if not any(isinstance(a, dict) and isinstance(a.get("codeId"), str)
+                   and a["codeId"] in target_ids for a in annotations):
             continue
-        # extract surrounding paragraph (double-newline boundaries)
-        para_start = content.rfind("\n\n", 0, start)
-        para_start = para_start + 2 if para_start >= 0 else 0
-        para_end = content.find("\n\n", end)
-        para_end = para_end if para_end >= 0 else len(content)
-        context = content[para_start:para_end].strip()
-        # offsets of annotation within context (after strip)
-        strip_offset = len(content[para_start:para_end]) - len(context.lstrip())
-        ctx_start = max(0, start - para_start - strip_offset)
-        ctx_end = max(ctx_start, end - para_start - strip_offset)
-        instances.append(
-            {
-                "file": file_name,
-                "codeId": ann.get("codeId"),
-                "annotId": ann.get("id"),
-                "text": ann.get("text", ""),
-                "context": context,
-                "contextStart": ctx_start,
-                "contextEnd": ctx_end,
-            }
-        )
+        path = af.with_name(af.name.removesuffix(".annot.json") + ".md")
+        name = path.relative_to(request.project.md_dir).as_posix()
+        for passage in _document_passages(path, annotations, target_ids):
+            if params.get("passages") == ["1"]:
+                instances.append({"file": name, **passage})
+                continue
+            # Existing clients expect a flat row per coding.
+            for ann in passage["matches"]:
+                instances.append({"file": name, "codeId": ann["codeId"], "annotId": ann["id"],
+                                  "text": ann.get("text", ""), "context": passage["context"],
+                                  "contextStart": passage.get("contextStart", 0),
+                                  "contextEnd": passage.get("contextEnd", len(passage["context"]))})
     request._json(instances)
 
 

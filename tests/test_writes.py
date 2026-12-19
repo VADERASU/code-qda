@@ -208,6 +208,58 @@ class Saves(unittest.TestCase):
         self.assertEqual(self.client.post("/api/prune-codes").json()["pruned"], 0)
         self.assertEqual({n["id"] for n in self.codes()}, {"code-root1", "child"})
 
+    def test_passage_context_and_relationships(self):
+        self.client.post("/api/add-code", {"id": "child", "name": "Subcode", "parentId": "code-root1"})
+        text = "## Page 12\n\n# Arrival\n\n🚌 Before.\n\n  🚉 **Hello** there.  \n\nAfter."
+        (self.md / "alpha.md").write_text(text)
+        start = len(text.split("Hello")[0].encode("utf-16-le")) // 2
+        ann = dict(id="one", codeId="code-root1", start=start, end=start + 5, text="Hello")
+        annotations = [
+            dict(ann, id="later", start=start + 8, end=start + 13, text="there"),
+            ann, dict(ann, id="two", codeId="child"),
+            dict(ann, id="same", codeId="exact"),
+            dict(ann, id="over", codeId="partial", start=start + 2, text="llo"),
+            dict(ann, id="near", codeId="adjacent", end=start, start=start - 2, text="**"),
+            dict(ann, id="old", stale=True, text="Original"),
+            dict(ann, id="bad", start=5000, end=5100, text="Missing"),
+        ]
+        (self.md / "alpha.annot.json").write_text(json.dumps(annotations))
+        note = dict(ann, codeIds=[], entries=[dict(id="e1", body="Review", ts="2026-01-01")])
+        (self.md / "alpha.notes.json").write_text(json.dumps([
+            note, dict(note, id="old", stale=True), dict(note, id="nearby", start=start + 1)
+        ]))
+        items = self.client.get("/api/instances?codeId=code-root1&passages=1").json()
+        self.assertEqual(len(items), 4)
+        first = items[0]
+        self.assertEqual((first["section"], first["page"]), ("Arrival", "12"))
+        self.assertEqual(first["length"], len(text) + 2)
+        self.assertEqual(first["context"], "  🚉 **Hello** there.  ")
+        self.assertEqual((first["contextStart"], first["contextEnd"]), (7, 12))
+        self.assertEqual(first["before"], "🚌 Before.\n\n")
+        self.assertEqual(first["after"], "\n\nAfter.")
+        self.assertEqual(first["codes"], ["code-root1", "child", "exact"])
+        self.assertEqual(first["overlap"], ["partial"])
+        self.assertEqual([a["id"] for a in first["matches"]], ["one", "two"])
+        self.assertEqual([n["id"] for n in first["notes"]], ["one"])
+        self.assertEqual(items[1]["matches"][0]["id"], "later")
+        self.assertTrue(all(p["stale"] and not p["notes"] for p in items[2:]))
+
+    def test_recode_only_the_expected_application(self):
+        self.client.post("/api/add-code", {"id": "next", "name": "Next"})
+        original = self.load()["annotations"][0]
+        another = dict(original, id="later", start=1, end=2, text="x")
+        path = self.md / "alpha.annot.json"
+        path.write_text(json.dumps([dict(original, by="sam", ts="2026-01-01"), another]))
+        url = "/api/recode?name=alpha.md"
+        request = dict(annotation=original, target="next")
+        for change in [dict(target="missing"), dict(target="code-root1"),
+                       dict(annotation=dict(original, start=0))]:
+            self.assertEqual(self.client.post(url, {**request, **change}).status, 409)
+        self.assertEqual(self.client.post(url, request).status, 200)
+        self.assertEqual(self.client.post(url, request).status, 409)
+        self.assertEqual(self.load()["annotations"], [
+            dict(original, by="sam", ts="2026-01-01", codeId="next"), another])
+
     def test_delete_and_prune_still_work(self):
         self.client.post("/api/add-code", {"id": "unused-1", "name": "Unused", "parentId": None})
         resp = self.client.post("/api/delete-code?id=code-root1")

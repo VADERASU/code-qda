@@ -366,7 +366,7 @@ export function createTranscriptText(container) {
   const figures = new Map();
   let template;
 
-  function render(source, groups, makeMark, name, hasPdf = false) {
+  function render(source, groups, makeMark, name, hasPdf = false, initialPage = 1) {
     if (source !== cachedSource || name !== cachedName || hasPdf !== cachedPdf) {
       template = markdownTemplate(source);
       if (hasPdf) prepareCaptions(template.content, name);
@@ -397,7 +397,7 @@ export function createTranscriptText(container) {
     byNode = new WeakMap();
     let groupIndex = 0;
 
-    let page = 1;
+    let page = initialPage;
     for (const marker of content.querySelectorAll('h2, [data-source-start]')) {
       if (marker.tagName === 'H2') {
         const heading = pageHeading.exec(marker.textContent.trim());

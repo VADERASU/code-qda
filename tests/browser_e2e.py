@@ -1592,6 +1592,129 @@ class E2E(unittest.TestCase):
         self.assertGreater(b.js("document.getElementById('main').scrollTop"), 0)
         self.assertLess(abs(offset), 120, "the farthest coding sits at the top of the pane")
 
+    def test_single_passage(self):
+        project = support.fixture_project(support.temp_dir(self), stems=())
+        md = project.md_dir
+        directory = md / "Essentials of Immigration Law"
+        directory.mkdir()
+        (md / "codes.json").write_text(json.dumps([
+            dict(id="root", name="Restrictionism", color="#fdbf6f"),
+        ]))
+        text = ("## Page 18\n\nThe previous section covered **admission procedures**.\n\n"
+                "### Restrictionism—Turn of the Century\n\n"
+                "The debate over immigration turned to *who could enter* and under what conditions.")
+        (directory / "Ch1_Admin.md").write_text(text)
+        start = text.index("Restrictionism")
+        (directory / "Ch1_Admin.annot.json").write_text(json.dumps([
+            dict(id="selected", codeId="root", text="Restrictionism", start=start, end=start + 14)
+        ]))
+        b = self.browser
+        server = support.local_server(self, project)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        b.go(f"http://localhost:{server.port}/")
+        b.js("""window.find = s => document.querySelector(s);
+            find('.code-group[data-code-id="root"] > .code-label').click()""")
+        b.wait_for("find('.passage-stats')?.innerText === '1 passage · 1 document'")
+        self.assertEqual(b.js("find('.instance-card h3 mark').innerText"), "Restrictionism")
+        self.assertEqual(b.js("find('.passage-folder').innerText"), directory.name)
+        self.assertEqual(b.js("find('.instance-card em').innerText"), "who could enter")
+        self.assertIsNone(b.js("find('.passage-pin, .passage-filters, .passage-distribution')"))
+        b.js("find('.passage-context').click()")
+        self.assertIsNone(b.js("find('.instance-card em')"))
+        self.assertEqual(b.js("find('.instance-card h3 mark').innerText"), "Restrictionism")
+        b.js("find('.passage-memo button').click(); find('#memo-field').value = 'New memo'; find('#memo-save').click()")
+        b.wait_for("find('.passage-memo details')?.innerText.includes('New memo')")
+        b.js("find('.instance-card h3 mark').click()")
+        b.wait_for("location.search.includes('Ch1_Admin') && find('.coded') !== null")
+
+    def test_passage_review(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self), stems=("Ch1_Admin", "Ch2_History"))
+        md = project.md_dir
+        (md / "codes.json").write_text(json.dumps([
+            dict(id="root", name="Restrictionism", color="#fdbf6f",
+                 memo="Arguments for limiting immigration, including quotas and exclusions."),
+            dict(id="child", name="Quotas", parentId="root"),
+            dict(id="other", name="Labor", color="#1f78b4"),
+            dict(id="more", name="Policy", color="#33a02c"),
+        ]))
+        text = ("## Page 5\n\n# Turn of the Century\n\nThe debate shifted toward national policy.\n\n"
+                "Support for **restrictionism** grew among *labor* groups.\n\n"
+                "Later, the legislature introduced quotas.\n\nA new debate began.")
+        def ann(key, code, quote):
+            start = text.index(quote)
+            return dict(id=key, codeId=code, text=quote, start=start, end=start + len(quote))
+        hit = ann("a", "root", "restrictionism")
+        for stem in ("Ch1_Admin", "Ch2_History"):
+            (md / f"{stem}.md").write_text(text)
+            items = [ann("b", "child", "quotas")]
+            if stem == "Ch1_Admin":
+                items.extend([hit, ann("c", "child", "restrictionism"), ann("d", "other", "restrictionism")])
+            else:
+                items.append(ann("overlap", "other", "introduced quotas"))
+            (md / f"{stem}.annot.json").write_text(json.dumps(items))
+        (md / "Ch1_Admin.notes.json").write_text(json.dumps([
+            dict(hit, id="thread", codeIds=["root"], entries=[
+                dict(id="first", by="Alice", ts="2026-08-01", body="Check this against the definition.")])
+        ]))
+        server = support.local_server(self, project)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        b.go(f"http://localhost:{server.port}/")
+        b.js("""window.find = s => document.querySelector(s);
+            window.clickText = (s, label) => [...document.querySelectorAll(s)].find(x => x.textContent === label).click();
+            find('.code-group[data-code-id="root"] > .code-label').click()""")
+        b.wait_for("document.querySelectorAll('.instance-card').length === 3")
+        self.assertEqual(b.js("find('.passage-stats').innerText"), "3 passages · 2 documents · 4 codings · 1 note")
+        self.assertEqual(b.js("find('.instance-card strong mark').innerText"), "restrictionism")
+        self.assertEqual(b.js("find('.instance-card em').innerText"), "labor")
+        self.assertEqual(b.js("document.querySelectorAll('.passage-track i').length"), 3)
+        self.assertEqual(b.js("document.querySelectorAll('.passage-doc').length"), 2)
+        self.assertTrue(b.js("find('#main').scrollWidth <= find('#main').clientWidth"))
+        b.js("find('.passage-doc summary').click()")
+        self.assertFalse(b.js("find('.passage-doc').open"))
+        b.js("find('.passage-row').click()")
+        self.assertTrue(b.js("find('.passage-doc').open"))
+        b.js("find('#main').scrollTop = 0")
+        b.js("find('.passage-memo button').click(); find('#memo-field').value = 'Revised'; find('#memo-save').click()")
+        b.wait_for("find('.passage-memo details').innerText.includes('Revised')")
+        b.js("find('.passage-filters input').click()")
+        self.assertEqual(b.js("document.querySelectorAll('.instance-card').length"), 1)
+        b.js("find('.passage-filters input').click(); clickText('.passage-tags button', 'Labor')")
+        self.assertEqual(b.js("document.querySelectorAll('.instance-card').length"), 1)
+        b.js("clickText('.passage-filters button', 'All 3'); clickText('.passage-tags button', 'Overlaps · Labor')")
+        self.assertEqual(b.js("document.querySelectorAll('.instance-card').length"), 1)
+        self.assertIn("Ch2_History", b.js("find('.passage-doc summary').innerText"))
+        b.js("clickText('.passage-filters button', 'All 3'); find('.passage-context').click()")
+        self.assertIn("debate shifted", b.js("find('.instance-card-text').innerText"))
+        self.assertEqual(b.js("find('.instance-card strong mark').innerText"), "restrictionism")
+        b.js("find('.passage-notes summary').click()")
+        self.assertIn("Alice", b.js("find('.passage-notes').innerText"))
+        b.js("find('#main').scrollTop = 180; find('.passage-notes button').click()")
+        b.wait_for("find('.note-back') !== null")
+        b.js("find('.note-back').click()")
+        b.wait_for("find('.passage-notes')?.open")
+        self.assertAlmostEqual(b.js("find('#main').scrollTop"), 180, delta=2)
+        b.js("find('.passage-pin').click(); find('.passage-doc:last-child .passage-pin').click(); "
+             "clickText('.passage-tray button','Compare')")
+        self.assertEqual(b.js("document.querySelectorAll('.passage-compare article').length"), 2)
+        b.call("Emulation.setDeviceMetricsOverride", width=1200, height=850, deviceScaleFactor=1, mobile=False)
+        self.assertTrue(b.js("find('.passage-compare section:last-child').offsetLeft > find('.passage-compare section').offsetLeft"))
+        b.js("find('.instance-card strong mark').click()")
+        b.wait_for("location.search.includes('Ch1_Admin') && find('.coded') !== null")
+        b.js("history.back()")
+        b.wait_for("document.querySelectorAll('.passage-compare article').length === 2")
+        self.assertIn("debate shifted", b.js("find('.instance-card-text').innerText"))
+        b.js("""clickText('.passage-tray button', 'Clear'); clickText('.passage-actions button', 'Recode');
+            const target = find('.passage-recode select:last-of-type');
+            target.value = 'more'; target.dispatchEvent(new Event('change'));
+            find('.passage-recode button').click()""")
+        b.wait_for("find('.passage-stats')?.innerText.includes('3 passages · 2 documents · 1 note')")
+        self.assertEqual(json.loads((md / "Ch1_Admin.notes.json").read_text())[0]["codeIds"], ["more"])
+        b.js("find('.passage-filters input').click()")
+        self.assertIsNone(b.js("find('.instance-card')"))
+
     def test_codebook_map(self):
         """With no transcript open, the sidebar opens folded and the main pane
         draws the codebook, as a treemap or a grid, which can be reshaped there
@@ -2857,6 +2980,19 @@ class E2E(unittest.TestCase):
             with (static / "app.js").open("a", encoding="utf-8") as app:
                 app.write(f"\nwindow.qdaBuild = {json.dumps(build)};\n")
 
+        def check_passage_source():
+            # Only a cached transcript gets the offline badge. Also check
+            # that the deployed shell can load the passage view and return.
+            b.wait_for("document.querySelector('.code-label') !== null")
+            b.js("document.querySelector('.code-label').click()")
+            b.wait_for("document.querySelector('.passage-open') !== null")
+            b.js("document.querySelector('.passage-open').click()")
+            b.wait_for("document.getElementById('offline-status')?.textContent === 'Available offline'")
+            b.js("history.back()")
+            b.wait_for("document.querySelector('.passage-open') !== null")
+            b.js("document.querySelector('.instance-list-back').click()")
+            b.wait_for("document.querySelectorAll('.map-item').length > 0")
+
         env = support.hosted_setup(self)
         port = env["server"].port
         origin = f"http://localhost:{port}"
@@ -2868,7 +3004,7 @@ class E2E(unittest.TestCase):
             f.password.value = {json.dumps(env['passwords']['carol@example.edu'])};
             f.requestSubmit(); }})()""")
         b.wait_for("location.pathname === '/p/alpha/' && navigator.serviceWorker.controller !== null")
-        b.wait_for("document.getElementById('offline-status')?.textContent === 'Available offline'")
+        check_passage_source()
 
         # One reload is enough: the stale page it loads from the cache makes
         # way for the new version by itself.
@@ -2879,7 +3015,7 @@ class E2E(unittest.TestCase):
 
         # A page someone has started using is left alone; their next visit
         # gets the new version.
-        b.wait_for("document.getElementById('offline-status')?.textContent === 'Available offline'")
+        check_passage_source()
         b.js("""window.stillHere = true;
             navigator.serviceWorker.addEventListener('controllerchange', () => { window.replaced = true; });
             document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Shift'}));""")

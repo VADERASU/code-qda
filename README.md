@@ -228,8 +228,22 @@ batch. Other file types work without the PDF tools.
   offline and includes changes waiting to sync. Select a result to read the
   thread, then **Back to results** to continue with the same filters.
 - **The overview** shows code counts across the project. Open the project URL
-  without `?file=...` to see it. Click a code to browse its instances in
-  context, then click a card to jump to that passage. **← Codebook** returns.
+  without `?file=...` to see it. Click a code to read its memo and passages.
+  Passages appear in source order under collapsible document headings. Codes
+  on exactly the same words share a passage. The count of codings includes
+  each application of the selected code and its subcodes.
+  - The strips show where passages fall from the start to the end of each
+    document. Select a row to jump to that document. **Include subcodes**
+    switches between the whole branch and the selected code alone.
+  - Choose **With notes** or **Co-coded** to narrow the list. Select a code
+    label to find passages with that code on the same words. **Overlaps**
+    labels find passages that share only part of a selection.
+  - **More context** adds the preceding and following paragraphs. A single
+    passage opens with that context already visible. Select the excerpt or
+    **Open source** to read the document. Browser Back restores the list.
+  - Expand a note to preview the discussion. **Pin** passages and choose
+    **Compare** to read them together. **Recode** moves a coding to another
+    existing code. **← Codebook** returns to the map.
 - **The codebook map** fills the main pane in the overview, in one of two
   views (the choice is remembered in this browser):
   - **Treemap** draws every code as a tile nested in its parent's. Set **Tile

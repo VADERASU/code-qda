@@ -132,6 +132,7 @@ PROJECT_ROUTES = {
     ("GET", "/api/audio"): (qda_media.get_audio, False),
     ("HEAD", "/api/audio"): (qda_media.get_audio, False),
     ("POST", "/api/codes"): (qda_coding.save_codes, True),
+    ("POST", "/api/recode"): (qda_coding.recode_passage, True),
     ("POST", "/api/prune-codes"): (qda_coding.prune_codes, True),
     ("POST", "/api/delete-code"): (qda_coding.delete_code_node, True),
     ("POST", "/api/merge-code"): (qda_coding.merge_code, True),
