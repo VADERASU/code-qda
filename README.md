@@ -183,7 +183,9 @@ batch. Other file types work without the PDF tools.
   including unused codes. Both searches ignore separator differences. For
   example, `sim to real` and `sim real` both find `sim-to-real`. Code-name matches
   rank above ancestor matches in suggestions. If there are no literal matches,
-  suggestions can match small spelling mistakes. Press **Esc** to clear the search.
+  suggestions can match small spelling mistakes. If the full phrase still
+  finds nothing, search looks for complete code names within it. For example,
+  `immigrant visas` can suggest `Visa`. Press **Esc** to clear the search.
 - **Hover coded text** for a compact preview of its codes. **Click a code** in
   the preview to pin the card, reveal that coding's operations, and show its
   annotation instance in the codebook in the same click. Click another code

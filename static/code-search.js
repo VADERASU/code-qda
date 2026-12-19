@@ -24,8 +24,23 @@ function searchable(text) {
   return {value, words, positions};
 }
 
-// One insertion, deletion, substitution, or adjacent transposition. Short
-// words and identifiers such as UR5 require literal/prefix matching.
+// Prefix matching already finds "visas" for "visa". Allow the reverse
+// without relaxing the typo threshold for short words or identifiers.
+function simplePlural(word, base) {
+  return word === base + 's' && /^\p{L}{3,}$/u.test(base);
+}
+
+// A selected phrase can contain a shorter code name. Require the entire
+// name on word boundaries so "visa" matches "immigrant visas" but not "visages".
+function containsName(query, name) {
+  if (name.value.length < 3 || name.words.length >= query.words.length) return false;
+  return query.words.some((_, i) => name.words.every(({text}, j) => {
+    const word = query.words[i + j]?.text;
+    return word === text || simplePlural(word, text);
+  }));
+}
+
+// One insertion, deletion, substitution, or adjacent transposition.
 function oneTypo(a, b) {
   if (a.length < 5 || b.length < 5 || !/^\p{L}+$/u.test(a + b)
       || Math.abs(a.length - b.length) > 1) return false;
@@ -65,7 +80,8 @@ function fieldMatch(field, query, allowTypo) {
     const words = [...query.words].sort((a, b) => b.text.length - a.text.length);
     for (const word of words) {
       const candidates = field.words.map((candidate, i) => ({candidate, i,
-        cost: candidate.text === word.text ? 0 : candidate.text.startsWith(word.text) ? 1
+        cost: candidate.text === word.text ? 0
+          : candidate.text.startsWith(word.text) || simplePlural(word.text, candidate.text) ? 1
           : allowTypo && oneTypo(word.text, candidate.text) ? 2 : Infinity
       })).filter(entry => !used.has(entry.i) && entry.cost < Infinity)
         .sort((a, b) => a.cost - b.cost || a.i - b.i);
@@ -73,8 +89,8 @@ function fieldMatch(field, query, allowTypo) {
       if (!match) return null;
       used.add(match.i);
       typo ||= match.cost === 2;
-      ranges.push([match.candidate.start, match.cost === 2 ? match.candidate.end
-        : match.candidate.start + word.text.length]);
+      const {start, end} = match.candidate;
+      ranges.push([start, match.cost === 2 ? end : Math.min(end, start + word.text.length)]);
     }
     strength = typo ? 10 : 70;
   }
@@ -129,6 +145,15 @@ export function searchCodes(tree, rawQuery) {
   // Spelling suggestions are a fallback, not noise alongside literal matches.
   let matches = entries.map(entry => match(entry, false)).filter(Boolean);
   if (!matches.length) matches = entries.map(entry => match(entry, true)).filter(Boolean);
+  // Keep full-query matches first and never discard parts of an explicit path.
+  if (!matches.length && query.words.length > 1 && !rawQuery.includes('/')) {
+    for (const {node, path, label, name, exactName, exactPath} of entries) {
+      if (!containsName(query, name)) continue;
+      const {start, end} = path.at(-1);
+      matches.push({node, path, label, exactName, exactPath, score: name.words.length,
+        ranges: [[start, end]]});
+    }
+  }
   return matches.sort((a, b) => b.score - a.score
     || Number(b.exactPath) - Number(a.exactPath)
     || Number(b.exactName) - Number(a.exactName) || a.label.localeCompare(b.label));

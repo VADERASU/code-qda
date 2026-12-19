@@ -1282,7 +1282,8 @@ class E2E(unittest.TestCase):
             {"id": "code-root1", "name": "Tools", "parentId": None, "order": 0, "color": "#1a73e8"},
             {"id": "code-sim", "name": "Simulator", "parentId": "code-root1", "order": 0},
             {"id": "code-phys", "name": "Physics", "parentId": "code-sim", "order": 0},
-            {"id": "code-root2", "name": "Feelings", "parentId": None, "order": 1, "color": "#d93025"},
+            {"id": "code-root2", "name": "Travel", "parentId": None, "order": 1, "color": "#d93025"},
+            {"id": "code-visa", "name": "Visa", "parentId": "code-root2", "order": 0},
         ]), encoding="utf-8")
         server = support.local_server(self, project)
         b.go(f"http://localhost:{server.port}/")
@@ -1322,6 +1323,18 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js(f"{trail}.hidden"))
         self.assertEqual(sorted(listed()), [["code-root1", ""], ["code-root2", ""]])
 
+        # A short selection can contain a code in the plural. Offer the existing
+        # code without committing either it or the new name on Enter.
+        for phrase in ("immigrant visas", "immigrant visa", "visas"):
+            type_code(phrase)
+            self.assertEqual(listed(), [["code-visa", ""], ["create", ""]])
+            self.assertEqual(b.js("document.querySelector('.suggestion-name mark').textContent"), "Visa")
+            self.assertTrue(b.js("document.getElementById('code-save').disabled"))
+        for phrase in ("immigrant visages", "Tools / Visa"):
+            type_code(phrase)
+            self.assertEqual(listed(), [["create", ""]])
+        type_code("")
+
         # › opens a code: the code itself, then the codes inside it.
         self.press(open_button.format("code-root1"))
         self.assertFalse(b.js("document.getElementById('popover').hidden"))
@@ -1356,7 +1369,7 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("document.getElementById('code-input').value"), "")
         self.send_key("Backspace", "Backspace", 8)
         self.assertEqual(b.js(f"{trail}.querySelector('[aria-current]').textContent"), "Tools")
-        type_code("Feel")
+        type_code("Trav")
         self.assertEqual(listed(), [["create", ""]])
         type_code("Physics")
         self.assertEqual(listed(), [["code-phys", ""]])
