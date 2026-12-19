@@ -56,7 +56,7 @@
       </div>
       <div style="display:flex;gap:4px">
         <button id="add-code-btn" title="Add an empty code">+</button>
-        <button id="prune-btn" title="Remove unused codes with no notes or memos">Prune</button>
+        <button id="prune-btn" title="Remove unused codes with no notes">Prune</button>
       </div>
     </div>
     <div id="code-list"></div>
@@ -70,6 +70,23 @@
     <button id="retry-coding" type="button" hidden>Retry sync</button>
     <button id="download-coding-draft" type="button" hidden>Download draft</button>
   </div>
+  <dialog id="code-actions" aria-labelledby="code-actions-title">
+    <h2 id="code-actions-title" tabindex="-1" autofocus></h2>
+    <div class="code-actions-list"></div>
+    <form method="dialog"><button>Cancel</button></form>
+  </dialog>
+  <dialog id="memo-dialog" aria-labelledby="memo-title">
+    <h2 id="memo-title"></h2>
+    <label for="memo-field">Code note · shared with this project</label>
+    <textarea id="memo-field" rows="8" maxlength="20000" autofocus
+      placeholder="Describe when to use this code or record a decision…"></textarea>
+    <p id="memo-status" role="status"></p>
+    <footer>
+      <button type="button" id="memo-clear">Clear</button>
+      <button type="button" id="memo-cancel">Cancel</button>
+      <button type="button" id="memo-save">Save note</button>
+    </footer>
+  </dialog>
 </div>
 
 <div id="resize-handle"></div>
@@ -176,19 +193,6 @@
   <span id="selection-bar-text"></span>
   <button id="selection-code-btn" type="button">Code selection</button>
 </div>
-
-<dialog id="memo-dialog" aria-labelledby="memo-title">
-  <h2 id="memo-title"></h2>
-  <label for="memo-field">Code memo · shared with everyone in this project</label>
-  <textarea id="memo-field" rows="8" maxlength="20000" autofocus
-    placeholder="Describe when to use this code or record a decision…"></textarea>
-  <p id="memo-status" role="status"></p>
-  <footer>
-    <button type="button" id="memo-clear">Clear</button>
-    <button type="button" id="memo-cancel">Cancel</button>
-    <button type="button" id="memo-save">Save memo</button>
-  </footer>
-</dialog>
 
 <dialog id="merge-dialog" aria-labelledby="merge-title">
   <h2 id="merge-title" tabindex="-1" autofocus></h2>

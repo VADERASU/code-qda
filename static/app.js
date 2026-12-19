@@ -738,7 +738,7 @@ function openCodeMemo(node) {
     const tree = file ? state.codeTree : state.overviewCodeTree;
     const current = tree.find(entry => entry.id === node.id);
     if (file !== state.currentFile || !current || current.memo !== node.memo) {
-      status.textContent = 'The code changed. Copy your text and reopen the memo.';
+      status.textContent = 'The code changed. Copy your text and reopen the code note.';
       return;
     }
     const updated = {...current, memo};
@@ -754,7 +754,7 @@ function openCodeMemo(node) {
       const response = await apiPost('/api/save-codes', {codeTree: [updated], codeTreeBase: [current]});
       const data = await response.json();
       if (!response.ok || !data.ok) {
-        status.textContent = data.error || 'Could not save this memo.';
+        status.textContent = data.error || 'Could not save this code note.';
         return;
       }
       state.overviewCodeTree = sanitizeCodeTree(data.codeTree);
@@ -768,7 +768,7 @@ function openCodeMemo(node) {
       dialog.close();
       showSaveStatus('saved');
     } catch {
-      status.textContent = 'Could not save this memo. Check your connection and try again.';
+      status.textContent = 'Could not save this code note. Check your connection and try again.';
     } finally {
       field.disabled = clear.disabled = save.disabled = cancel.disabled = false;
     }

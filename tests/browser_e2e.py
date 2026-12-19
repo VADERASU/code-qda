@@ -2146,6 +2146,37 @@ class E2E(unittest.TestCase):
         self.assertEqual(names()["code-root1"], "Tools v3")
         self.assertEqual(json.loads((env["alpha"].md_dir / "one.annot.json").read_text()), [])
 
+    def test_code_note_on_phone(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        server = support.local_server(self, project)
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("!!document.querySelector('.code-more')")
+        self.tap("#sidebar-toggle")
+        b.wait_for("document.getElementById('sidebar').getBoundingClientRect().left === 0")
+        self.assertEqual(b.js("document.querySelector('.code-memo').getClientRects().length"), 0)
+        self.assertNotIn("memo", b.js("document.querySelector('.code-label').innerText.toLowerCase()"))
+        self.tap(".code-more")
+        b.wait_for("document.getElementById('code-actions').open")
+        self.assertEqual(b.js("document.querySelector('.code-actions-list button').textContent"), "Add code note")
+        self.tap(".code-actions-list button")
+        b.wait_for("document.activeElement.id === 'memo-field'")
+        b.call("Input.insertText", text="Example definition")
+        self.tap("#memo-save")
+        b.wait_for("!!document.querySelector('.code-memo.has-memo svg')")
+        self.tap(".code-memo.has-memo")
+        self.assertEqual(b.js("document.getElementById('memo-field').value"), "Example definition")
+        self.tap("#memo-cancel")
+        self.tap(".code-more")
+        self.assertEqual(b.js("document.querySelector('.code-actions-list button').textContent"), "Edit code note")
+        self.tap("#code-actions form button")
+        b.wait_for("!document.getElementById('code-actions').open")
+        self.assertTrue(b.js("document.body.classList.contains('sidebar-open')"))
+
     def test_code_memo_in_overview_and_document(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))

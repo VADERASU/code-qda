@@ -28,7 +28,9 @@ toggle.addEventListener('click', () => {
 });
 backdrop.addEventListener('click', closeSidebarDrawer);
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && isOpen() && !event.defaultPrevented) closeSidebarDrawer();
+  if (event.key === 'Escape' && isOpen() && !event.defaultPrevented && !document.querySelector('dialog[open]')) {
+    closeSidebarDrawer();
+  }
 });
 // Widening the window puts the sidebar back beside the transcript.
 NARROW.addEventListener('change', () => setOpen(false));

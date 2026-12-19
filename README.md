@@ -160,19 +160,22 @@ batch. Other file types work without the PDF tools.
   Click the same button to expand them again. The sidebar first opens with
   every branch closed, showing only the top-level codes; later saves and
   reloads of the codebook keep whatever you have opened.
-- **Edit codes** from either the overview or a transcript: hover a code and
-  click **edit** to rename it, or click a root's color block to recolor it.
-  **×** deletes a branch only if no code in it has a memo, coding or note.
-- **Write a code memo** with **memo** beside a code in the sidebar. Use it for
-  a definition, examples or a decision about when to apply the code. Everyone
-  in the project can read and edit this shared text. **Clear** followed by
-  **Save memo** removes it. Codes with a memo keep the button visible.
-- **Merge a code** into another: hover it and click **merge**, then choose the
-  code that takes over. Its codings in every transcript move to that code
+- **Edit codes** from either the overview or a transcript. On touchscreens,
+  tap **⋯** for code actions. On desktop, hover over a code to see them.
+  Choose **Rename code** or **edit** to rename it. Click a root's color block
+  to recolor it. You can delete a branch only if no code in it has a coding,
+  a code note or a reference from a passage note.
+- **Write a code note** for a definition, examples or a decision about when
+  to apply a code. On a phone, tap **⋯** beside the code and choose **Add
+  code note**. On a computer, hover over the code and click the note icon.
+  A blue note icon marks codes with notes. Select it to read or edit the
+  shared text. **Clear** followed by **Save note** removes it.
+- **Merge a code** using **merge** or **⋯ → Merge into another code**,
+  then choose the code that takes over. Its codings in every transcript move to that code
   (a coding that would repeat one already on the same passage is dropped), its
   sub-codes move under it, and the merged code leaves the codebook. Notes
-  about the merged code follow it. The receiving code keeps both memos,
-  with the incoming memo under the old code name if they differ. The dialog
+  about the merged code follow it. The receiving code keeps both code notes,
+  with the incoming note under the old code name if they differ. The dialog
   says how many codings will move before anything changes. Each merge first
   copies the files it rewrites to `md/.backups/`, and is logged in
   `md/code-merges.json`.
@@ -248,14 +251,14 @@ batch. Other file types work without the PDF tools.
   nesting level. The **+** in the Codes heading adds a top-level code.
   Child codes inherit their parent's color. Codes appear even before they
   have annotations. **Prune** in the overview keeps codes with a coding, a
-  memo or a note anywhere in the project, along with their parent codes.
+  code note or a passage note anywhere in the project, along with their parents.
   Resolved notes and notes on changed text still count.
 
 Coding changes save automatically. The status below **Search codes** shows
 whether the save succeeded.
 
 In hosted mode, opening a transcript while connected automatically saves its
-text, codes, memos, annotations and notes in this browser. Figures follow in
+text, codebook, annotations and notes in this browser. Figures follow in
 the background. **Saving figures 3/11** counts them, and a cold server takes a few
 seconds per figure. **Available offline** means you can reopen the transcript
 on the same device and keep coding, figures included. On a phone the label
@@ -418,7 +421,7 @@ study. [Creating and registering projects](docs/hosting.md#creating-and-register
 
 ```
 md/
-  codes.json                  ← shared codebook and code memos
+  codes.json                  ← shared codebook and code notes
   code-merges.json            ← log of codes merged into others, if any
   .backups/                   ← copies taken before each merge
   interview-01.md

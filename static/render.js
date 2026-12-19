@@ -319,87 +319,93 @@ function makeSwatch(node, handlers) {
   return swatch;
 }
 
-function makeRenameButton(node, handlers) {
-  const button = document.createElement('button');
-  button.className = 'code-action';
-  button.type = 'button';
-  button.textContent = 'edit';
-  button.title = 'Rename code';
-  button.setAttribute('aria-label', `Rename ${node.name}`);
-  button.addEventListener('click', event => {
-    event.stopPropagation();
-    handlers.onStartRenameCode(node.id);
-  });
-  return button;
-}
-
-function makeMemoButton(node, handlers) {
-  const button = document.createElement('button');
-  button.className = 'code-action code-memo';
-  button.classList.toggle('has-memo', Boolean(node.memo));
-  button.type = 'button';
-  button.textContent = 'memo';
-  button.title = node.memo || 'Add a code memo';
-  button.setAttribute('aria-label', `${node.memo ? 'Edit' : 'Add'} memo for ${node.name}`);
-  button.setAttribute('aria-haspopup', 'dialog');
-  button.addEventListener('click', event => {
-    event.stopPropagation();
-    handlers.onCodeMemo(node);
-  });
-  return button;
-}
-
-function makeMergeButton(node, handlers) {
-  const button = document.createElement('button');
-  button.className = 'code-action code-merge';
-  button.type = 'button';
-  button.textContent = 'merge';
-  button.title = 'Merge into another code';
-  button.setAttribute('aria-label', `Merge ${node.name} into another code`);
-  button.addEventListener('click', event => {
-    event.stopPropagation();
-    handlers.onMergeCode(node.id);
-  });
-  return button;
-}
-
-function makeAddChildButton(node, handlers) {
-  const button = document.createElement('button');
-  button.className = 'code-action code-add-child';
-  button.type = 'button';
-  button.textContent = '+';
-  button.title = 'Add child code';
-  button.setAttribute('aria-label', `Add child code under ${node.name}`);
-  button.addEventListener('click', event => {
-    event.stopPropagation();
-    handlers.onAddChildCode(node.id);
-  });
-  return button;
-}
-
-function makeDeleteCodeButton(node, handlers, localCount = 0) {
+function canDeleteCode(node, localCount) {
   // Counts from another transcript must also protect a code and its subtree.
   // While aggregate counts are loading, offer no deletion shortcut.
-  if (!state.overviewLoaded || localCount > 0) return null;
+  if (!state.overviewLoaded || localCount > 0) return false;
   const tree = state.currentFile === null ? state.overviewCodeTree : state.codeTree;
   const pending = [node.id];
   while (pending.length > 0) {
     const id = pending.pop();
     if ((state.overviewCountsById.get(id) || 0) > 0 || tree.find(entry => entry.id === id)?.memo
-        || state.notes.some(note => note.codeIds.includes(id))) return null;
+        || state.notes.some(note => note.codeIds.includes(id))) return false;
     tree.filter(entry => entry.parentId === id).forEach(child => pending.push(child.id));
   }
-  const button = document.createElement('button');
-  button.className = 'code-delete';
-  button.type = 'button';
-  button.textContent = '×';
-  button.title = 'Delete code (only if unused in all files)';
-  button.setAttribute('aria-label', `Delete unused code ${node.name}`);
-  button.addEventListener('click', event => {
+  return true;
+}
+
+// Both code trees use the same actions. On touch screens, keep only the
+// saved-note shortcut in the row and give each action a full-width button.
+function showCodeActions(node, actions) {
+  const dialog = document.getElementById('code-actions');
+  document.getElementById('code-actions-title').textContent = node.name;
+  const list = dialog.querySelector('.code-actions-list');
+  list.replaceChildren();
+  for (const action of actions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = action.title;
+    if (action.remove) button.className = 'remove-code';
+    button.onclick = () => {
+      dialog.close();
+      action.run();
+    };
+    list.append(button);
+  }
+  dialog.showModal();
+}
+
+function appendCodeActions(label, node, handlers, localCount = 0) {
+  const actions = [
+    {icon: true, title: node.memo ? 'Edit code note' : 'Add code note',
+      name: `${node.memo ? 'Edit' : 'Add'} note for ${node.name}`, run: () => handlers.onCodeMemo(node)},
+    {text: 'edit', title: 'Rename code', name: `Rename ${node.name}`,
+      run: () => handlers.onStartRenameCode(node.id)},
+    {text: 'merge', title: 'Merge into another code', name: `Merge ${node.name} into another code`,
+      className: 'code-action code-merge', run: () => handlers.onMergeCode(node.id)},
+    {text: '+', title: 'Add child code', name: `Add child code under ${node.name}`,
+      className: 'code-action code-add-child', run: () => handlers.onAddChildCode(node.id)}
+  ];
+  if (canDeleteCode(node, localCount)) {
+    actions.push({text: '×', title: 'Delete unused code', name: `Delete unused code ${node.name}`,
+      className: 'code-delete', remove: true, run: () => handlers.onDeleteCodeNode(node.id)});
+  }
+  for (const action of actions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = action.className || 'code-action';
+    button.title = action.title;
+    button.setAttribute('aria-label', action.name);
+    if (action.icon) {
+      button.classList.add('code-memo');
+      button.classList.toggle('has-memo', Boolean(node.memo));
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.title = node.memo || action.title;
+      button.innerHTML = `<svg width="15" height="15" viewBox="0 0 20 20" fill="none"
+          stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+        <path d="M5 3h10a2 2 0 0 1 2 2v7l-5 5H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/>
+        <path d="M12 17v-4a1 1 0 0 1 1-1h4M6.5 7h7m-7 3H10"/>
+      </svg>`;
+    } else {
+      button.textContent = action.text;
+    }
+    button.addEventListener('click', event => {
+      event.stopPropagation();
+      action.run();
+    });
+    label.append(button);
+  }
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'code-more';
+  more.textContent = '⋯';
+  more.setAttribute('aria-label', `More actions for ${node.name}`);
+  more.setAttribute('aria-haspopup', 'dialog');
+  more.addEventListener('click', event => {
     event.stopPropagation();
-    handlers.onDeleteCodeNode(node.id);
+    showCodeActions(node, actions);
   });
-  return button;
+  label.append(more);
 }
 
 function makeCodeName(node, depth, handlers, highlights = []) {
@@ -508,13 +514,7 @@ function makeCodeGroup(node, grouped, depth, handlers, visibleIds, nameHighlight
   countElement.textContent = count;
   label.appendChild(countElement);
 
-  label.appendChild(makeRenameButton(node, handlers));
-  label.appendChild(makeMemoButton(node, handlers));
-  label.appendChild(makeMergeButton(node, handlers));
-  label.appendChild(makeAddChildButton(node, handlers));
-
-  const deleteButton = makeDeleteCodeButton(node, handlers, count);
-  if (deleteButton) label.appendChild(deleteButton);
+  appendCodeActions(label, node, handlers, count);
 
   label.addEventListener('click', () => {
     const annotationId = firstAnnotationId(node.id, grouped);
@@ -1746,12 +1746,7 @@ export function renderSidebar(handlers) {
       countElement.className = 'code-count';
       countElement.textContent = subtreeTotal;
       label.appendChild(countElement);
-      label.appendChild(makeRenameButton(node, handlers));
-      label.appendChild(makeMemoButton(node, handlers));
-      label.appendChild(makeMergeButton(node, handlers));
-      label.appendChild(makeAddChildButton(node, handlers));
-      const deleteButton = makeDeleteCodeButton(node, handlers);
-      if (deleteButton) label.appendChild(deleteButton);
+      appendCodeActions(label, node, handlers);
 
       group.appendChild(label);
       if (visibleIds || !state.collapsed.has(node.id)) {
