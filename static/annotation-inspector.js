@@ -1,5 +1,6 @@
 import {state, getCodeById, getCodePathLabel, getEffectiveColor, timeAgo} from './state.js';
 import {lineRects} from './text-geometry.js';
+import {appendRelatedCodes} from './notes.js';
 import {isTouch, layoutViewport, onPress} from './touch.js';
 
 // The undo notice sits over the selection bar's Code button on a narrow
@@ -283,7 +284,7 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
           hide();
           onMove(annotation.id, r);
         }),
-        ...(canAddNotes() ? [button('Add note about this code', '', () => {
+        ...(canAddNotes() ? [button('Comment on this coding', 'annotation-comment', () => {
           const r = card.getBoundingClientRect();
           hide();
           onOpenNotes(annotation, r, {compose: true, codeIds: [annotation.codeId]});
@@ -314,7 +315,7 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
     hint.textContent = `${isTouch() ? 'Tap' : 'Click'} a name to find it in Codes.`;
     footer.append(hint);
     if (canAddNotes()) {
-      footer.append(button('Add note', 'annotation-add-note', () => {
+      footer.append(button('Add passage note', 'annotation-add-note', () => {
         const passage = state.annotations.find(a => a.id === selectedId) || mostSpecific(annotations);
         const r = card.getBoundingClientRect();
         hide();
@@ -344,8 +345,8 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
       const item = button('', 'annotation-note', () => {
         const r = card.getBoundingClientRect();
         hide();
-        onOpenNotes(passage, r);
-      }, `Open note: ${first.body.slice(0, 80)}`);
+        onOpenNotes(passage, r, {noteId: note.id});
+      });
       item.classList.toggle('is-resolved', Boolean(note.resolved));
       const body = document.createElement('span');
       body.className = 'annotation-note-body';
@@ -355,6 +356,7 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
       meta.textContent = [first.by, timeAgo(first.ts),
         replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`,
         note.resolved && 'resolved'].filter(Boolean).join(' · ');
+      appendRelatedCodes(item, note);
       item.append(body, meta);
       if (spans.size > 1) {
         item.addEventListener('mouseenter', () => drawScope(passage.id));

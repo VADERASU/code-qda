@@ -128,6 +128,7 @@ PROJECT_ROUTES = {
     ("GET", "/api/instances"): (qda_coding.get_instances, False),
     ("GET", "/api/tx"): (qda_editing.get_tx, False),
     ("GET", "/api/notes"): (qda_notes.get_notes, False),
+    ("GET", "/api/related-notes"): (qda_notes.get_related_notes, False),
     ("GET", "/api/audio"): (qda_media.get_audio, False),
     ("HEAD", "/api/audio"): (qda_media.get_audio, False),
     ("POST", "/api/codes"): (qda_coding.save_codes, True),

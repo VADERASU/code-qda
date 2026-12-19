@@ -164,18 +164,18 @@ batch. Other file types work without the PDF tools.
   tap **⋯** for code actions. On desktop, hover over a code to see them.
   Choose **Rename code** or **edit** to rename it. Click a root's color block
   to recolor it. You can delete a branch only if no code in it has a coding,
-  a code note or a reference from a passage note.
-- **Write a code note** for a definition, examples or a decision about when
+  a codebook memo or a reference from a passage note.
+- **Write a codebook memo** for a definition, examples or a decision about when
   to apply a code. On a phone, tap **⋯** beside the code and choose **Add
-  code note**. On a computer, hover over the code and click the note icon.
-  A blue note icon marks codes with notes. Select it to read or edit the
-  shared text. **Clear** followed by **Save note** removes it.
+  codebook memo**. On a computer, hover over the code and click the page icon.
+  A blue page icon marks codes with memos. Select it to read or edit the
+  shared text. **Clear** followed by **Save memo** removes it.
 - **Merge a code** using **merge** or **⋯ → Merge into another code**,
   then choose the code that takes over. Its codings in every transcript move to that code
   (a coding that would repeat one already on the same passage is dropped), its
   sub-codes move under it, and the merged code leaves the codebook. Notes
-  about the merged code follow it. The receiving code keeps both code notes,
-  with the incoming note under the old code name if they differ. The dialog
+  about the merged code follow it. The receiving code keeps both codebook memos,
+  with the incoming memo under the old code name if they differ. The dialog
   says how many codings will move before anything changes. Each merge first
   copies the files it rewrites to `md/.backups/`, and is logged in
   `md/code-merges.json`.
@@ -199,23 +199,34 @@ batch. Other file types work without the PDF tools.
   replacement text, then click **Save span**. **Cancel** or **Esc** discards
   the preview. Focus a handle and use Left/Right arrow keys for precise
   adjustments.
-- **Add a note** to a passage: select it and choose **Note** beside **Apply**,
-  or choose **Add note** in a coded passage's card. A note belongs to the
-  passage, not to one coding, so the card of every code on that passage shows
-  it. To make the note about particular codes, tick them under **About**, or
-  use **⋯ → Add note about this code**. A yellow marker in the margin shows
-  each passage with open notes; click it to read the notes, reply, edit or
+- **Add a passage note** by selecting text and choosing **Note** beside **Apply**,
+  or choose **Add passage note** in a coded passage's card. Leave **Related
+  codes** unchecked for a general observation. Select one or more codes to
+  discuss how they apply here. **More → Comment on this coding** preselects
+  that code. These choices only link the note to codes already on the passage.
+  A yellow marker in the margin shows each passage with open notes.
+  Click it to read the notes, reply, edit or
   delete your own comments, and **Resolve** a discussion. Resolved notes leave
   the margin and stay in the list. **Notes** in the file bar lists every note
-  in the document, including notes about the whole document. Everyone in the
-  project sees every note.
+  in the document. Choose **+ Add document note** there to comment on the
+  whole document. Everyone in the project sees every note.
 
   Notes move with their passage when the text is corrected. A note about a
-  coding moves with it when you resize the coding or move it to another code;
-  a note about the passage moves when all of its codings move together.
+  coding moves with it when you resize the coding or move it to another code.
+  A note about the passage moves when all of its codings move together.
   Removing a coding never removes a note. If a correction changes the noted
   words themselves, the note keeps its original quote and appears under
   **Text changed since** in the Notes list.
+- **Find notes for a code** from the Codes sidebar in a document or the
+  overview. Hover over a code and click **notes**, or tap **⋯ → View related
+  notes** on a phone. **Notes about this code** shows notes explicitly linked
+  to that code, even if its coding was removed. **All notes on coded passages**
+  shows every note on the exact passages currently marked with that code,
+  including general observations. Each search covers the selected code only.
+  Search text, replies, authors or filenames and filter by status. The search
+  starts across the entire project when online. **Current document** works
+  offline and includes changes waiting to sync. Select a result to read the
+  thread, then **Back to results** to continue with the same filters.
 - **The overview** shows code counts across the project. Open the project URL
   without `?file=...` to see it. Click a code to browse its instances in
   context, then click a card to jump to that passage. **← Codebook** returns.
@@ -251,7 +262,7 @@ batch. Other file types work without the PDF tools.
   nesting level. The **+** in the Codes heading adds a top-level code.
   Child codes inherit their parent's color. Codes appear even before they
   have annotations. **Prune** in the overview keeps codes with a coding, a
-  code note or a passage note anywhere in the project, along with their parents.
+  codebook memo or a passage note anywhere in the project, along with their parents.
   Resolved notes and notes on changed text still count.
 
 Coding changes save automatically. The status below **Search codes** shows
@@ -421,7 +432,7 @@ study. [Creating and registering projects](docs/hosting.md#creating-and-register
 
 ```
 md/
-  codes.json                  ← shared codebook and code notes
+  codes.json                  ← shared codebook and memos
   code-merges.json            ← log of codes merged into others, if any
   .backups/                   ← copies taken before each merge
   interview-01.md

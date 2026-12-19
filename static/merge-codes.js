@@ -37,7 +37,7 @@ function describe() {
   const parts = [count == null ? `Every coding of ${from} becomes ${into}.`
     : count === 0 ? `${from} has no codings of its own.`
     : `${plural(count, 'coding', 'codings')} of ${from} ${count === 1 ? 'becomes' : 'become'} ${into}.`];
-  if (source.memo) parts.push(target.memo ? 'Both code notes will be kept together.' : `Its code note moves to ${into}.`);
+  if (source.memo) parts.push(target.memo ? 'Both codebook memos will be kept together.' : `Its codebook memo moves to ${into}.`);
   if (subcodes) {
     parts.push(subcodes === 1 ? `Its sub-code moves under ${into}.` : `Its ${subcodes} sub-codes move under ${into}.`);
   }

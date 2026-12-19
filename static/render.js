@@ -60,7 +60,7 @@ const dom = {
 const TREE_INDENT_PX = 7;
 const INSTANCE_OFFSET_PX = 16;
 const transcriptText = createTranscriptText(dom.textDisplay);
-const notes = createNotes({
+export const notes = createNotes({
   textDisplay: dom.textDisplay,
   transcriptText,
   main: document.getElementById('main'),
@@ -335,7 +335,7 @@ function canDeleteCode(node, localCount) {
 }
 
 // Both code trees use the same actions. On touch screens, keep only the
-// saved-note shortcut in the row and give each action a full-width button.
+// saved memo shortcut in the row and give each action a full-width button.
 function showCodeActions(node, actions) {
   const dialog = document.getElementById('code-actions');
   document.getElementById('code-actions-title').textContent = node.name;
@@ -357,8 +357,10 @@ function showCodeActions(node, actions) {
 
 function appendCodeActions(label, node, handlers, localCount = 0) {
   const actions = [
-    {icon: true, title: node.memo ? 'Edit code note' : 'Add code note',
-      name: `${node.memo ? 'Edit' : 'Add'} note for ${node.name}`, run: () => handlers.onCodeMemo(node)},
+    {icon: true, title: node.memo ? 'Edit codebook memo' : 'Add codebook memo',
+      name: `${node.memo ? 'Edit' : 'Add'} codebook memo for ${node.name}`, run: () => handlers.onCodeMemo(node)},
+    {text: 'notes', title: 'View related notes', name: `View related notes for ${node.name}`,
+      className: 'code-action code-related', run: () => handlers.onRelatedNotes(node.id)},
     {text: 'edit', title: 'Rename code', name: `Rename ${node.name}`,
       run: () => handlers.onStartRenameCode(node.id)},
     {text: 'merge', title: 'Merge into another code', name: `Merge ${node.name} into another code`,
@@ -380,7 +382,7 @@ function appendCodeActions(label, node, handlers, localCount = 0) {
       button.classList.add('code-memo');
       button.classList.toggle('has-memo', Boolean(node.memo));
       button.setAttribute('aria-haspopup', 'dialog');
-      button.title = node.memo || action.title;
+      if (node.memo) button.title = `${action.title}\n${node.memo}`;
       button.innerHTML = `<svg width="15" height="15" viewBox="0 0 20 20" fill="none"
           stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
         <path d="M5 3h10a2 2 0 0 1 2 2v7l-5 5H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/>

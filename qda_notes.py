@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import txfmt
-from qda_coding import code_redirects, codebook_ids, file_rev, now_stamp
+from qda_coding import code_redirects, codebook_ids, coded_spans, file_rev, now_stamp
 from qda_projects import ID_RE
 
 if TYPE_CHECKING:
@@ -241,6 +241,35 @@ def _reply(request: Handler, md_path, notes, **extra):
     request._json({"ok": True, "notes": served(request, notes),
                    "owner": request.user["email"] if request.user else None,
                    "rev": file_rev(notes_path(md_path)), **extra})
+
+
+def get_related_notes(request: Handler, params):
+    """A thread can reference a code even after its coding is removed.
+
+    Return both sets in one pass so switching between them is local. Only
+    read annotation files for documents that actually have passage notes.
+    """
+    code_id = params.get("codeId", [""])[0]
+    if not ID_RE.fullmatch(code_id):
+        request._status(400)
+        return
+    project = request.project
+    results = []
+    for path in sorted(project.documents(".notes.json")):
+        name = path.relative_to(project.md_dir).as_posix().removesuffix(".notes.json") + ".md"
+        md_path = project.md_dir / name
+        with project.lock:
+            if not md_path.is_file():
+                continue
+            notes = [n for n in read_notes(path) if n["start"] is not None]
+            if not notes:
+                continue
+            spans = set(coded_spans(md_path, code_id))
+        for note in notes:
+            coded = not note.get("stale") and _span(note) in spans
+            if coded or code_id in note["codeIds"]:
+                results.append({"file": name, "coded": coded, "note": note})
+    request._json(results)
 
 
 def get_notes(request: Handler, params):

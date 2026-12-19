@@ -135,6 +135,34 @@ class LocalNotes(unittest.TestCase):
         data = self.change({"action": "add", "body": "Interview ran short."})
         self.assertEqual((data["notes"][0]["start"], data["notes"][0]["end"]), (None, None))
 
+    def test_related_notes_distinguish_links_from_current_codings(self):
+        url = "/api/related-notes?codeId=code-root1"
+        linked = self.add(codeIds=["code-root1"])["id"]
+        general = self.add()["id"]
+        self.change({"action": "add", "body": "Overlapping", "start": START + 1, "end": END, "text": PASSAGE[1:]})
+        self.change({"action": "add", "body": "Document note"})
+        self.change({"action": "resolve", "id": linked, "resolved": True})
+        folder = self.md / "Part 1"
+        folder.mkdir()
+        (folder / "two.md").write_text("x")
+        other = [note("link", 0, 1, ["code-root1"]), note("general", 0, 1),
+                 dict(note("old", 0, 1, ["code-root1"]), stale=True)]
+        qda_notes.write_notes(folder / "two.notes.json", other)
+        qda_notes.write_notes(folder / "missing.notes.json", other)
+        (folder / "two.annot.json").write_text(json.dumps([
+            dict(coding("a", "code-root1", 0, 1), stale=True), coding("b", "other", 0, 1)]))
+        rows = self.client.get(url).json()
+        self.assertCountEqual([(r["file"], r["note"]["id"], r["coded"]) for r in rows],
+                              [("alpha.md", linked, True), ("alpha.md", general, True),
+                               ("Part 1/two.md", "link", False), ("Part 1/two.md", "old", False)])
+        self.save_codings([])
+        [remaining] = [r for r in self.client.get(url).json() if r["file"] == "alpha.md"]
+        self.assertEqual(remaining["note"]["id"], linked)
+        self.assertIn("resolved", remaining["note"])
+        self.assertFalse(remaining["coded"])
+        self.assertEqual(self.client.get("/api/related-notes").status, 400)
+        self.assertEqual(self.client.get("/api/related-notes?codeId=bad%20id").status, 400)
+
     def test_thread_lifecycle(self):
         note_id = self.add()["id"]
         data = self.change({"action": "reply", "id": note_id, "body": "Because of safety."})
@@ -330,6 +358,7 @@ class HostedNotes(unittest.TestCase):
 
     def test_other_projects_cannot_read_or_write(self):
         bob = signed_in(self.env, "bob@example.edu")
+        self.assertNotEqual(bob.get("/p/alpha/api/related-notes?codeId=code-root1").status, 200)
         self.assertNotEqual(bob.get(self.url).status, 200)
         self.assertNotEqual(bob.post(self.url, {"action": "add", "body": "x"}).status, 200)
         self.assertFalse((self.env["alpha"].md_dir / "one.notes.json").exists())

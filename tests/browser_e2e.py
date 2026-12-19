@@ -1137,6 +1137,8 @@ class E2E(unittest.TestCase):
         self.press("#annotation-card .annotation-add-note")
         b.wait_for(f"!{card}.hidden && document.activeElement.matches('.note-compose .note-field')")
         self.assertEqual(b.js(f"{card}.querySelectorAll('.note-about-choice input').length"), 1)
+        self.assertFalse(b.js("document.querySelector('.note-about-choice input').checked"))
+        self.assertEqual(b.js("document.querySelector('.note-about-choice legend').textContent"), "Related codes (optional)")
         b.call("Input.insertText", text="Simulation comes first.")
         self.press(".note-about-choice input")
         self.press(".note-compose .note-primary")
@@ -1147,12 +1149,14 @@ class E2E(unittest.TestCase):
         self.press("#text-display .coded")
         b.wait_for("document.querySelectorAll('#annotation-card .annotation-note').length === 1")
         self.assertIn("Simulation comes first.", b.js("document.querySelector('#annotation-card .annotation-note').textContent"))
+        self.assertEqual(b.js("document.querySelector('.annotation-note .note-code').textContent"), "Tools")
         self.send_key("Escape", "Escape", 27)
 
         # The Notes menu lists both, in text order, and opens one.
         b.wait_for("document.getElementById('notes-count').textContent === '2'")
         self.press("#notes-menu summary")
         self.assertEqual(b.js("document.querySelectorAll('.notes-panel .notes-item').length"), 2)
+        self.assertEqual(b.js("document.querySelector('.notes-panel .note-code').textContent"), "Tools")
         self.press(".notes-panel .notes-item:last-of-type")
         b.wait_for(f"!{card}.hidden && {card}.textContent.includes('Simulation comes first.')")
         self.assertFalse(b.js("document.getElementById('notes-menu').open"))
@@ -2146,6 +2150,59 @@ class E2E(unittest.TestCase):
         self.assertEqual(names()["code-root1"], "Tools v3")
         self.assertEqual(json.loads((env["alpha"].md_dir / "one.annot.json").read_text()), [])
 
+    def test_related_notes(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self), stems=("alpha", "beta"))
+        server = support.local_server(self, project)
+        client = support.Client(server)
+        for stem in ("alpha", "beta"):
+            ann = json.loads((project.md_dir / f"{stem}.annot.json").read_text())[0]
+            url = f"/api/notes?name={stem}.md"
+            client.post(url, dict(ann, action="add", body="General observation"))
+            linked = client.post(url, dict(ann, action="add", body="Check the coding", codeIds=[ann["codeId"]])).json()
+        client.post(url, dict(action="reply", id=linked["id"], body="Follow-up on training"))
+        client.post(url, dict(action="resolve", id=linked["id"], resolved=True))
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("!!document.querySelector('.code-related')")
+        b.js("document.querySelector('.code-related').click()")
+        count = "document.querySelectorAll('#related-list .notes-item').length"
+        b.wait_for(f"{count} === 2")
+        self.assertEqual(b.js("document.querySelector('#related-code .note-code').textContent"), "Tools")
+        self.assertTrue(b.js("document.querySelector('#related-scope option[value=current]').disabled"))
+
+        def choose(control, value, event="change"):
+            b.js(f"""(() => {{
+                const input = document.getElementById('related-{control}');
+                input.value = '{value}';
+                input.dispatchEvent(new Event('{event}'));
+            }})()""")
+
+        choose("mode", "coded")
+        self.assertEqual(b.js(count), 4)
+        choose("status", "open")
+        self.assertEqual(b.js(count), 3)
+        choose("status", "resolved")
+        choose("search", "TRAINING", "input")
+        self.assertEqual(b.js(count), 1)
+        self.assertIn("Follow-up", b.js("document.getElementById('related-list').textContent"))
+        self.press("#related-list .notes-item")
+        b.wait_for("document.querySelector('.note-thread.is-selected')?.textContent.includes('Follow-up')")
+        self.assertEqual(b.js("document.getElementById('file-bar-name').textContent"), "beta.md")
+        self.press(".note-back")
+        b.wait_for(f"{count} === 1")
+        self.assertEqual(b.js("document.getElementById('related-search').value"), "TRAINING")
+        choose("scope", "current")
+        choose("status", "all")
+        choose("search", "", "input")
+        self.assertEqual(b.js(count), 2)
+        choose("mode", "linked")
+        self.assertEqual(b.js(count), 1)
+        self.press("#related-notes header button")
+        self.press("#text-display .coded")
+        self.press("#annotation-card .annotation-more")
+        self.press("#annotation-card .annotation-comment")
+        b.wait_for("document.querySelector('.note-about-choice input')?.checked")
+
     def test_code_note_on_phone(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))
@@ -2162,7 +2219,7 @@ class E2E(unittest.TestCase):
         self.assertNotIn("memo", b.js("document.querySelector('.code-label').innerText.toLowerCase()"))
         self.tap(".code-more")
         b.wait_for("document.getElementById('code-actions').open")
-        self.assertEqual(b.js("document.querySelector('.code-actions-list button').textContent"), "Add code note")
+        self.assertEqual(b.js("document.querySelector('.code-actions-list button').textContent"), "Add codebook memo")
         self.tap(".code-actions-list button")
         b.wait_for("document.activeElement.id === 'memo-field'")
         b.call("Input.insertText", text="Example definition")
@@ -2172,10 +2229,20 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("document.getElementById('memo-field').value"), "Example definition")
         self.tap("#memo-cancel")
         self.tap(".code-more")
-        self.assertEqual(b.js("document.querySelector('.code-actions-list button').textContent"), "Edit code note")
+        self.assertEqual(b.js("document.querySelector('.code-actions-list button').textContent"), "Edit codebook memo")
         self.tap("#code-actions form button")
         b.wait_for("!document.getElementById('code-actions').open")
         self.assertTrue(b.js("document.body.classList.contains('sidebar-open')"))
+        self.tap(".code-more")
+        self.assertEqual(b.js("document.querySelector('.code-actions-list button:nth-child(2)').textContent"),
+                         "View related notes")
+        self.tap(".code-actions-list button:nth-child(2)")
+        b.wait_for("document.getElementById('related-summary').textContent.includes('No notes')")
+        self.assertTrue(b.js("""(() => {
+            const d = document.getElementById('related-notes');
+            return d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= innerWidth;
+        })()"""))
+        self.tap("#related-notes header button")
 
     def test_code_memo_in_overview_and_document(self):
         b = self.browser
@@ -2242,6 +2309,10 @@ class E2E(unittest.TestCase):
         b.wait_for("!!document.querySelector('.note-resolved')")
         self.assertTrue(b.js(pending))
         self.press(".note-close")
+        b.js("document.querySelector('.code-related').click()")
+        self.assertEqual(b.js("document.getElementById('related-scope').value"), "current")
+        self.assertIn("Resolved", b.js("document.getElementById('related-list').textContent"))
+        self.press("#related-notes header button")
         self.press("#notes-menu summary")
         self.press(".notes-new")
         b.call("Input.insertText", text="New thread")

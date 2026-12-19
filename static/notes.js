@@ -11,7 +11,7 @@
 
 import {visibleNotes} from './offline-notes.js';
 import {apiFetch, apiPost} from './api.js';
-import {state, getCodeById, getCodePathLabel, getEffectiveColor, timeAgo} from './state.js';
+import {state, getCodeById, getCodePathLabel, getEffectiveColor, getOverviewEffectiveColor, timeAgo} from './state.js';
 import {lineRects} from './text-geometry.js';
 import {layoutViewport, onPress} from './touch.js';
 
@@ -40,18 +40,26 @@ function button(text, className, action, label) {
   return node;
 }
 
-function codeChip(codeId) {
+export function codeChip(codeId) {
   const chip = element('span', 'note-code');
   const swatch = element('span', 'note-code-swatch');
   swatch.setAttribute('aria-hidden', 'true');
-  if (getCodeById(codeId)) {
-    swatch.style.background = getEffectiveColor(codeId);
-    chip.append(swatch, getCodePathLabel(codeId));
+  const path = getCodePathLabel(codeId);
+  if (path) {
+    swatch.style.background = state.currentFile === null ? getOverviewEffectiveColor(codeId) : getEffectiveColor(codeId);
+    chip.append(swatch, path);
   } else {
     chip.classList.add('is-removed');
     chip.append(swatch, 'a code since removed');
   }
   return chip;
+}
+
+export function appendRelatedCodes(parent, note) {
+  if (!note.codeIds.length) return;
+  const about = element('span', 'note-about', note.codeIds.length === 1 ? 'Related code' : 'Related codes');
+  note.codeIds.forEach(id => about.append(codeChip(id)));
+  parent.append(about);
 }
 
 export function createNotes({textDisplay, transcriptText, main, fileBar, menu, scrollTo}) {
@@ -297,7 +305,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   function codesHere() {
     if (target?.kind !== 'span') return [];
     const ids = state.annotations
-      .filter(a => a.start === target.start && a.end === target.end && getCodeById(a.codeId))
+      .filter(a => !a.stale && a.start === target.start && a.end === target.end && getCodeById(a.codeId))
       .map(a => a.codeId);
     return [...new Set(ids)];
   }
@@ -412,11 +420,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     const thread = element('section', 'note-thread');
     thread.dataset.id = note.id;
     thread.classList.toggle('is-resolved', Boolean(note.resolved));
-    if (note.codeIds.length) {
-      const about = element('div', 'note-about', 'About ');
-      note.codeIds.forEach(codeId => about.append(codeChip(codeId)));
-      thread.append(about);
-    }
+    appendRelatedCodes(thread, note);
     if (note.resolved) {
       thread.append(element('div', 'note-resolved',
         ['Resolved', note.resolved.by && `by ${note.resolved.by}`, timeAgo(note.resolved.ts)].filter(Boolean).join(' · ')));
@@ -466,7 +470,11 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     const codes = codesHere();
     if (codes.length) {
       const about = element('fieldset', 'note-about-choice');
-      about.append(element('legend', '', 'About (optional)'));
+      about.append(element('legend', '', 'Related codes (optional)'));
+      const help = element('p', 'note-code-help', 'Select a code if your note is about how it was applied here.');
+      help.id = 'note-code-help';
+      about.setAttribute('aria-describedby', help.id);
+      about.append(help);
       for (const codeId of codes) {
         const label = element('label');
         const box = element('input');
@@ -493,8 +501,13 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     card.replaceChildren();
     card.classList.toggle('is-busy', busy);
     const header = element('div', 'note-card-header');
-    const title = element('span', '', target.kind === 'document' ? 'Notes on this document' : 'Notes');
+    const title = element('span', '', target.kind === 'document' ? 'Document notes' : 'Passage notes');
     title.id = 'note-card-title';
+    if (target.back) header.append(button('‹ Back to results', 'note-back', () => {
+      const back = target.back;
+      hide();
+      back();
+    }));
     header.append(title, button('×', 'note-close', () => hide({restoreFocus: true}), 'Close notes'));
     card.append(header);
     const list = threads();
@@ -505,7 +518,11 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     if (target.kind === 'note' && list[0]?.stale) {
       card.append(element('p', 'note-stale', 'The text here changed after this note was written.'));
     }
-    list.forEach(note => card.append(renderThread(note)));
+    list.forEach(note => {
+      const thread = renderThread(note);
+      if (list.length > 1 && note.id === target.noteId) thread.classList.add('is-selected');
+      card.append(thread);
+    });
     if (target.kind !== 'note') {
       if (!list.length && !composing) composing = {codeIds: new Set()};
       if (composing) card.append(renderComposer());
@@ -570,7 +587,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     card.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
   }
 
-  function openCard(next, rect, {compose = false, codeIds = []} = {}) {
+  function openCard(next, rect, {compose = false, codeIds = [], noteId, back} = {}) {
     if (!available()) return;
     const same = !card.hidden && target && next.kind === target.kind
       && (next.kind !== 'span' || (next.start === target.start && next.end === target.end))
@@ -580,7 +597,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
       message = '';
       returnFocus = document.activeElement;
     }
-    target = next;
+    target = {...next, back, noteId};
     anchorRect = rect;
     if (compose) composing = {codeIds: new Set(codeIds)};
     else if (!same) composing = null;
@@ -591,6 +608,9 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     // Into the form to write in, else onto the card itself, from where Tab
     // reaches its controls in order.
     (compose && card.querySelector('.note-compose .note-field') || card).focus({preventScroll: true});
+    const selected = card.querySelector('.note-thread.is-selected');
+    card.scrollTop = compose ? card.scrollHeight
+      : selected ? selected.offsetTop - card.querySelector('.note-card-header').offsetHeight - 10 : 0;
   }
 
   function hide({restoreFocus = false} = {}) {
@@ -605,18 +625,21 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
 
   // --- the Notes menu ---------------------------------------------------------
 
-  function go(note) {
+  function go(note, back) {
     menu.open = false;
+    const options = {noteId: note.id, back};
     const from = menu.querySelector('summary').getBoundingClientRect();
     if (note.start == null) {
-      openCard({kind: 'document'}, from);
+      openCard({kind: 'document'}, from, options);
     } else if (note.stale) {
-      openCard({kind: 'note', id: note.id}, from);
+      openCard({kind: 'note', id: note.id}, from, options);
     } else {
       scrollTo(note.start);
+      const original = file;
       requestAnimationFrame(() => {
+        if (original !== file) return;
         draw();
-        openCard({kind: 'span', start: note.start, end: note.end, text: note.text}, from);
+        openCard({kind: 'span', start: note.start, end: note.end, text: note.text}, from, options);
       });
     }
   }
@@ -625,6 +648,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     const item = button('', 'notes-item', () => go(note));
     item.classList.toggle('is-resolved', Boolean(note.resolved));
     if (note.start != null) item.append(element('span', 'notes-item-quote', short(note.text, 80)));
+    appendRelatedCodes(item, note);
     const [first] = note.entries;
     const last = note.entries[note.entries.length - 1];
     item.append(element('span', 'notes-item-body', first.body));
@@ -671,7 +695,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
       }));
       panel.append(draft);
     }
-    panel.append(button('+ Note about this document', 'notes-new', () => {
+    panel.append(button('+ Add document note', 'notes-new', () => {
       menu.open = false;
       openCard({kind: 'document'}, menu.querySelector('summary').getBoundingClientRect(), {compose: true});
     }));
@@ -764,6 +788,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     clear,
     redraw,
     available,
+    go,
     hide,
     // Notes on exactly this passage (a stale note's offsets no longer mean it).
     on: (start, end) => state.notes.filter(note => !note.stale && note.start === start && note.end === end),

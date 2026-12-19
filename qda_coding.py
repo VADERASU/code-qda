@@ -357,6 +357,15 @@ def _read_annotations(af):
     return data if isinstance(data, list) else []
 
 
+def coded_spans(md_path, code_id):
+    """The current passages with this exact code, excluding stale offsets."""
+    for item in _read_annotations(_annot_path(md_path)):
+        if isinstance(item, dict) and item.get("codeId") == code_id and not item.get("stale"):
+            start, end = item.get("start"), item.get("end")
+            if type(start) is int and type(end) is int and 0 <= start < end:
+                yield start, end
+
+
 def get_codes(request: Handler, params):
     name = params.get("name", [""])[0]
     if not name.endswith(".md"):
@@ -466,7 +475,7 @@ def save_codes(request: Handler, params):
         base = _clean_tree(data.get("codeTreeBase"))
         for key, node in _clean_tree(data.get("codeTree")).items():
             if key in redirects and node.get("memo") != base.get(key, {}).get("memo"):
-                request._json({"error": "This code was merged while you edited its code note."}, status=409)
+                request._json({"error": "This code was merged while you edited its codebook memo."}, status=409)
                 return
         for key in ("codeTree", "codeTreeBase"):
             if isinstance(data.get(key), list):
@@ -492,7 +501,7 @@ def save_codes(request: Handler, params):
             merged = merge_code_trees(shared, data["codeTree"], data.get("codeTreeBase"),
                                       keep_ids={a["codeId"] for a in annotations})
         except MemoConflict:
-            request._json({"error": "This code note changed. Reload to see the latest version."}, status=409)
+            request._json({"error": "This codebook memo changed. Reload to see the latest version."}, status=409)
             return
     import qda_notes  # here, not at the top: qda_notes builds on this module
     if stale:
@@ -665,7 +674,7 @@ def delete_code_node(request: Handler, params):
 
     to_delete = _subtree_ids(nodes, code_id)
     if any(nodes[key].get("memo") for key in to_delete):
-        request._json({"ok": False, "error": "Clear the code note before deleting this branch."})
+        request._json({"ok": False, "error": "Clear the codebook memo before deleting this branch."})
         return
     for path, key in _note_references(request.project):
         if key in to_delete:
@@ -819,7 +828,7 @@ def merge_code(request: Handler, params):
         elif dest_memo != source_memo:
             combined = f"{dest_memo}\n\n{nodes[source]['name']}\n{source_memo}"
             if len(combined) > MAX_MEMO_LENGTH:
-                request._json({"ok": False, "error": "Shorten the combined code notes to 20,000 characters first"})
+                request._json({"ok": False, "error": "Shorten the combined codebook memos to 20,000 characters first"})
                 return
             nodes[target]["memo"] = combined
 
@@ -897,7 +906,7 @@ def save_shared_tree(request: Handler, params):
     try:
         merged = merge_code_trees(_load_shared_tree(request.project), tree, request.body.get("codeTreeBase"))
     except MemoConflict:
-        request._json({"error": "This code note changed. Reload to see the latest version."}, status=409)
+        request._json({"error": "This codebook memo changed. Reload to see the latest version."}, status=409)
         return
     write_json(request.project.codes_file, merged)
     request._json({"ok": True, "codeTree": merged})

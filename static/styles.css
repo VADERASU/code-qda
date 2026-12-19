@@ -2277,10 +2277,14 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 4px 4px;
-  color: #687380;
-  font-size: 11px;
-  font-weight: 500;
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  padding: 4px;
+  background: #fff;
+  color: #556270;
+  font-size: 13px;
+  font-weight: 600;
 }
 #note-card button {
   font: inherit;
@@ -2292,6 +2296,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 #note-card button:disabled { opacity: .5; cursor: default; }
 #note-card button:focus-visible, #note-card .note-field:focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
+#note-card .note-back { padding: 5px; color: #155db1; }
 #note-card .note-close { width: 28px; height: 28px; flex-shrink: 0; font-size: 18px; }
 #note-card .note-close:hover { background: #e8edf2; }
 .note-quote {
@@ -2305,9 +2310,17 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .note-stale { margin: 0 4px 8px; color: #8a5a00; }
 .note-thread { padding: 6px; border-radius: 6px; background: #fdf8ec; }
 .note-thread + .note-thread, .note-thread + .note-compose, .note-thread + .note-add { margin-top: 8px; }
+.note-thread.is-selected { outline: 2px solid var(--note-color); outline-offset: 1px; }
 .note-thread.is-resolved { background: #f5f6f8; }
 .note-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 4px; color: #687380; font-size: 11px; }
-.note-code { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; color: #25303c; }
+.note-code { overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; color: #25303c; }
+.note-about .note-code {
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.notes-item .note-about { margin: 4px 0; color: var(--reading-muted); }
+.notes-item .note-code, #related-code .note-code { color: var(--reading-fg); }
 .note-code.is-removed { color: #737d87; font-style: italic; }
 .note-code-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; background: #c9ced4; }
 .note-resolved { margin-bottom: 4px; color: #5d6671; font-size: 11px; }
@@ -2338,9 +2351,11 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   box-sizing: border-box;
 }
 .note-compose .note-field { margin-top: 0; }
-.note-about-choice { margin: 6px 0 0; padding: 0; border: 0; }
-.note-about-choice legend { padding: 0; color: #687380; font-size: 11px; }
-.note-about-choice label { display: flex; align-items: center; gap: 6px; margin-top: 3px; cursor: pointer; }
+.note-about-choice { min-width: 0; margin: 10px 0 4px; padding: 0; border: 0; }
+.note-about-choice legend { padding: 0; color: #344150; font-size: 12px; font-weight: 600; }
+.note-code-help { margin: 2px 0; color: #556270; }
+.note-about-choice input { width: 16px; height: 16px; flex: none; accent-color: #1a73e8; }
+.note-about-choice label { min-height: 28px; display: flex; align-items: center; gap: 6px; margin-top: 3px; cursor: pointer; }
 #note-card .note-add { min-height: 28px; padding: 4px 7px; color: #8a5a00; }
 #note-card .note-add:hover { background: #fbf1da; }
 .note-message:empty, .note-empty:empty { display: none; }
@@ -2422,4 +2437,66 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   .note-marker { font-size: 12px; }
   #code-note, #note-card button[type="button"], .notes-panel button { min-height: 44px; }
   #note-card .note-close { width: 44px; }
+}
+
+/* Related notes search */
+#related-notes {
+  margin: auto;
+  width: min(600px, 96vw);
+  height: min(720px, 92dvh);
+  padding: clamp(12px, 3vw, 22px);
+  background: var(--reading-bg);
+  color: var(--reading-fg);
+  border: 1px solid var(--reading-border);
+  border-radius: 14px;
+  box-shadow: 0 12px 48px #0003;
+  line-height: 1.45;
+  overscroll-behavior: contain;
+}
+#related-notes[open] { display: flex; flex-direction: column; gap: 10px; }
+#related-notes::backdrop { background: #10182866; }
+#related-notes header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+#related-title { font-size: 18px; outline: none; }
+#related-code { overflow-wrap: anywhere; max-height: 12dvh; overflow: auto; }
+#related-code .note-code { gap: 7px; }
+#related-code .note-code-swatch { width: 11px; height: 11px; }
+#related-notes button { font: inherit; color: inherit; cursor: pointer; }
+#related-notes header button { font-size: 22px; width: 44px; height: 36px; background: none; border: none; }
+#related-notes header button:hover { background: var(--reading-control); border-radius: 8px; }
+.related-filters { display: grid; grid-template-columns: 2.2fr 1.6fr 1.1fr; gap: 8px; }
+.related-filters label { min-width: 0; color: var(--reading-muted); font-size: 12px; }
+#related-notes :is(input, select), #related-summary button, #related-list .related-more {
+  padding: 6px 8px;
+  background: var(--reading-control);
+  border: 1px solid var(--reading-border);
+  border-radius: 6px;
+  color: var(--reading-fg);
+  min-height: 38px;
+  font-size: 14px;
+}
+#related-notes :is(input, select) { width: 100%; }
+#related-search::placeholder { color: var(--reading-muted); }
+#related-notes select { display: block; margin-top: 3px; }
+#related-notes :is(input, select, button):focus-visible { outline: 2px solid var(--reading-outline); outline-offset: -2px; }
+#related-summary { color: var(--reading-muted); font-size: 13px; }
+#related-list { overflow: auto; min-height: 100px; overscroll-behavior: contain; }
+#related-list .related-more { width: 100%; margin-top: 8px; }
+#related-list .notes-item {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--reading-control);
+  overflow-wrap: anywhere;
+}
+#related-list .notes-item:hover { background: color-mix(in srgb, var(--note-color) 14%, var(--reading-control)); }
+#related-list .notes-item + .notes-item { margin-top: 8px; }
+.related-file { font-weight: 600; font-size: 13px; }
+#related-list .notes-item-quote { white-space: normal; margin: 3px 0; }
+#related-list .notes-item-meta { font-size: 12px; margin-top: 4px; }
+@media (max-width: 600px), (pointer: coarse) {
+  .note-about-choice label, #related-notes :is(input, select, button) { min-height: 44px; }
+  #related-notes :is(input, select) { font-size: 16px; }
+  .related-filters { grid-template-columns: 1.5fr 1fr; }
+  .related-filters label:first-child { grid-column: 1 / -1; }
 }

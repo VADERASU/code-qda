@@ -8,6 +8,7 @@ import {initUpload} from './upload.js';
 import {initRecordings, loadRecordings} from './recordings.js';
 import {toTop} from './place.js';
 import {closeVerify, initVerify, isVerifying, openVerify} from './verify.js';
+import {createRelatedNotes} from './related-notes.js';
 import {revealInCodebookMap} from './codebook-map.js';
 import {closeSidebarDrawer, openSidebarDrawer} from './sidebar-drawer.js';
 import {openMergeDialog} from './merge-codes.js';
@@ -43,6 +44,7 @@ import {
   hideColorPicker,
   hidePopover,
   loadNotes,
+  notes,
   notesSynced,
   markOffsets,
   openColorPicker,
@@ -65,6 +67,15 @@ const sidebarHandlers = {
   onDeleteCodeNode: deleteCodeNode,
   onMergeCode: openMergeCode,
   onCodeMemo: openCodeMemo,
+  onRelatedNotes: createRelatedNotes({
+    notes,
+    offline: () => disconnected || !navigator.onLine,
+    async openFile(name) {
+      if (editor.inline) return 'Finish editing before opening a note.';
+      if (name !== state.currentFile || isVerifying()) await loadFile(name, {resume: false});
+      if (isVerifying()) return 'Finish verification before opening a note.';
+    }
+  }),
   onToggleOverview: showOverviewInstances,
   onOpenColorPicker: openColorPickerForCode,
   onReparentCode: reparentCode,
@@ -738,7 +749,7 @@ function openCodeMemo(node) {
     const tree = file ? state.codeTree : state.overviewCodeTree;
     const current = tree.find(entry => entry.id === node.id);
     if (file !== state.currentFile || !current || current.memo !== node.memo) {
-      status.textContent = 'The code changed. Copy your text and reopen the code note.';
+      status.textContent = 'The code changed. Copy your text and reopen the codebook memo.';
       return;
     }
     const updated = {...current, memo};
@@ -754,7 +765,7 @@ function openCodeMemo(node) {
       const response = await apiPost('/api/save-codes', {codeTree: [updated], codeTreeBase: [current]});
       const data = await response.json();
       if (!response.ok || !data.ok) {
-        status.textContent = data.error || 'Could not save this code note.';
+        status.textContent = data.error || 'Could not save this codebook memo.';
         return;
       }
       state.overviewCodeTree = sanitizeCodeTree(data.codeTree);
@@ -768,7 +779,7 @@ function openCodeMemo(node) {
       dialog.close();
       showSaveStatus('saved');
     } catch {
-      status.textContent = 'Could not save this code note. Check your connection and try again.';
+      status.textContent = 'Could not save this codebook memo. Check your connection and try again.';
     } finally {
       field.disabled = clear.disabled = save.disabled = cancel.disabled = false;
     }

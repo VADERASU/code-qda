@@ -56,7 +56,7 @@
       </div>
       <div style="display:flex;gap:4px">
         <button id="add-code-btn" title="Add an empty code">+</button>
-        <button id="prune-btn" title="Remove unused codes with no notes">Prune</button>
+        <button id="prune-btn" title="Remove unused codes with no memos or related notes">Prune</button>
       </div>
     </div>
     <div id="code-list"></div>
@@ -77,14 +77,14 @@
   </dialog>
   <dialog id="memo-dialog" aria-labelledby="memo-title">
     <h2 id="memo-title"></h2>
-    <label for="memo-field">Code note · shared with this project</label>
+    <label for="memo-field">Codebook memo · shared with this project</label>
     <textarea id="memo-field" rows="8" maxlength="20000" autofocus
       placeholder="Describe when to use this code or record a decision…"></textarea>
     <p id="memo-status" role="status"></p>
     <footer>
       <button type="button" id="memo-clear">Clear</button>
       <button type="button" id="memo-cancel">Cancel</button>
-      <button type="button" id="memo-save">Save note</button>
+      <button type="button" id="memo-save">Save memo</button>
     </footer>
   </dialog>
 </div>
@@ -92,6 +92,40 @@
 <div id="resize-handle"></div>
 
 <div id="main">
+  <dialog id="related-notes" aria-labelledby="related-title">
+    <header>
+      <div>
+        <h2 id="related-title" tabindex="-1" autofocus>Related notes</h2>
+        <div id="related-code"></div>
+      </div>
+      <form method="dialog"><button aria-label="Close related notes">&times;</button></form>
+    </header>
+    <div class="related-filters">
+      <label>Show
+        <select id="related-mode">
+          <option value="linked">Notes about this code</option>
+          <option value="coded">All notes on coded passages</option>
+        </select>
+      </label>
+      <label>Scope
+        <select id="related-scope">
+          <option value="project">Entire project</option>
+          <option value="current">Current document</option>
+        </select>
+      </label>
+      <label>Status
+        <select id="related-status">
+          <option value="all">All</option>
+          <option value="open">Open</option>
+          <option value="resolved">Resolved</option>
+        </select>
+      </label>
+    </div>
+    <input id="related-search" type="search" placeholder="Search notes and passages…"
+      aria-label="Search notes, replies, passages, authors or files" autocomplete="off">
+    <div id="related-summary" role="status"></div>
+    <div id="related-list"></div>
+  </dialog>
   <div id="empty-state">
     <p id="open-status" role="status">Loading project…</p>
     <button id="retry-open" type="button" hidden>Retry</button>

@@ -40,7 +40,7 @@ browser ──HTTPS──▶ Tailscale Funnel (TLS ends here, on this machine)
   logs and `.annot.json` files. The server writes these records, so a client
   can't claim someone else's work. Notes and replies record their author the
   same way. Every member sees every note, and only a comment's author can
-  edit or delete it. Code notes are shared codebook text in `codes.json`
+  edit or delete it. Codebook memos are shared codebook text in `codes.json`
   that any project member can edit.
 - **State directory.** Accounts and sessions live in a state directory outside
   the repository, so they can never be committed. Passwords are stored only as

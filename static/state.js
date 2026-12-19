@@ -140,12 +140,13 @@ export function nextOverviewOrder(parentId) {
 export function getCodePath(codeId) {
   const parts = [];
   const seen = new Set();
-  let current = getCodeById(codeId);
+  const lookup = state.currentFile === null ? id => state.overviewById.get(id) : getCodeById;
+  let current = lookup(codeId);
 
   while (current && !seen.has(current.id)) {
     seen.add(current.id);
     parts.push(current.name);
-    current = current.parentId ? getCodeById(current.parentId) : null;
+    current = current.parentId ? lookup(current.parentId) : null;
   }
 
   return parts.reverse();
