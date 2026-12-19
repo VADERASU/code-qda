@@ -631,8 +631,7 @@ def _document_passages(path, annotations, target_ids):
             # The source view fetches the live discussion when opened.
             first = note["entries"][0]
             notes.setdefault((note["start"], note["end"]), []).append({
-                "id": note["id"], "resolved": bool(note.get("resolved")),
-                "by": first.get("by"), "body": first["body"], "comments": len(note["entries"]),
+                "id": note["id"], "by": first.get("by"), "body": first["body"], "comments": len(note["entries"]),
             })
 
     grouped = {}

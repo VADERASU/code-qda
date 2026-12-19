@@ -141,7 +141,6 @@ class LocalNotes(unittest.TestCase):
         general = self.add()["id"]
         self.change({"action": "add", "body": "Overlapping", "start": START + 1, "end": END, "text": PASSAGE[1:]})
         self.change({"action": "add", "body": "Document note"})
-        self.change({"action": "resolve", "id": linked, "resolved": True})
         folder = self.md / "Part 1"
         folder.mkdir()
         (folder / "two.md").write_text("x")
@@ -158,19 +157,25 @@ class LocalNotes(unittest.TestCase):
         self.save_codings([])
         [remaining] = [r for r in self.client.get(url).json() if r["file"] == "alpha.md"]
         self.assertEqual(remaining["note"]["id"], linked)
-        self.assertIn("resolved", remaining["note"])
         self.assertFalse(remaining["coded"])
         self.assertEqual(self.client.get("/api/related-notes").status, 400)
         self.assertEqual(self.client.get("/api/related-notes?codeId=bad%20id").status, 400)
+
+    def test_notes_are_never_resolved(self):
+        # Notes are memos: they stay until deleted. A resolved mark written by
+        # an earlier version is dropped, so its note shows like any other.
+        note_id = self.add()["id"]
+        self.change({"action": "resolve", "id": note_id, "resolved": True}, 400)
+        qda_notes.write_notes(self.md / "alpha.notes.json",
+                              [dict(self.stored()[0], resolved={"ts": "2026-12-18T00:00:00+00:00"})])
+        [served] = self.client.get("/api/notes?name=alpha.md").json()["notes"]
+        self.assertNotIn("resolved", served)
 
     def test_thread_lifecycle(self):
         note_id = self.add()["id"]
         data = self.change({"action": "reply", "id": note_id, "body": "Because of safety."})
         first, reply = data["notes"][0]["entries"]
-        self.change({"action": "resolve", "id": note_id, "resolved": True})
-        self.assertIn("resolved", self.stored()[0])
-        self.change({"action": "reply", "id": note_id, "body": "Reopening."})
-        self.assertNotIn("resolved", self.stored()[0])
+        self.change({"action": "reply", "id": note_id, "body": "Still unsure."})
         self.change({"action": "edit", "id": note_id, "entryId": first["id"], "body": "Why first??"})
         edited = self.stored()[0]["entries"][0]
         self.assertEqual(edited["body"], "Why first??")
@@ -208,7 +213,6 @@ class LocalNotes(unittest.TestCase):
         (folder / "other.md").write_text(PASSAGE)
         data = self.change({"action": "add", "body": "Keep this", "codeIds": ["child"],
                             "text": PASSAGE, "start": 0, "end": len(PASSAGE)}, name="nested/other.md")
-        self.change({"action": "resolve", "id": data["id"], "resolved": True}, name="nested/other.md")
         result = self.client.post("/api/prune-codes").json()
         self.assertEqual(result["pruned"], 1)
         self.assertEqual({n["id"] for n in result["codeTree"]}, {"code-root1", "child"})
@@ -326,8 +330,6 @@ class HostedNotes(unittest.TestCase):
             self.assertEqual(resp.status, 403, resp.body)
         resp = self.alice.post(self.url, {"action": "reply", "id": note_id, "body": "Agreed"})
         self.assertEqual(resp.json()["notes"][0]["entries"][1]["by"], "alice")
-        resp = self.alice.post(self.url, {"action": "resolve", "id": note_id, "resolved": True})
-        self.assertEqual(resp.json()["notes"][0]["resolved"]["by"], "alice")
         stored = json.loads((self.env["alpha"].md_dir / "one.notes.json").read_text())
         self.assertEqual(stored[0]["entries"][0]["body"], "Carol's memo")
 
@@ -349,8 +351,6 @@ class HostedNotes(unittest.TestCase):
             self.assertEqual(self.carol.post(self.url, edit).status, 200)
         self.assertEqual(self.carol.post(self.url, dict(edit, body="Fourth")).status, 409)
         self.assertEqual(self.carol.post(self.url, dict(edit, action="delete")).status, 409)
-        self.assertEqual(self.carol.post(self.url, {"action": "resolve", "id": "new-thread",
-                                                   "lastEntry": "new-thread", "resolved": True}).status, 409)
         for client, mine in [(self.alice, False), (self.carol, True)]:
             snapshot = client.get("/p/alpha/api/codes?name=one.md&text=1").json()
             entry = snapshot["notes"][0]["entries"][1]

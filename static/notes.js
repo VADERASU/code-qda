@@ -4,7 +4,7 @@
 // code applied to a passage shares that passage's notes, and a note outlives
 // any coding it was about (see qda_notes.py). Here notes get:
 //   - a marker in the margin beside the first line of each noted passage,
-//   - the note card, where threads are read, written, replied to and resolved,
+//   - the note card, where threads are read, written and replied to,
 //   - the Notes menu in the file bar, listing every note in the document,
 //     including those on passages whose text has changed since.
 // Hosted files keep their notes in the same device copy as their codings.
@@ -233,8 +233,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     const maxLeft = main.clientWidth - size - 2;
     let previous = null;
     for (const group of passages()) {
-      const open = group.notes.filter(note => !note.resolved);
-      if (!open.length) continue;
+      const count = group.notes.length;
       const range = transcriptText.rangeFor(group.start, group.end);
       const line = range && lineRects(range)[0];
       if (!line) continue;
@@ -248,9 +247,9 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
         left = Math.max(left, previous.left);
       }
       previous = {top, left};
-      const marker = button(open.length > 1 ? String(open.length) : '', 'note-marker', () => {
+      const marker = button(count > 1 ? String(count) : '', 'note-marker', () => {
         openCard({kind: 'span', start: group.start, end: group.end, text: group.text}, marker.getBoundingClientRect());
-      }, `${plural(open.length, 'note')} on “${short(group.text, 60)}”`);
+      }, `${plural(count, 'note')} on “${short(group.text, 60)}”`);
       marker.dataset.key = spanKey(group.start, group.end);
       marker.setAttribute('aria-haspopup', 'dialog');
       marker.style.top = `${top}px`;
@@ -419,12 +418,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   function renderThread(note) {
     const thread = element('section', 'note-thread');
     thread.dataset.id = note.id;
-    thread.classList.toggle('is-resolved', Boolean(note.resolved));
     appendRelatedCodes(thread, note);
-    if (note.resolved) {
-      thread.append(element('div', 'note-resolved',
-        ['Resolved', note.resolved.by && `by ${note.resolved.by}`, timeAgo(note.resolved.ts)].filter(Boolean).join(' · ')));
-    }
     note.entries.forEach(entry => thread.append(renderEntry(note, entry)));
     const actions = element('div', 'note-actions note-thread-actions');
     if (replying === note.id) {
@@ -438,14 +432,11 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
         button('Cancel', '', () => { replying = null; render(); }));
       thread.append(field, actions);
     } else {
-      actions.append(
-        button('Reply', '', () => {
-          replying = note.id;
-          render();
-          card.querySelector(`.note-thread[data-id="${note.id}"] .note-field`)?.focus();
-        }),
-        button(note.resolved ? 'Reopen' : 'Resolve', '', () =>
-          act({action: 'resolve', id: note.id, resolved: !note.resolved, lastEntry: note.entries.at(-1).id})));
+      actions.append(button('Reply', '', () => {
+        replying = note.id;
+        render();
+        card.querySelector(`.note-thread[data-id="${note.id}"] .note-field`)?.focus();
+      }));
       thread.append(actions);
     }
     return thread;
@@ -646,7 +637,6 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
 
   function panelItem(note) {
     const item = button('', 'notes-item', () => go(note));
-    item.classList.toggle('is-resolved', Boolean(note.resolved));
     if (note.start != null) item.append(element('span', 'notes-item-quote', short(note.text, 80)));
     appendRelatedCodes(item, note);
     const [first] = note.entries;
@@ -654,7 +644,6 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     item.append(element('span', 'notes-item-body', first.body));
     const meta = [first.by, timeAgo(last.ts)];
     if (note.entries.length > 1) meta.push(plural(note.entries.length - 1, 'reply', 'replies'));
-    if (note.resolved) meta.push('resolved');
     item.append(element('span', 'notes-item-meta', meta.filter(Boolean).join(' · ')));
     return item;
   }
@@ -701,7 +690,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     }));
     if (!state.notes.length) {
       panel.append(element('p', 'notes-hint',
-        'No notes yet. To add one, select a passage and choose Note, or open a coded passage.'));
+        'No notes yet. To add one, open a coded passage and choose Add passage note.'));
       return;
     }
     const sections = [
@@ -718,8 +707,8 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   }
 
   function refresh() {
-    const open = state.notes.filter(note => !note.resolved).length;
-    summaryCount.textContent = status === 'ready' && open ? String(open) : '';
+    const count = state.notes.length;
+    summaryCount.textContent = status === 'ready' && count ? String(count) : '';
     if (recovery.length) summaryCount.textContent += ' !';
     menu.title = status === 'failed' ? 'Could not load notes' : syncStatus();
     if (menu.open) renderPanel();

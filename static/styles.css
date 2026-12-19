@@ -1304,7 +1304,6 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
 }
 #annotation-card .annotation-note + .annotation-note { margin-top: 4px; }
 #annotation-card .annotation-note:hover { background: #faf0d6; }
-#annotation-card .annotation-note.is-resolved { border-left-color: #c9ced4; background: #f5f6f8; color: #5d6671; }
 .annotation-note-body {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -2418,7 +2417,6 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .note-thread { padding: 6px; border-radius: 6px; background: #fdf8ec; }
 .note-thread + .note-thread, .note-thread + .note-compose, .note-thread + .note-add { margin-top: 8px; }
 .note-thread.is-selected { outline: 2px solid var(--note-color); outline-offset: 1px; }
-.note-thread.is-resolved { background: #f5f6f8; }
 .note-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 4px; color: #687380; font-size: 11px; }
 .note-code { overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; color: #25303c; }
 .note-about .note-code {
@@ -2430,9 +2428,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .notes-item .note-code, #related-code .note-code { color: var(--reading-fg); }
 .note-code.is-removed { color: #737d87; font-style: italic; }
 .note-code-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; background: #c9ced4; }
-.note-resolved { margin-bottom: 4px; color: #5d6671; font-size: 11px; }
 .note-entry + .note-entry { margin-top: 6px; padding-top: 6px; border-top: 1px solid #efe5cc; }
-.note-thread.is-resolved .note-entry + .note-entry { border-top-color: #e4e7eb; }
 .note-meta { display: flex; flex-wrap: wrap; gap: 6px; color: #737d87; font-size: 11px; }
 .note-meta strong { color: #25303c; font-weight: 600; }
 .note-body { margin-top: 2px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -2521,28 +2517,14 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 .notes-item + .notes-item { margin-top: 4px; }
 .notes-item:hover { background: color-mix(in srgb, var(--note-color) 14%, transparent); }
-.notes-item.is-resolved { border-left-color: var(--reading-border); color: var(--reading-muted); }
 .notes-item-quote { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--reading-muted); font-style: italic; font-size: 12px; }
 .notes-item-body { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
 .notes-item-meta { display: block; color: var(--reading-muted); font-size: 11px; }
 
-#code-note {
-  flex: none;
-  border: 1px solid #e3c36a;
-  border-radius: 4px;
-  padding: 4px 9px;
-  background: #fdf3d6;
-  color: #5c4100;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-#code-note:hover { background: #f8e3a6; }
-
 @media (pointer: coarse) {
   #note-layer { --note-marker-size: 22px; }
   .note-marker { font-size: 12px; }
-  #code-note, #note-card button[type="button"], .notes-panel button { min-height: 44px; }
+  #note-card button[type="button"], .notes-panel button { min-height: 44px; }
   #note-card .note-close { width: 44px; }
 }
 
@@ -2570,7 +2552,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 #related-notes button { font: inherit; color: inherit; cursor: pointer; }
 #related-notes header button { font-size: 22px; width: 44px; height: 36px; background: none; border: none; }
 #related-notes header button:hover { background: var(--reading-control); border-radius: 8px; }
-.related-filters { display: grid; grid-template-columns: 2.2fr 1.6fr 1.1fr; gap: 8px; }
+.related-filters { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; }
 .related-filters label { min-width: 0; color: var(--reading-muted); font-size: 12px; }
 #related-notes :is(input, select), #related-summary button, #related-list .related-more {
   padding: 6px 8px;
@@ -2604,6 +2586,5 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 @media (max-width: 600px), (pointer: coarse) {
   .note-about-choice label, #related-notes :is(input, select, button) { min-height: 44px; }
   #related-notes :is(input, select) { font-size: 16px; }
-  .related-filters { grid-template-columns: 1.5fr 1fr; }
-  .related-filters label:first-child { grid-column: 1 / -1; }
+  .related-filters { grid-template-columns: 1fr; }
 }

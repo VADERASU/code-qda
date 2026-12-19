@@ -21,10 +21,6 @@ export function visibleNotes(record) {
     if (!note) continue;
     if (action === 'reply') {
       if (!note.entries.some(item => item.id === clientId)) note.entries.push(entry);
-      delete note.resolved;
-    } else if (action === 'resolve') {
-      if (data.resolved) note.resolved = stamp;
-      else delete note.resolved;
     } else if (action === 'edit') {
       const edited = note.entries.find(item => item.id === entryId);
       if (edited) Object.assign(edited, {body, edited: stamp.ts});

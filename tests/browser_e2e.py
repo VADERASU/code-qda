@@ -1105,7 +1105,8 @@ class E2E(unittest.TestCase):
         card = "document.getElementById('note-card')"
         markers = "document.querySelectorAll('#note-layer .note-marker').length"
 
-        # A note on a passage nobody has coded, from the code popover.
+        # Selecting text offers codes only. Notes start from the Notes menu
+        # or a coded passage's card.
         b.js("""(() => {
             const display = document.querySelector('#text-display');
             const nodes = document.createTreeWalker(display, NodeFilter.SHOW_TEXT);
@@ -1115,19 +1116,23 @@ class E2E(unittest.TestCase):
             window.getSelection().setBaseAndExtent(node, start, node, start + 'How do you'.length);
             display.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
         })()""")
-        b.wait_for("!document.getElementById('popover').hidden && !document.getElementById('code-note').hidden")
-        self.press("#code-note")
+        b.wait_for("!document.getElementById('popover').hidden")
+        self.assertEqual(b.js("[...document.querySelectorAll('#popover-main-row button')].map(x => x.textContent)"),
+                         ["Apply"])
+        self.send_key("Escape", "Escape", 27)
+        b.wait_for("document.getElementById('popover').hidden")
+        b.js("window.getSelection().removeAllRanges()")
+
+        # A note on the whole document, from the Notes menu.
+        self.press("#notes-menu summary")
+        self.press(".notes-panel .notes-new")
         b.wait_for(f"!{card}.hidden && document.activeElement.matches('.note-compose .note-field')")
-        self.assertTrue(b.js("document.getElementById('popover').hidden"))
         b.call("Input.insertText", text="Asked before the demo started.")
         self.press(".note-compose .note-primary")
-        b.wait_for(f"{markers} === 1")
+        b.wait_for("document.getElementById('notes-count').textContent === '1'")
         [first] = json.loads(stored.read_text())
-        self.assertEqual((first["text"], first["codeIds"]), ("How do you", []))
-        self.assertTrue(b.js("""(() => {
-            const marker = document.querySelector('#note-layer .note-marker').getBoundingClientRect();
-            return marker.left >= document.getElementById('text-display').getBoundingClientRect().right;
-        })()"""), "the marker sits in the margin")
+        self.assertEqual((first["start"], first["codeIds"]), (None, []))
+        self.assertEqual(b.js(markers), 0)
         self.send_key("Escape", "Escape", 27)
         b.wait_for(f"{card}.hidden")
 
@@ -1142,9 +1147,13 @@ class E2E(unittest.TestCase):
         b.call("Input.insertText", text="Simulation comes first.")
         self.press(".note-about-choice input")
         self.press(".note-compose .note-primary")
-        b.wait_for(f"{markers} === 2")
+        b.wait_for(f"{markers} === 1")
         second = json.loads(stored.read_text())[1]
         self.assertEqual((second["start"], second["codeIds"]), (90, ["code-root1"]))
+        self.assertTrue(b.js("""(() => {
+            const marker = document.querySelector('#note-layer .note-marker').getBoundingClientRect();
+            return marker.left >= document.getElementById('text-display').getBoundingClientRect().right;
+        })()"""), "the marker sits in the margin")
         self.send_key("Escape", "Escape", 27)
         self.press("#text-display .coded")
         b.wait_for("document.querySelectorAll('#annotation-card .annotation-note').length === 1")
@@ -1161,20 +1170,21 @@ class E2E(unittest.TestCase):
         b.wait_for(f"!{card}.hidden && {card}.textContent.includes('Simulation comes first.')")
         self.assertFalse(b.js("document.getElementById('notes-menu').open"))
 
-        # Reply, resolve, and delete.
+        # Reply, then delete both comments: the note goes with them. Notes are
+        # never resolved.
         self.press(".note-thread-actions button")
         b.wait_for("document.activeElement.matches('.note-thread .note-field')")
         b.call("Input.insertText", text="Agreed.")
         self.press(".note-thread-actions .note-primary")
         b.wait_for(f"{card}.querySelectorAll('.note-entry').length === 2")
-        self.press(".note-thread-actions button:last-child")       # Resolve
-        b.wait_for(f"{markers} === 1")
-        self.assertIn("resolved", json.loads(stored.read_text())[1])
-        b.wait_for("document.getElementById('notes-count').textContent === '1'")
+        self.assertEqual(b.js(f"[...{card}.querySelectorAll('.note-thread-actions button')].map(x => x.textContent)"),
+                         ["Reply"])
         for entry in range(2):
             self.press(".note-entry .note-delete")
             self.press(".note-entry .note-delete.is-confirming")
             b.wait_for(f"{card}.querySelectorAll('.note-entry').length === {1 - entry}")
+        b.wait_for(f"{markers} === 0")
+        b.wait_for("document.getElementById('notes-count').textContent === '1'")
         self.assertEqual(len(json.loads(stored.read_text())), 1)
 
     def test_reading_width(self):
@@ -2284,7 +2294,6 @@ class E2E(unittest.TestCase):
             client.post(url, dict(ann, action="add", body="General observation"))
             linked = client.post(url, dict(ann, action="add", body="Check the coding", codeIds=[ann["codeId"]])).json()
         client.post(url, dict(action="reply", id=linked["id"], body="Follow-up on training"))
-        client.post(url, dict(action="resolve", id=linked["id"], resolved=True))
         b.go(f"http://localhost:{server.port}/")
         b.wait_for("!!document.querySelector('.code-related')")
         b.js("document.querySelector('.code-related').click()")
@@ -2302,9 +2311,7 @@ class E2E(unittest.TestCase):
 
         choose("mode", "coded")
         self.assertEqual(b.js(count), 4)
-        choose("status", "open")
-        self.assertEqual(b.js(count), 3)
-        choose("status", "resolved")
+        self.assertFalse(b.js("!!document.getElementById('related-status')"))
         choose("search", "TRAINING", "input")
         self.assertEqual(b.js(count), 1)
         self.assertIn("Follow-up", b.js("document.getElementById('related-list').textContent"))
@@ -2315,7 +2322,6 @@ class E2E(unittest.TestCase):
         b.wait_for(f"{count} === 1")
         self.assertEqual(b.js("document.getElementById('related-search').value"), "TRAINING")
         choose("scope", "current")
-        choose("status", "all")
         choose("search", "", "input")
         self.assertEqual(b.js(count), 2)
         choose("mode", "linked")
@@ -2428,13 +2434,16 @@ class E2E(unittest.TestCase):
         b.call("Input.insertText", text="Offline reply")
         self.press(".note-thread-actions .note-primary")
         b.wait_for("document.querySelectorAll('.note-entry').length === 2")
-        self.press(".note-thread-actions button:last-child")
-        b.wait_for("!!document.querySelector('.note-resolved')")
         self.assertTrue(b.js(pending))
         self.press(".note-close")
         b.js("document.querySelector('.code-related').click()")
         self.assertEqual(b.js("document.getElementById('related-scope').value"), "current")
-        self.assertIn("Resolved", b.js("document.getElementById('related-list').textContent"))
+        b.js("""(() => {
+            const search = document.getElementById('related-search');
+            search.value = 'offline reply';
+            search.dispatchEvent(new Event('input'));
+        })()""")
+        self.assertIn("Offline reply", b.js("document.getElementById('related-list').textContent"))
         self.press("#related-notes header button")
         self.press("#notes-menu summary")
         self.press(".notes-new")
@@ -2468,7 +2477,6 @@ class E2E(unittest.TestCase):
         b.wait_for(f"({pending}).then(value => !value)")
         old, new = json.loads(path.read_text())
         self.assertEqual(old["entries"][1]["body"], "Offline reply")
-        self.assertEqual(old["resolved"]["by"], "carol")
         self.assertEqual([e["body"] for e in new["entries"]], ["Revised thread"])
         self.assertEqual(json.loads((root / "codes.json").read_text())[0]["memo"], "Definition on the plane")
 

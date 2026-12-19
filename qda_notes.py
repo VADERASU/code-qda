@@ -10,8 +10,7 @@ exactly one coding, because no two codings share both.
 On disk, <stem>.notes.json beside the .md is a list of
 
     {"id", "start", "end", "text", "codeIds": [...],
-     "entries": [{"id", "body", "ts", "by"?, "edited"?}],
-     "resolved"?: {"ts", "by"?}, "stale"?: true}
+     "entries": [{"id", "body", "ts", "by"?, "edited"?}], "stale"?: true}
 
 A note whose start and end are null is about the whole document. A memo is a
 note with one entry; replies make it a thread. Everyone in a project sees
@@ -101,9 +100,6 @@ def _clean_note(raw):
             code_ids.append(code_id)
     note = {"id": raw["id"], "start": start, "end": end, "text": text,
             "codeIds": code_ids, "entries": entries}
-    resolved = _stamp(raw.get("resolved"))
-    if resolved:
-        note["resolved"] = resolved
     if raw.get("stale") is True:
         note["stale"] = True
     return note
@@ -382,7 +378,6 @@ def _reply_to(request: Handler, notes, data):
     if len(note["entries"]) >= MAX_ENTRIES:
         raise _Refused(400, "This note has too many replies.")
     note["entries"].append(_entry(request, body, data.get("clientId")))
-    note.pop("resolved", None)  # a reply reopens the discussion
 
 
 def _edit(request: Handler, notes, data):
@@ -401,20 +396,6 @@ def _delete(request: Handler, notes, data):
     note["entries"].remove(entry)
     if not note["entries"]:
         notes.remove(note)
-
-
-def _resolve(request: Handler, notes, data):
-    note = _find(notes, data)
-    if "lastEntry" in data and data["lastEntry"] != note["entries"][-1]["id"]:
-        raise _Refused(409, "This discussion changed on another device.")
-    if data.get("resolved") is True:
-        note["resolved"] = {"ts": now_stamp()}
-        if _author(request):
-            note["resolved"]["by"] = _author(request)
-    elif data.get("resolved") is False:
-        note.pop("resolved", None)
-    else:
-        raise _Refused(400, "Say whether the note is resolved.")
 
 
 def _already_added(request: Handler, notes, data):
@@ -439,7 +420,7 @@ def _already_added(request: Handler, notes, data):
 
 
 def change_notes(request: Handler, params):
-    """Add a note, or reply to, edit, delete or resolve one. Runs under the
+    """Add a note, or reply to, edit or delete one. Runs under the
     project lock; answers with every note on the document, so the tab also
     picks up what others changed."""
     md_path = _document(request, params)
@@ -467,8 +448,6 @@ def change_notes(request: Handler, params):
             _edit(request, notes, data)
         elif action == "delete":
             _delete(request, notes, data)
-        elif action == "resolve":
-            _resolve(request, notes, data)
         else:
             raise _Refused(400, "Unknown action.")
     except _Refused as refused:

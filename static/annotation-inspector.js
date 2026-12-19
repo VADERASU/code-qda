@@ -347,15 +347,13 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
         hide();
         onOpenNotes(passage, r, {noteId: note.id});
       });
-      item.classList.toggle('is-resolved', Boolean(note.resolved));
       const body = document.createElement('span');
       body.className = 'annotation-note-body';
       body.textContent = first.body;
       const meta = document.createElement('span');
       meta.className = 'annotation-note-meta';
       meta.textContent = [first.by, timeAgo(first.ts),
-        replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`,
-        note.resolved && 'resolved'].filter(Boolean).join(' · ');
+        replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`].filter(Boolean).join(' · ');
       appendRelatedCodes(item, note);
       item.append(body, meta);
       if (spans.size > 1) {

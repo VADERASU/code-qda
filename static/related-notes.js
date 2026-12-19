@@ -37,11 +37,9 @@ function resultButton({file, note}, entry, query) {
   const item = document.createElement('button');
   item.type = 'button';
   item.className = 'notes-item';
-  item.classList.toggle('is-resolved', Boolean(note.resolved));
   const date = new Date(entry.ts);
   const meta = [entry !== note.entries[0] && 'Reply', entry.by,
-    Number.isFinite(date.getTime()) && date.toLocaleDateString(),
-    note.resolved ? 'Resolved' : 'Open', note.stale && 'Text changed'];
+    Number.isFinite(date.getTime()) && date.toLocaleDateString(), note.stale && 'Text changed'];
   item.append(line('related-file', file), line('notes-item-quote', excerpt(note.text, query, 140)));
   appendRelatedCodes(item, note);
   item.append(line('notes-item-body', excerpt(entry.body, query, 240)),
@@ -54,7 +52,6 @@ export function createRelatedNotes({notes, openFile, offline}) {
   const code = document.getElementById('related-code');
   const scope = document.getElementById('related-scope');
   const mode = document.getElementById('related-mode');
-  const status = document.getElementById('related-status');
   const search = document.getElementById('related-search');
   const summary = document.getElementById('related-summary');
   const list = document.getElementById('related-list');
@@ -87,7 +84,6 @@ export function createRelatedNotes({notes, openFile, offline}) {
     for (const row of rows) {
       const {file, note, coded} = row;
       if (mode.value === 'linked' ? !note.codeIds.includes(codeId) : !coded) continue;
-      if (status.value !== 'all' && Boolean(note.resolved) !== (status.value === 'resolved')) continue;
       const hit = note.entries.find(e => matches(e.body) || matches(e.by));
       if (!hit && !matches(file) && !matches(note.text)) continue;
       if (++count > limit) continue;
@@ -99,7 +95,7 @@ export function createRelatedNotes({notes, openFile, offline}) {
     summary.textContent = total + (mode.value === 'linked'
       ? ' · Linked to this code' : ' · Includes general notes on these passages');
     if (!items.length) {
-      summary.textContent = query || status.value !== 'all' ? 'No notes match these filters.'
+      summary.textContent = query ? 'No notes match this search.'
         : mode.value === 'linked' ? 'No notes link to this code. Try “All notes on coded passages”.'
         : 'No notes on passages currently marked with this code.';
     }
@@ -183,7 +179,7 @@ export function createRelatedNotes({notes, openFile, offline}) {
     if (scope.value === 'project' && !project && !loading) loadProject();
     else render();
   }
-  scope.onchange = mode.onchange = status.onchange = search.oninput = filter;
+  scope.onchange = mode.onchange = search.oninput = filter;
   dialog.onclose = () => {
     if (dialog.open) return;
     ++generation;
@@ -196,7 +192,6 @@ export function createRelatedNotes({notes, openFile, offline}) {
     codeId = id;
     scope.value = state.currentFile && offline() ? 'current' : 'project';
     mode.value = 'linked';
-    status.value = 'all';
     search.value = '';
     show();
   };

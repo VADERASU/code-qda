@@ -199,17 +199,16 @@ batch. Other file types work without the PDF tools.
   replacement text, then click **Save span**. **Cancel** or **Esc** discards
   the preview. Focus a handle and use Left/Right arrow keys for precise
   adjustments.
-- **Add a passage note** by selecting text and choosing **Note** beside **Apply**,
-  or choose **Add passage note** in a coded passage's card. Leave **Related
-  codes** unchecked for a general observation. Select one or more codes to
-  discuss how they apply here. **More → Comment on this coding** preselects
-  that code. These choices only link the note to codes already on the passage.
-  A yellow marker in the margin shows each passage with open notes.
-  Click it to read the notes, reply, edit or
-  delete your own comments, and **Resolve** a discussion. Resolved notes leave
-  the margin and stay in the list. **Notes** in the file bar lists every note
-  in the document. Choose **+ Add document note** there to comment on the
-  whole document. Everyone in the project sees every note.
+- **Add a passage note** by choosing **Add passage note** in a coded passage's
+  card. Leave **Related codes** unchecked for a general observation. Select
+  one or more codes to discuss how they apply here. **More → Comment on this
+  coding** preselects that code. These choices only link the note to codes
+  already on the passage. A yellow marker in the margin shows each passage
+  with notes. Click it to read the notes, reply, or edit or delete your own
+  comments. A note stays until all of its comments are deleted. **Notes** in
+  the file bar lists every note in the document. Choose **+ Add document
+  note** there to comment on the whole document. Everyone in the project sees
+  every note.
 
   Notes move with their passage when the text is corrected. A note about a
   coding moves with it when you resize the coding or move it to another code.
@@ -223,7 +222,7 @@ batch. Other file types work without the PDF tools.
   to that code, even if its coding was removed. **All notes on coded passages**
   shows every note on the exact passages currently marked with that code,
   including general observations. Each search covers the selected code only.
-  Search text, replies, authors or filenames and filter by status. The search
+  Search text, replies, authors or filenames. The search
   starts across the entire project when online. **Current document** works
   offline and includes changes waiting to sync. Select a result to read the
   thread, then **Back to results** to continue with the same filters.
@@ -277,7 +276,7 @@ batch. Other file types work without the PDF tools.
   Child codes inherit their parent's color. Codes appear even before they
   have annotations. **Prune** in the overview keeps codes with a coding, a
   codebook memo or a passage note anywhere in the project, along with their parents.
-  Resolved notes and notes on changed text still count.
+  Notes on changed text still count.
 
 Coding changes save automatically. The status below **Search codes** shows
 whether the save succeeded.
@@ -289,8 +288,7 @@ seconds per figure. **Available offline** means you can reopen the transcript
 on the same device and keep coding, figures included. On a phone the label
 appears only while saving or offline. Offline edits
 save to the device and sync when the app can reach the server again.
-You can add notes, reply, edit or delete your comments and resolve discussions
-offline. Open **Notes** to retry a sync or copy text from a rejected change
+You can add notes, reply, and edit or delete your comments offline. Open **Notes** to retry a sync or copy text from a rejected change
 before dismissing it. Audio verification needs a connection. Signing out
 clears local copies, including unsynced drafts. When the server is updated,
 the next page load brings the new version.

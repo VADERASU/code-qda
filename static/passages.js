@@ -230,13 +230,11 @@ export function renderPassages(container, codeId, passages, actions, saved) {
       controls.append(recode);
     }
     if (p.notes.length) {
-      const unresolved = p.notes.filter(n => !n.resolved).length;
       const notes = h('details', {class: 'passage-notes', open: view.threads.has(p.key)},
-        h('summary', {}, count(p.notes.length, 'note') + (unresolved ? ` · ${unresolved} open` : ' · resolved')));
+        h('summary', {}, count(p.notes.length, 'note')));
       notes.ontoggle = () => setMember(view.threads, p.key, notes.open);
       for (const note of p.notes) {
-        const meta = [note.by, note.resolved && 'Resolved',
-          note.comments > 1 && count(note.comments, 'comment')].filter(Boolean);
+        const meta = [note.by, note.comments > 1 && count(note.comments, 'comment')].filter(Boolean);
         notes.append(button([meta.length ? h('strong', {}, meta.join(' · ')) : null,
           h('span', {}, note.body), h('span', {}, 'Open discussion ↗')], () => open(note)));
       }

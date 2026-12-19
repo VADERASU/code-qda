@@ -42,7 +42,6 @@ const dom = {
   codeSuggestions: document.getElementById('code-suggestions'),
   codeChoiceHint: document.getElementById('code-choice-hint'),
   codeSave: document.getElementById('code-save'),
-  codeNote: document.getElementById('code-note'),
   selectionBar: document.getElementById('selection-bar'),
   selectionBarText: document.getElementById('selection-bar-text'),
   selectionCode: document.getElementById('selection-code-btn'),
@@ -977,7 +976,6 @@ function renderCodeSuggestions(query) {
 function openCodePopover({rect, range = null, anchorRange = null, initialText = '', onPick}) {
   cancelAnnotationResize();
   popoverOnPick = onPick;
-  dom.codeNote.hidden = true;
   const lines = range ? lineRects(range) : [];
   // For an existing passage, use the line beside the clicked action. For a
   // fresh selection, the live caret range follows the end of the user's drag.
@@ -1012,10 +1010,7 @@ function openPopoverForSpan({start, end, text, typeset}, rect, anchorRange = nul
     initialText: anchorRange && !typeset && query.split(/\s+/).length <= 3 ? query : '',
     onPick: codeId => uiHandlers.onApplyCode(codeId)
   });
-  if (!dom.popover.hidden) {
-    state.pendingSelection = {start, end, text: state.rawText.slice(start, end)};
-    dom.codeNote.hidden = !notes.available();
-  }
+  if (!dom.popover.hidden) state.pendingSelection = {start, end, text: state.rawText.slice(start, end)};
 }
 
 // Open the same combobox to move an existing annotation to another code.
@@ -1262,15 +1257,6 @@ export function bindUiEvents(handlers) {
 
   dom.codeSave.addEventListener('click', () => {
     if (highlightIndex >= 0) chooseSuggestion(highlightIndex);
-  });
-  // A note instead of, or as well as, a code: the passage stays the same.
-  dom.codeNote.addEventListener('click', () => {
-    const selection = state.pendingSelection;
-    if (!selection) return;
-    const rect = dom.popover.getBoundingClientRect();
-    hidePopover();
-    window.getSelection()?.removeAllRanges();
-    notes.open(selection, rect, {compose: true});
   });
   dom.codeInput.addEventListener('input', () => {
     renderCodeSuggestions(dom.codeInput.value);
