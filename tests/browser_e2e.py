@@ -434,6 +434,26 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js("document.querySelector('#text-display p:last-child').getBoundingClientRect().top < innerHeight"))
         self.assertIn("Another edit. ", path.read_text())
 
+    def test_phone_edits_from_the_more_button(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        (project.md_dir / "alpha.tx.json").unlink()
+        server = support.local_server(self, project)
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("!!document.querySelector('#text-display .coded')")
+        self.press("#more-btn")
+        self.assertEqual(b.js("[...document.querySelectorAll('#file-actions .action-list button')].map(x => x.textContent)"),
+                         ["Edit", "Reading settings"])
+        self.press("#file-actions .action-list button")
+        b.wait_for("document.activeElement === document.querySelector('#inline-editor textarea')")
+        # Only the title, Cancel and Save changes are left in the bar.
+        self.assertEqual(b.js("""[...document.querySelector('#file-bar-inner').children]
+            .filter(x => x.getClientRects().length).map(x => x.id)"""), ["file-bar-name", "inline-cancel", "inline-save"])
+        self.press("#inline-cancel")
+        b.wait_for("document.getElementById('inline-editor').hidden && document.activeElement.id === 'more-btn'")
+
     def test_inline_editor_protects_coded_passages(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))
@@ -858,13 +878,42 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("getComputedStyle(document.getElementById('code-input')).fontSize"), "16px")
         # The file bar is one row, its buttons as tall as the toggle beside it.
         self.assertTrue(b.js("""(() => {
-            const rows = ['#sidebar-toggle', '#reading-settings summary', '#verify-btn']
+            const rows = ['#sidebar-toggle', '#passages-menu summary', '#notes-menu summary', '#more-btn']
                 .map(selector => document.querySelector(selector).getBoundingClientRect());
-            return rows.every(r => r.top === rows[0].top && r.height === rows[0].height)
+            return rows.every(r => r.top === rows[0].top && r.height === 44 && r.width === 44)
+                && document.getElementById('file-bar-name').clientWidth > 150
                 && rows.at(-1).right <= innerWidth
                 && document.getElementById('file-bar').getBoundingClientRect().height < 56;
         })()"""), "the file bar wraps on a phone")
-        self.assertEqual(b.js("document.getElementById('verify-btn').innerText.trim()"), "Verify")
+        # No theme gives the toggle its box back, and the note count is legible.
+        for theme in ("warm", "dark", "light"):
+            b.js(f"""(() => {{ const select = document.getElementById('reading-theme');
+                select.value = '{theme}'; select.dispatchEvent(new Event('change')); }})()""")
+            self.assertEqual(b.js("getComputedStyle(document.getElementById('sidebar-toggle')).backgroundColor"),
+                             "rgba(0, 0, 0, 0)", theme)
+            self.assertEqual(b.js("""(() => {
+                const count = document.getElementById('notes-count'), was = count.textContent;
+                count.textContent = '2';
+                const same = getComputedStyle(count).color === getComputedStyle(document.getElementById('main')).backgroundColor;
+                count.textContent = was;
+                return same; })()"""), True, theme)
+        # The rest is behind the ⋯ button.
+        for selector in ("#verify-btn", "#edit-text-btn", "#clean-ocr-btn", "#reading-settings summary"):
+            self.assertEqual(b.js(f"document.querySelector('{selector}').getClientRects().length"), 0, selector)
+        sheet = "document.getElementById('file-actions')"
+        items = "[...document.querySelectorAll('#file-actions .action-list button')]"
+        self.tap("#more-btn")
+        b.wait_for(f"{sheet}.open")
+        self.assertEqual(b.js(f"{sheet}.querySelector('h2').textContent"), "alpha.md")
+        self.assertEqual(b.js(f"{items}.map(x => x.textContent)"), ["Verify against audio", "Reading settings"])
+        self.tap("#file-actions .action-list button:last-child")
+        b.wait_for(f"!{sheet}.open && document.getElementById('reading-settings').open")
+        self.assertTrue(b.js("""(() => {
+            const r = document.querySelector('.reading-panel').getBoundingClientRect();
+            return r.width > 250 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+        })()"""), "the reading settings do not fit a phone")
+        self.send_key("Escape", "Escape", 27)
+        b.wait_for("!document.getElementById('reading-settings').open && document.activeElement.id === 'more-btn'")
 
         # One tap on a coded passage pins its card; a tap on blank space closes it.
         card = "document.getElementById('annotation-card')"
@@ -2656,8 +2705,8 @@ class E2E(unittest.TestCase):
         self.assertNotIn("memo", b.js("document.querySelector('.code-label').innerText.toLowerCase()"))
         self.tap(".code-more")
         b.wait_for("document.getElementById('code-actions').open")
-        self.assertEqual(b.js("document.querySelector('.code-actions-list button').textContent"), "Add codebook memo")
-        self.tap(".code-actions-list button")
+        self.assertEqual(b.js("document.querySelector('#code-actions .action-list button').textContent"), "Add codebook memo")
+        self.tap("#code-actions .action-list button")
         b.wait_for("document.activeElement.id === 'memo-field'")
         b.call("Input.insertText", text="Example definition")
         self.tap("#memo-save")
@@ -2666,14 +2715,14 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("document.getElementById('memo-field').value"), "Example definition")
         self.tap("#memo-cancel")
         self.tap(".code-more")
-        self.assertEqual(b.js("document.querySelector('.code-actions-list button').textContent"), "Edit codebook memo")
+        self.assertEqual(b.js("document.querySelector('#code-actions .action-list button').textContent"), "Edit codebook memo")
         self.tap("#code-actions form button")
         b.wait_for("!document.getElementById('code-actions').open")
         self.assertTrue(b.js("document.body.classList.contains('sidebar-open')"))
         self.tap(".code-more")
-        self.assertEqual(b.js("document.querySelector('.code-actions-list button:nth-child(2)').textContent"),
+        self.assertEqual(b.js("document.querySelector('#code-actions .action-list button:nth-child(2)').textContent"),
                          "View related notes")
-        self.tap(".code-actions-list button:nth-child(2)")
+        self.tap("#code-actions .action-list button:nth-child(2)")
         b.wait_for("document.getElementById('related-summary').textContent.includes('No notes')")
         self.assertTrue(b.js("""(() => {
             const d = document.getElementById('related-notes');
@@ -3693,8 +3742,12 @@ class E2E(unittest.TestCase):
             self.assertTrue(b.js("document.querySelector('.vf-actions').getBoundingClientRect().top >= "
                                  "document.querySelector('.vf-body').getBoundingClientRect().bottom"))
             self.press("#vf-exit")
-            b.wait_for("document.activeElement.id === 'verify-btn'")
-            self.assertTrue(b.js("document.querySelector('#verify-btn').getBoundingClientRect().right <= innerWidth"))
+            # Verify is behind the ⋯ button on a phone, which also starts it.
+            b.wait_for("document.activeElement.id === 'more-btn'")
+            self.assertTrue(b.js("document.querySelector('#more-btn').getBoundingClientRect().right <= innerWidth"))
+            self.press("#more-btn")
+            self.press("#file-actions .action-list button:first-child")
+            b.wait_for("!document.querySelector('#verify-view').hidden && !!document.querySelector('#vf-exit')")
         finally:
             b.call("Emulation.clearDeviceMetricsOverride")
 

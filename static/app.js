@@ -1,6 +1,7 @@
 import {BASE, apiFetch, apiPost, apiRead, isTransientRequestError, requestSession, toSignIn} from './api.js';
 import {renderPassages} from './passages.js';
 import {initReading} from './reading.js';
+import {focusBarControl} from './file-actions.js';
 import {initKeepPlace} from './keep-place.js';
 import {initSession} from './session.js';
 import {createOfflineCoding} from './offline-coding.js';
@@ -140,7 +141,7 @@ initVerify(verifyView, async (dirty, span) => {
     restorePlace();
   }
   if (state.currentFile === reviewedFile && !verifyButton.disabled && !verifyButton.hidden && !isVerifying()) {
-    verifyButton.focus({preventScroll: true});
+    focusBarControl(verifyButton);
   }
 });
 

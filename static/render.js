@@ -3,6 +3,7 @@ import {PAST, bottomOf, firstVisibleIndex, markPlace, placeAt, readingLine} from
 import {searchCodes} from './code-search.js';
 import {createAnnotationResizer} from './annotation-resize.js';
 import {createAnnotationInspector} from './annotation-inspector.js';
+import {openActionSheet} from './action-sheet.js';
 import {createNotes} from './notes.js';
 import {createDocumentPassages} from './document-passages.js';
 import {lineRects} from './text-geometry.js';
@@ -286,22 +287,7 @@ function canDeleteCode(node, localCount) {
 // Both code trees use the same actions. On touch screens, keep only the
 // saved memo shortcut in the row and give each action a full-width button.
 function showCodeActions(node, actions) {
-  const dialog = document.getElementById('code-actions');
-  document.getElementById('code-actions-title').textContent = node.name;
-  const list = dialog.querySelector('.code-actions-list');
-  list.replaceChildren();
-  for (const action of actions) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = action.title;
-    if (action.remove) button.className = 'remove-code';
-    button.onclick = () => {
-      dialog.close();
-      action.run();
-    };
-    list.append(button);
-  }
-  dialog.showModal();
+  openActionSheet(document.getElementById('code-actions'), node.name, actions);
 }
 
 function appendCodeActions(label, node, handlers, localCount = 0) {

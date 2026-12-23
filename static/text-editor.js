@@ -1,4 +1,5 @@
 import {apiUrl} from './api.js';
+import {focusBarControl} from './file-actions.js';
 import {clearPlace, firstVisibleIndex, readingLine} from './place.js';
 
 const main = document.getElementById('main');
@@ -133,7 +134,7 @@ export function initTextEditor(edit, clean, {snapshot, saved, restore}) {
       // The text has rewrapped since, so the old scroll position is elsewhere.
       else if (scrollTop > 0 && offset != null && main.clientWidth !== width) restore(offset);
       else main.scrollTop = scrollTop;
-      edit.focus({preventScroll: true});
+      focusBarControl(edit);
     }
     field.readOnly = false;
     field.value = '';

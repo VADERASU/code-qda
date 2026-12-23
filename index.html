@@ -73,7 +73,7 @@
   </div>
   <dialog id="code-actions" aria-labelledby="code-actions-title">
     <h2 id="code-actions-title" tabindex="-1" autofocus></h2>
-    <div class="code-actions-list"></div>
+    <div class="action-list"></div>
     <form method="dialog"><button>Cancel</button></form>
   </dialog>
   <dialog id="memo-dialog" aria-labelledby="memo-title">
@@ -143,12 +143,17 @@
         <div class="passages-panel" role="group" aria-label="Coded passages in this document" tabindex="-1"></div>
       </details>
       <details id="notes-menu">
-        <summary>Notes<span id="notes-count"></span></summary>
+        <summary>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3.5 2.5h9a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H8L4.8 14v-2.5H3.5A1.5 1.5 0 0 1 2 10V4a1.5 1.5 0 0 1 1.5-1.5z"/>
+          </svg>
+          <span class="file-bar-label">Notes</span><span id="notes-count"></span>
+        </summary>
         <div class="notes-panel" role="group" aria-label="Notes in this document"></div>
       </details>
       <details id="reading-settings">
         <summary>Reading</summary>
-        <div class="reading-panel">
+        <div class="reading-panel" tabindex="-1">
           <label for="reading-font">Font</label>
           <select id="reading-font" name="font">
             <option value="system">System sans serif</option>
@@ -190,11 +195,21 @@
           <button id="reading-reset" type="button">Reset reading preferences</button>
         </div>
       </details>
-      <button id="verify-btn" title="Check the transcript against the audio">Verify<span class="file-bar-wide"> against audio</span></button>
+      <button id="verify-btn" title="Check the transcript against the audio">Verify against audio</button>
+      <button id="more-btn" type="button" aria-haspopup="dialog" aria-controls="file-actions" aria-label="More actions" title="More actions">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <circle cx="2.8" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13.2" cy="8" r="1.3"/>
+        </svg>
+      </button>
     </div>
     <div id="passage-stepper" role="group" aria-label="Step through passages" hidden></div>
     <p id="inline-message" role="status"></p>
   </div>
+  <dialog id="file-actions" aria-labelledby="file-actions-title">
+    <h2 id="file-actions-title" tabindex="-1" autofocus></h2>
+    <div class="action-list"></div>
+    <form method="dialog"><button>Cancel</button></form>
+  </dialog>
   <dialog id="text-editor" aria-labelledby="editor-title">
     <h2 id="editor-title"></h2>
     <p id="editor-file"></p>

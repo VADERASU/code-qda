@@ -404,12 +404,20 @@ html, body { overscroll-behavior: none; }
   .code-label button.code-count { min-width: 36px; height: 28px; font-size: 13px; text-align: center; }
   .code-label :is(.code-count, .code-more) { order: 1; }
 }
-#code-actions, #sidebar #memo-dialog {
+/* In #main, a sheet follows the transcript's reading theme. */
+#file-actions {
+  --side-bg: var(--reading-control);
+  --side-fg: var(--reading-fg);
+  --side-border: var(--reading-border);
+  --side-hover: var(--reading-bg);
+}
+#main[data-reading-theme="dark"] #file-actions { --side-accent: #8ab4f8; }
+#code-actions, #file-actions, #sidebar #memo-dialog {
   background: var(--side-bg, #fff);
   color: var(--side-fg, #222);
   border: 1px solid var(--side-border, #ddd);
 }
-#code-actions {
+:is(#code-actions, #file-actions) {
   margin: auto auto max(12px, env(safe-area-inset-bottom));
   padding: 8px;
   width: min(390px, 94vw);
@@ -417,9 +425,9 @@ html, body { overscroll-behavior: none; }
   border-radius: 16px;
   box-shadow: 0 12px 48px #0003;
 }
-#code-actions::backdrop { background: #10182866; }
-#code-actions-title { padding: 10px 12px; font-size: 15px; overflow-wrap: anywhere; outline: none; }
-#code-actions button {
+:is(#code-actions, #file-actions)::backdrop { background: #10182866; }
+:is(#code-actions-title, #file-actions-title) { padding: 10px 12px; font-size: 15px; overflow-wrap: anywhere; outline: none; }
+:is(#code-actions, #file-actions) button {
   display: block;
   width: 100%;
   min-height: 46px;
@@ -433,9 +441,10 @@ html, body { overscroll-behavior: none; }
   text-align: left;
   cursor: pointer;
 }
-#code-actions button:active { background: var(--side-hover, #eef3f8); }
-#code-actions button.remove-code { color: var(--side-error, #b3261e); }
-#code-actions form button { text-align: center; color: var(--side-accent, #1a73e8); }
+:is(#code-actions, #file-actions) button:disabled { opacity: .5; cursor: default; }
+:is(#code-actions, #file-actions) button:active:not(:disabled) { background: var(--side-hover, #eef3f8); }
+:is(#code-actions, #file-actions) button.remove-code { color: var(--side-error, #b3261e); }
+:is(#code-actions, #file-actions) form button { text-align: center; color: var(--side-accent, #1a73e8); }
 #memo-dialog label { font-size: 13px; color: var(--side-muted, #556); }
 #memo-dialog footer button:not(#memo-save), #memo-field {
   background: var(--side-control, #fff);
@@ -1716,7 +1725,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 #file-bar-inner > button:hover:not(:disabled) { border-color: var(--reading-fg); }
 #file-bar-inner > button:disabled { opacity: .55; cursor: default; }
 #main.editing #passage-stepper,
-#main.editing #file-bar-inner > :is(#passages-menu, #notes-menu, #reading-settings, #offline-status, #clean-ocr-btn, #edit-text-btn, #verify-btn) {
+#main.editing #file-bar-inner > :is(#passages-menu, #notes-menu, #reading-settings, #offline-status, #clean-ocr-btn, #edit-text-btn, #verify-btn, #more-btn) {
   display: none;
 }
 #file-bar-inner #inline-save { color: white; border-color: #1967c2; background: #1967c2; }
@@ -1867,7 +1876,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   background: var(--reading-control);
 }
 :is(#reading-settings, #notes-menu, #passages-menu) summary::-webkit-details-marker { display: none; }
-#passages-menu summary svg { display: none; }
+:is(#notes-menu, #passages-menu) summary svg, #more-btn { display: none; }
+.reading-panel:focus { outline: none; }
 :is(#reading-settings, #notes-menu, #passages-menu)[open] summary { border-color: var(--reading-fg); }
 .reading-panel {
   position: absolute;
@@ -1902,7 +1912,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .reading-panel p, .reading-panel button { grid-column: 1 / -1; }
 .reading-panel p { color: var(--reading-muted); font-size: 12px; }
 .reading-panel button { cursor: pointer; }
-:is(#reading-settings, #notes-menu, #passages-menu) :focus-visible, #verify-btn:focus-visible { outline: 2px solid var(--reading-outline); outline-offset: 2px; }
+:is(#reading-settings, #notes-menu, #passages-menu) :focus-visible, #file-bar-inner > button:focus-visible { outline: 2px solid var(--reading-outline); outline-offset: 2px; }
 #main[data-reading-theme="dark"] .reading-panel select { color-scheme: dark; }
 .file-audio-badge { flex-shrink: 0; color: var(--side-muted, #888); }
 .file-audio-badge.file-audio-available { color: var(--side-link, #174ea6); }
@@ -2226,24 +2236,57 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   /* The sidebar's own move and color actions open these over it. */
   body.sidebar-open :is(#popover, #color-picker) { z-index: 310; }
   #resize-handle { display: none; }
-  /* One row, as tall as the toggle beside it. */
-  #file-bar { padding: 6px 10px; }
-  #file-bar-inner { flex-wrap: nowrap; gap: 6px; }
-  #file-bar-name { min-width: 0; font-size: 13px; }
-  :is(#reading-settings, #notes-menu, #passages-menu) summary, #file-bar-inner > button {
-    display: flex;
-    align-items: center;
+  /* One row: the title, then icons without boxes, a finger wide each. */
+  #file-bar { padding: 2px 2px 2px 10px; }
+  #file-bar-inner { flex-wrap: nowrap; gap: 0; }
+  #file-bar-name { min-width: 0; margin-right: 6px; font-size: 15px; color: var(--reading-fg); }
+  #offline-status { max-width: 84px; margin-right: 6px; line-height: 1.2; }
+  :is(#notes-menu, #passages-menu) summary, #file-bar-inner > #more-btn {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+  }
+  :is(#notes-menu, #passages-menu)[open] summary, :is(#notes-menu, #passages-menu) summary:active, #file-bar-inner > #more-btn:active {
+    background: color-mix(in srgb, var(--reading-outline) 16%, transparent);
+  }
+  :is(#notes-menu, #passages-menu) summary svg, #more-btn svg { display: block; width: 20px; height: 20px; }
+  :is(#notes-menu, #passages-menu, #more-btn) :focus-visible, #more-btn:focus-visible { outline-offset: -3px; }
+  /* The words stay for screen readers. */
+  .file-bar-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #passages-count { display: none; }
+  #notes-menu #notes-count:not(:empty) {
+    position: absolute;
+    top: 5px;
+    left: 24px;
+    min-width: 16px;
+    margin: 0;
+    padding: 0 4px;
+    border-radius: 8px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+  }
+  #notes-menu #notes-count:not(:empty, .needs-attention) { background: var(--reading-outline); color: var(--reading-bg); }
+  /* Behind ⋯ (file-actions.js). Reading settings still open under the bar. */
+  #file-bar-inner > :is(#edit-text-btn, #clean-ocr-btn, #verify-btn), #reading-settings summary { display: none; }
+  #file-bar-inner :is(.reading-panel, .notes-panel, .passages-panel) { right: 8px; }
+  /* Editing leaves only Cancel and Save changes, which keep their boxes. */
+  #main.editing #file-bar { padding: 6px 10px; }
+  #main.editing #file-bar-inner { gap: 6px; }
+  #file-bar-inner > :is(#inline-cancel, #inline-save) {
     height: 36px;
     padding: 0 12px;
     border-radius: 6px;
     font-size: 14px;
     white-space: nowrap;
   }
-  .file-bar-wide { display: none; }
-  /* No room for another word in the row: the menu keeps only its icon. */
-  #passages-menu .file-bar-label, #passages-count { display: none; }
-  #passages-menu summary { padding: 0 9px; }
-  #passages-menu summary svg { display: block; }
   /* Only say so when it matters: the transcript is open without a connection. */
   #offline-status[data-state="ready"] { display: none; }
 }
@@ -2277,6 +2320,15 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 @media (max-width: 600px) {
   #sidebar-toggle { position: fixed; top: 6px; left: 6px; }
+  /* In the file bar it is one more icon; elsewhere it floats and keeps its box. */
+  body:has(#main[data-reading-theme] #file-bar:not([hidden])) #sidebar-toggle {
+    top: 2px;
+    left: 2px;
+    width: 44px;
+    height: 44px;
+    border-color: transparent;
+    background: none;
+  }
 }
 /* Tablets: the sidebar stays beside the transcript until the button hides it. */
 @media (min-width: 601px) and (any-pointer: coarse) {

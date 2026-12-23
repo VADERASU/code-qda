@@ -117,7 +117,8 @@ batch. Other file types work without the PDF tools.
   background, and code marks. Transcripts start at 20 px with moderate spacing
   and light annotation fills. Choose underlines or hide the marks for a quieter
   reading view; coded passages remain inspectable. Preferences stay in this
-  browser across files and refreshes. Font, size, and spacing also apply to the
+  browser across files and refreshes. On a phone, tap **⋯** at the top right
+  and choose **Reading settings**. Font, size, and spacing also apply to the
   audio verification text. **Reset reading preferences** restores the defaults.
 - **Resize Files** by dragging the divider above Codes. Files starts compact
   and scrolls independently, leaving most of the sidebar for Codes.
@@ -151,7 +152,9 @@ batch. Other file types work without the PDF tools.
   of the transcript; tap it to open the same popover. Tap a highlight to pin
   its card. On a phone, the code popover sits along the bottom of the screen
   above the keyboard, and the sidebar is hidden: tap the ☰ button at the
-  top left to open Files and Codes. On a tablet the sidebar sits beside the
+  top left to open Files and Codes. The icons at the top right open Passages
+  and Notes; **⋯** holds **Edit**, **Clean OCR**, **Verify against audio** and
+  **Reading settings**. On a tablet the sidebar sits beside the
   transcript, and the same button hides or shows it.
 - **Drag a code onto another** in the sidebar to nest it. Drop between codes
   to place it at that level, including promoting a subcategory between roots.
