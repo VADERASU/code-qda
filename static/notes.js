@@ -710,6 +710,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     const count = state.notes.length;
     summaryCount.textContent = status === 'ready' && count ? String(count) : '';
     if (recovery.length) summaryCount.textContent += ' !';
+    summaryCount.classList.toggle('needs-attention', recovery.length > 0);
     menu.title = status === 'failed' ? 'Could not load notes' : syncStatus();
     if (menu.open) renderPanel();
     if (!card.hidden) {

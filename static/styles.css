@@ -2204,13 +2204,29 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   /* The sidebar's own move and color actions open these over it. */
   body.sidebar-open :is(#popover, #color-picker) { z-index: 310; }
   #resize-handle { display: none; }
+  /* One row, as tall as the toggle beside it. */
+  #file-bar { padding: 6px 10px; }
+  #file-bar-inner { flex-wrap: nowrap; gap: 6px; }
+  #file-bar-name { min-width: 0; font-size: 13px; }
+  :is(#reading-settings, #notes-menu) summary, #file-bar-inner > button {
+    display: flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 6px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .file-bar-wide { display: none; }
+  /* Only say so when it matters: the transcript is open without a connection. */
+  #offline-status[data-state="ready"] { display: none; }
+}
+/* The button that brings the sidebar in and out, on phones and tablets. */
+@media (max-width: 600px), (any-pointer: coarse) {
   #sidebar-toggle {
     display: flex;
     align-items: center;
     justify-content: center;
-    position: fixed;
-    top: 6px;
-    left: 6px;
     z-index: 30;                /* over the pinned file bar */
     width: 36px;
     height: 36px;
@@ -2232,22 +2248,19 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   /* Leave the toggle its corner. */
   #file-bar-inner, .map-header, .instance-list-back { margin-left: 40px; }
   #main.editing #file-bar-inner { margin-left: 0; }
-  /* One row, as tall as the toggle beside it. */
-  #file-bar { padding: 6px 10px; }
-  #file-bar-inner { flex-wrap: nowrap; gap: 6px; }
-  #file-bar-name { min-width: 0; font-size: 13px; }
-  :is(#reading-settings, #notes-menu) summary, #file-bar-inner > button {
-    display: flex;
-    align-items: center;
-    height: 36px;
-    padding: 0 12px;
-    border-radius: 6px;
-    font-size: 14px;
-    white-space: nowrap;
-  }
-  .file-bar-wide { display: none; }
-  /* Only say so when it matters: the transcript is open without a connection. */
-  #offline-status[data-state="ready"] { display: none; }
+}
+@media (max-width: 600px) {
+  #sidebar-toggle { position: fixed; top: 6px; left: 6px; }
+}
+/* Tablets: the sidebar stays beside the transcript until the button hides it. */
+@media (min-width: 601px) and (any-pointer: coarse) {
+  /* Over the corner of #main, wherever the sidebar's edge is: a flex item just
+     before it that takes up no width. */
+  #sidebar-toggle { order: 1; position: relative; flex: none; margin: 8px -46px 0 10px; }
+  #main { order: 2; }
+  /* Out of the row but still laid out, so its lists keep their scroll. */
+  body.sidebar-hidden #sidebar { position: absolute; top: 0; bottom: 0; left: 0; visibility: hidden; }
+  body.sidebar-hidden #resize-handle { display: none; }
 }
 @media (max-width: 600px) and (prefers-reduced-motion: reduce) {
   #sidebar, body.sidebar-open #sidebar { transition: none; }
@@ -2468,6 +2481,11 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 
 #notes-count:not(:empty) {
   margin-left: 6px;
+  color: var(--reading-muted);
+  font-variant-numeric: tabular-nums;
+}
+/* Highlighted only when an offline change needs attention. */
+#notes-count.needs-attention:not(:empty) {
   padding: 0 6px;
   border-radius: 9px;
   background: #f8d978;

@@ -149,7 +149,8 @@ batch. Other file types work without the PDF tools.
   of the transcript; tap it to open the same popover. Tap a highlight to pin
   its card. On a phone, the code popover sits along the bottom of the screen
   above the keyboard, and the sidebar is hidden: tap the ☰ button at the
-  top left to open Files and Codes.
+  top left to open Files and Codes. On a tablet the sidebar sits beside the
+  transcript, and the same button hides or shows it.
 - **Drag a code onto another** in the sidebar to nest it. Drop between codes
   to place it at that level, including promoting a subcategory between roots.
   A blue line shows the insertion point. Child codes inherit their parent's

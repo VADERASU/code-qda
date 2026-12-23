@@ -926,6 +926,49 @@ class E2E(unittest.TestCase):
         self.assertFalse(b.js("document.getElementById('popover').classList.contains('is-sheet')"))
         self.assertEqual(b.js("getComputedStyle(document.getElementById('sidebar')).position"), "static")
 
+    def test_tablet_hides_sidebar(self):
+        """On a tablet the button hides the sidebar beside the transcript, keeps
+        the passage being read on screen, and is remembered across a reload."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        (project.md_dir / "long.md").write_text("\n\n".join(
+            f"Paragraph {i} " + "has enough words in it to wrap over several lines. " * 6 for i in range(60)))
+        server = support.local_server(self, project)
+        b.call("Emulation.setDeviceMetricsOverride", width=744, height=1000, deviceScaleFactor=1, mobile=True)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        self.addCleanup(b.js, "localStorage.removeItem('code-qda.sidebar-hidden')")
+        b.go(f"http://localhost:{server.port}/?file=long.md")
+        b.wait_for("document.querySelector('#text-display').textContent.includes('Paragraph 59')")
+        width = "document.getElementById('main').getBoundingClientRect().width"
+        visible = "getComputedStyle(document.getElementById('sidebar')).visibility"
+        expanded = "document.getElementById('sidebar-toggle').getAttribute('aria-expanded')"
+        offset = "import('/static/render.js').then(m => { window.readAt = m.readingOffset(); })"
+        self.assertEqual(b.js(visible), "visible")
+        self.assertEqual(b.js(expanded), "true")
+        beside = b.js(width)
+        # The button clears the file name.
+        self.assertTrue(b.js("""document.getElementById('sidebar-toggle').getBoundingClientRect().right
+            <= document.getElementById('file-bar-name').getBoundingClientRect().left"""))
+
+        b.js("document.getElementById('main').scrollTop = 4000")
+        b.js(offset, settle=0.2)
+        before = b.js("readAt")
+        self.tap("#sidebar-toggle")
+        b.wait_for(f"{visible} === 'hidden'")
+        self.assertEqual(b.js(expanded), "false")
+        self.assertEqual(b.js(width), 744)
+        b.js(offset, settle=0.2)
+        self.assertLess(abs(b.js("readAt") - before), 120)
+
+        b.go(f"http://localhost:{server.port}/?file=long.md")
+        b.wait_for("document.querySelector('#text-display').textContent.includes('Paragraph 59')")
+        self.assertEqual(b.js(visible), "hidden")
+        self.tap("#sidebar-toggle")
+        b.wait_for(f"{visible} === 'visible'")
+        self.assertEqual(b.js(width), beside)
+
     def test_touch_open_code_in_scrolled_list(self):
         """With the keyboard up the sheet's list is short, and scrolled to its
         end. A tap on a row's › opens that row's code. The tap's mouseenter once
