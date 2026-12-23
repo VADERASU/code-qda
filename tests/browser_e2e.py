@@ -862,6 +862,16 @@ class E2E(unittest.TestCase):
         self.tap(point={"x": 195, "y": 800})
         b.wait_for(f"{card}.hidden")
 
+        # Record what reaches the clipboard, once the browser has accepted it.
+        # Headless Chromium refuses clipboard writes unless they are granted.
+        b.call("Browser.grantPermissions", permissions=["clipboardSanitizedWrite"])
+        self.addCleanup(b.call, "Browser.resetPermissions")
+        b.js("""(() => {
+            const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+            window.copied = [];
+            navigator.clipboard.writeText = text => write(text).then(() => { window.copied.push(text); });
+        })()""")
+
         # A selection with no mouseup offers the bar, not the popover.
         b.js("""(() => {
             const nodes = document.createTreeWalker(document.querySelector('#text-display'), NodeFilter.SHOW_TEXT);
@@ -883,6 +893,7 @@ class E2E(unittest.TestCase):
         b.wait_for("!document.getElementById('popover').hidden")
         self.assertTrue(b.js(f"{bar}.hidden"))
         self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        b.wait_for("window.copied.at(-1) === 'Tell me more about that.'")
         self.assertTrue(b.js("""(() => { const popover = document.getElementById('popover');
             const r = popover.getBoundingClientRect();
             return popover.classList.contains('is-sheet') && r.width === innerWidth - 16
@@ -923,6 +934,7 @@ class E2E(unittest.TestCase):
         b.wait_for("!document.getElementById('popover').hidden")
         b.drain(0.3)
         self.assertTrue(b.js(f"{bar}.hidden"))
+        b.wait_for("window.copied.at(-1) === 'How do you use'")
         self.assertFalse(b.js("document.getElementById('popover').classList.contains('is-sheet')"))
         self.assertEqual(b.js("getComputedStyle(document.getElementById('sidebar')).position"), "static")
 

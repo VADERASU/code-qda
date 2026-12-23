@@ -1021,6 +1021,13 @@ export function openMovePopover(annotationId, rect) {
   });
 }
 
+// Put a fresh selection on the clipboard, ready to paste into a code name.
+// Browsers offer no clipboard over plain http (except localhost) and may refuse
+// it; coding goes on without it.
+function copySelectedText(text) {
+  navigator.clipboard?.writeText(text.trim()).catch(() => {});
+}
+
 // The selection in the transcript as character offsets into rawText, or null.
 function spanFromSelection() {
   if (state.currentFile === null || state.navigating) return null;
@@ -1107,6 +1114,7 @@ function codeBarSelection() {
   window.getSelection().removeAllRanges();
   const anchorRange = range.cloneRange();
   anchorRange.collapse(false);
+  copySelectedText(span.text);
   openPopoverForSpan(span, anchorRange.getBoundingClientRect(), anchorRange);
 }
 
@@ -1241,6 +1249,7 @@ export function bindUiEvents(handlers) {
       if (!anchorRange) return;
       anchorRange.collapse(span.selection.focusNode === span.range.startContainer
         && span.selection.focusOffset === span.range.startOffset);
+      copySelectedText(span.text);
       openPopoverForSpan(span, anchorRange.getBoundingClientRect(), anchorRange);
     });
   });

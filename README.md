@@ -138,6 +138,8 @@ batch. Other file types work without the PDF tools.
   or select one with the arrow keys and press Enter or **Apply**. An unambiguous,
   exact name is selected automatically. When no existing codes match, Enter or
   **Apply** creates the typed code. Otherwise, choose **+ Create new code**.
+  The selected text is also copied to the clipboard, ready to paste into the
+  code name.
 - **To file a new code under an existing one**, open the popover with nothing
   typed and press **›** beside a code, then go deeper the same way. The trail
   above the field goes back up; Tab on a highlighted code opens it, and
