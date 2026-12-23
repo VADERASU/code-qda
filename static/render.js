@@ -621,17 +621,25 @@ let paletteOpen = false;
 // Phones get the code popover as a sheet; keep in step with styles.css.
 const PHONE = matchMedia('(max-width: 600px)');
 
+function popoverAnchorRect() {
+  const {range, anchorRange, lineIndex, rect} = popoverAnchor;
+  if (anchorRange) return anchorRange.getBoundingClientRect();
+  if (!range) return rect;
+  // A wider pane can wrap the passage onto fewer lines than it had.
+  const lines = lineRects(range);
+  return lines[Math.min(lineIndex, lines.length - 1)];
+}
+
 function positionCodePopover() {
   if (dom.popover.hidden || !popoverAnchor) return;
   const gap = 8;
-  const {range, anchorRange, lineIndex, rect, file, text} = popoverAnchor;
+  const {range, file, text} = popoverAnchor;
   if (file !== state.currentFile || text !== state.rawText
       || (range && (!dom.textDisplay.contains(range.commonAncestorContainer) || dom.textDisplay.hidden))) {
     hidePopover();
     return;
   }
-  const anchor = anchorRange?.getBoundingClientRect()
-    || (range ? lineRects(range)[lineIndex] : rect);
+  const anchor = popoverAnchorRect();
   const mainEl = document.getElementById('main');
   const main = mainEl.getBoundingClientRect();
   const visibleTop = Math.max(main.top, dom.fileBar.hidden ? main.top : dom.fileBar.getBoundingClientRect().bottom);
@@ -1589,6 +1597,31 @@ export function scrollToOffset(offset, top) {
   if (current === null) return;
   if (top != null) document.getElementById('main').scrollTop += current - top;
   else placeAt(current, readingLineHere(), dom.textDisplay);
+}
+
+// After the text rewraps, bring back what the reader is working on if that left
+// it off screen: the passage being coded, the selection, or the tapped coding.
+export function revealWork() {
+  if (dom.textDisplay.hidden) return;
+  let rect;
+  if (!dom.popover.hidden) {
+    if (!popoverAnchor?.range) return;
+    rect = popoverAnchorRect();
+    // The sheet has a new height too: keep the passage clear of it again.
+    popoverAnchor.revealUntil = performance.now() + 1000;
+  } else if (!dom.selectionBar.hidden) {
+    const range = barSpan && transcriptText.rangeFor(barSpan.start, barSpan.end);
+    rect = range && lineRects(range)[0];
+  } else {
+    const coded = dom.textDisplay.querySelector('.coded[aria-expanded="true"]');
+    rect = coded?.getClientRects()[0];
+  }
+  if (!rect) return;
+  const main = document.getElementById('main');
+  const top = readingLineHere();
+  const bottom = Math.min(main.getBoundingClientRect().bottom, visibleViewport().bottom) - 8;
+  if (rect.top < top) main.scrollTop -= top - rect.top;
+  else if (rect.bottom > bottom) main.scrollTop += Math.min(rect.bottom - bottom, rect.top - top);
 }
 
 // Match full paths so a parent name also finds its descendants. Keep ancestors

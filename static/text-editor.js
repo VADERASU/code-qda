@@ -118,7 +118,7 @@ export function initTextEditor(edit, clean, {snapshot, saved, restore}) {
 
   function close(place) {
     if (!draft || draft.saving) return;
-    const {field, ocr, scrollTop, controller} = draft;
+    const {field, ocr, scrollTop, width, offset, controller} = draft;
     controller?.abort();
     draft = null;
     if (ocr) {
@@ -130,6 +130,8 @@ export function initTextEditor(edit, clean, {snapshot, saved, restore}) {
       inline.hidden = true;
       display.hidden = false;
       if (place) restore(place.offset, place.top);
+      // The text has rewrapped since, so the old scroll position is elsewhere.
+      else if (scrollTop > 0 && offset != null && main.clientWidth !== width) restore(offset);
       else main.scrollTop = scrollTop;
       edit.focus({preventScroll: true});
     }
@@ -171,6 +173,7 @@ export function initTextEditor(edit, clean, {snapshot, saved, restore}) {
       } else {
         clearPlace();
         session.scrollTop = main.scrollTop;
+        session.width = main.clientWidth;
         field.value = current.content;
         display.hidden = true;
         inline.hidden = false;

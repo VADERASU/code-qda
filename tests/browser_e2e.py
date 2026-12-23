@@ -981,6 +981,113 @@ class E2E(unittest.TestCase):
         b.wait_for(f"{visible} === 'visible'")
         self.assertEqual(b.js(width), beside)
 
+    def rotated(self, width, height):
+        b = self.browser
+        b.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=True,
+               screenWidth=width, screenHeight=height)
+        b.wait_for(f"screen.width === {width}")
+        b.drain(0.3)
+
+    def test_rotation_keeps_place(self):
+        """Turning a phone rewraps the text. The passage being read stays at the
+        top, the one being coded stays on screen with its popover open, and
+        turning back and forth does not creep."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        (project.md_dir / "long.md").write_text("\n\n".join(
+            f"Paragraph {i} " + "has enough words in it to wrap over several lines. " * 6 for i in range(60)))
+        server = support.local_server(self, project)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        self.rotated(390, 844)
+        b.go(f"http://localhost:{server.port}/?file=long.md")
+        b.wait_for("document.querySelector('#text-display').textContent.includes('Paragraph 59')")
+        top = "document.getElementById('main').scrollTop"
+
+        def read_at():
+            b.js("import('/static/render.js').then(m => { window.readAt = m.readingOffset(); })")
+            return b.js("readAt")
+
+        # Chromium's own scroll anchoring would hide a lost place; do without it,
+        # as in browsers that have none.
+        b.js("document.getElementById('main').style.overflowAnchor = 'none'")
+
+        # At the top it stays at the top.
+        self.rotated(844, 390)
+        self.assertEqual(b.js(top), 0)
+        self.rotated(390, 844)
+
+        b.js(f"{top} = 9000", settle=0.3)
+        before, start = read_at(), b.js(top)
+        for _ in range(3):
+            self.rotated(844, 390)
+            self.assertLess(abs(read_at() - before), 100)
+            self.rotated(390, 844)
+            self.assertLess(abs(read_at() - before), 50)
+        self.assertAlmostEqual(b.js(top), start, delta=40)
+
+        # A passage low on the tall screen would be off the short one.
+        b.js("""(() => {
+            const main = document.getElementById('main');
+            const walker = document.createTreeWalker(document.getElementById('text-display'), NodeFilter.SHOW_TEXT);
+            const range = document.createRange();
+            let node;
+            while ((node = walker.nextNode())) {
+                const at = node.data.indexOf('enough words');
+                if (at < 0) continue;
+                range.setStart(node, at);
+                range.setEnd(node, at + 150);
+                if (range.getBoundingClientRect().top > 520) break;
+            }
+            window.coding = range.cloneRange();
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+        })()""")
+        b.wait_for("!document.getElementById('selection-bar').hidden")
+        seen = """(() => { const r = coding.getClientRects()[0];
+            return r.top >= document.getElementById('file-bar').getBoundingClientRect().bottom - 1
+                && r.bottom <= innerHeight; })()"""
+        self.rotated(844, 390)
+        self.assertTrue(b.js(seen), "the selection is off screen")
+        self.rotated(390, 844)
+        self.tap("#selection-code-btn")
+        b.wait_for("!document.getElementById('popover').hidden")
+        b.js("""(() => { const input = document.getElementById('code-input');
+            input.value = 'Half typed'; input.dispatchEvent(new Event('input', {bubbles: true})); })()""", settle=1.2)
+        for size in ((844, 390), (390, 844)):
+            self.rotated(*size)
+            self.assertFalse(b.js("document.getElementById('popover').hidden"), "the popover closed")
+            self.assertEqual(b.js("document.getElementById('code-input').value"), "Half typed")
+            self.assertTrue(b.js(seen), "the passage being coded is off screen")
+
+    def test_rotation_keeps_verify_row(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        path = next(project.md_dir.glob("*.tx.json"))
+        tx = json.loads(path.read_text())
+        first = tx["segments"][0]
+        tx["segments"] = [{**first, "id": f"r{i}", "start": i * 10, "end": i * 10 + 9,
+                           "text": f"Row {i} " + "has enough words to wrap on a phone. " * 6, "words": []}
+                          for i in range(60)]
+        path.write_text(json.dumps(tx))
+        server = support.local_server(self, project)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.rotated(390, 844)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelectorAll('.file-item').length === 1 && !document.getElementById('verify-btn').hidden")
+        b.js("document.getElementById('verify-btn').click()")
+        b.wait_for("document.querySelectorAll('.vf-row').length === 60")
+        b.js("document.getElementById('main').style.overflowAnchor = 'none'")
+        b.js("document.getElementById('main').scrollTop = 6000", settle=0.3)
+        row = """(() => { const y = document.querySelector('.vf-header').getBoundingClientRect().bottom + 12;
+            return [...document.querySelectorAll('.vf-row')].findIndex(r => r.getBoundingClientRect().bottom > y); })()"""
+        before = b.js(row)
+        self.assertGreater(before, 5)
+        for size in ((844, 390), (390, 844)):
+            self.rotated(*size)
+            self.assertLessEqual(abs(b.js(row) - before), 1)
+
     def test_touch_open_code_in_scrolled_list(self):
         """With the keyboard up the sheet's list is short, and scrolled to its
         end. A tap on a row's › opens that row's code. The tap's mouseenter once

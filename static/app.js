@@ -1,6 +1,7 @@
 import {BASE, apiFetch, apiPost, apiRead, isTransientRequestError, requestSession, toSignIn} from './api.js';
 import {renderPassages} from './passages.js';
 import {initReading} from './reading.js';
+import {initKeepPlace} from './keep-place.js';
 import {initSession} from './session.js';
 import {createOfflineCoding} from './offline-coding.js';
 import {offlineSession, rememberSession} from './offline-store.js';
@@ -117,6 +118,7 @@ const openStatus = document.getElementById('open-status');
 const retryOpen = document.getElementById('retry-open');
 const retryProject = document.getElementById('retry-project');
 initReading();
+initKeepPlace();
 
 // The .md span the verification view left off on, waiting for the coding view
 // to be rendered again so it can be scrolled to and marked.
