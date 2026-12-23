@@ -15,6 +15,8 @@ export const state = {
   overviewById: new Map(),
   currentOverviewCode: null,
   collapsed: new Set(),
+  // In a document, the sidebar lists only the codes applied there.
+  usedCodesOnly: false,
   pendingSelection: null,
   pickerTarget: null,
   draggedCodeId: null,

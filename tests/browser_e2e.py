@@ -635,8 +635,19 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("Array.from(document.querySelectorAll('#text-display .coded'), el => el.textContent)"),
                          ["first", " and ", "second"])
 
+        # The passage list shows and searches the words, not the Markdown.
+        b.js("""(() => {
+            document.querySelector('#code-list button.code-count').click();
+            const search = document.querySelector('.passages-search');
+            search.value = 'first and second';
+            search.dispatchEvent(new Event('input'));
+        })()""")
+        self.assertEqual(b.js("document.querySelector('.passages-item mark').textContent"), "first and second")
+        b.js("document.getElementById('passages-menu').open = false")
+
         # Resize through the closing emphasis marker using the visible text.
-        b.js("document.querySelector('.code-resize').click()")
+        b.js("document.querySelector('#text-display .coded').click()")
+        b.js("document.querySelector('#annotation-card .annotation-adjust').click()")
         b.wait_for("!document.getElementById('annotation-resize').hidden")
         self.send_key("ArrowRight", "ArrowRight", 39)
         b.js("document.querySelector('.annotation-resize-save').click()")
@@ -1776,6 +1787,128 @@ class E2E(unittest.TestCase):
         })()""")
         self.assertGreater(b.js("document.getElementById('main').scrollTop"), 0)
         self.assertLess(abs(offset), 120, "the farthest coding sits at the top of the pane")
+
+    def test_passages_menu_and_stepper(self):
+        """The sidebar lists codes alone. A code's name steps through its
+        passages in document order, and its count lists them."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self), stems=("alpha", "beta"))
+        md = project.md_dir
+        project.codes_file.write_text(json.dumps([
+            {"id": "tools", "name": "Tools", "parentId": None, "order": 0, "color": "#1a73e8"},
+            {"id": "sim", "name": "Simulator", "parentId": "tools", "order": 0},
+            {"id": "idle", "name": "Idle", "parentId": "tools", "order": 1},
+            {"id": "safety", "name": "Safety", "parentId": None, "order": 1, "color": "#d93025"},
+            {"id": "spare", "name": "Spare", "parentId": None, "order": 2, "color": "#188038"}]))
+        text = "\n\n".join(f"Paragraph {i}. It’s\nlogged on run {i}. " + "We write every robot run to disk. " * 8
+                           for i in range(60))
+        (md / "alpha.md").write_text(text, encoding="utf-8")
+        (md / "alpha.tx.json").unlink()
+
+        def coding(id, code, i):
+            phrase = f"It’s\nlogged on run {i}."
+            start = text.index(phrase)
+            return {"id": id, "codeId": code, "text": phrase, "start": start, "end": start + len(phrase)}
+        # Saved out of document order: the oldest coding is not the first one.
+        (md / "alpha.annot.json").write_text(json.dumps([
+            coding("late", "tools", 40), coding("early", "sim", 5),
+            coding("middle", "tools", 20), coding("other", "safety", 30)]), encoding="utf-8")
+        server = support.local_server(self, project)
+        b.call("Emulation.setDeviceMetricsOverride", width=1300, height=800, deviceScaleFactor=1, mobile=False)
+        self.addCleanup(lambda: b.call("Emulation.clearDeviceMetricsOverride"))
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        self.addCleanup(lambda: b.js("localStorage.removeItem('code-qda.used-codes-only')"))
+        b.wait_for("new Set([...document.querySelectorAll('#text-display .coded')].flatMap(e => e.dataset.ids.split(' '))).size === 4")
+        row = '#code-list .code-group[data-code-id="{}"] > .code-label'.format
+        names = "[...document.querySelectorAll('#code-list .code-name')].map(e => e.textContent)"
+        position = "document.querySelector('.stepper-position').textContent"
+        stepper = "document.getElementById('passage-stepper')"
+        menu = "document.getElementById('passages-menu')"
+        items = "[...document.querySelectorAll('.passages-item .passages-quote')].map(e => e.textContent.match(/run (\\d+)/)[1]).join()"
+        on = """(() => { const [range] = CSS.highlights.get('current-passage') || [];
+            return range ? range.toString().match(/run (\\d+)/)[1] : null; })()"""
+        b.js("document.getElementById('collapse-codes-btn').click()")
+        self.assertEqual(b.js(names), ["Spare", "Tools", "Simulator", "Idle", "Safety"])
+        self.assertNotIn("logged", b.js("document.getElementById('code-list').textContent"))
+        self.assertEqual(b.js("document.getElementById('passages-count').textContent"), "4")
+
+        # The name goes to the first passage of the branch, then steps and wraps.
+        self.press(row("tools") + " .code-name")
+        self.assertEqual((b.js(position), b.js(on)), ("1 of 3", "5"))
+        self.assertTrue(b.js("""(() => { const r = document.querySelector('.coded[data-ids~="early"]').getBoundingClientRect();
+            return r.top > document.getElementById('file-bar').getBoundingClientRect().bottom && r.bottom < innerHeight; })()"""))
+        seen = []
+        for _ in range(3):
+            b.js("document.querySelector('.stepper-next').click()")
+            seen.append((b.js(position), b.js(on)))
+        self.assertEqual(seen, [("2 of 3", "20"), ("3 of 3", "40"), ("1 of 3", "5")])
+        b.js("document.querySelector('.stepper-previous').click()")
+        self.assertEqual(b.js(on), "40")
+
+        # The count lists the same passages, in the same order.
+        self.press(row("tools") + " button.code-count")
+        self.assertTrue(b.js(f"{menu}.open"))
+        self.assertEqual((b.js(items), b.js("document.querySelector('.passages-code').value")), ("5,20,40", "tools"))
+        self.assertIn("run 40", b.js("document.querySelector('.passages-item[aria-current]').textContent"))
+        # A search ignores line breaks and the style of apostrophe.
+        self.assertTrue(b.js("document.activeElement.matches('.passages-search')"))
+        b.call("Input.insertText", text="it's logged on run 2")
+        self.assertEqual(b.js(items), "20")
+        self.assertEqual(b.js("document.querySelector('.passages-status').textContent"), "1 of 3 passages")
+        b.call("Input.insertText", text="zzz")
+        self.assertEqual((b.js(items), b.js(position)), ("", "No matches"))
+        b.js("""(() => { const s = document.querySelector('.passages-search'); s.value = '';
+            s.dispatchEvent(new Event('input'));
+            const code = document.querySelector('.passages-code'); code.value = '';
+            code.dispatchEvent(new Event('change')); })()""")
+        self.assertEqual(b.js(items), "5,20,30,40")
+        self.press(".passages-item:nth-child(3)")
+        self.assertFalse(b.js(f"{menu}.open"))
+        self.assertEqual((b.js(position), b.js(on)), ("3 of 4", "30"))
+        self.press("#passages-menu summary")
+        self.send_key("Escape", "Escape", 27)
+        self.assertFalse(b.js(f"{menu}.open"))
+
+        # Removing the current coding keeps the stepper's place in the text.
+        b.js("document.querySelector('.coded[data-ids~=\"other\"]').click()")
+        b.wait_for("!document.getElementById('annotation-card').hidden")
+        # Choosing the code on the card shows it in the codebook.
+        self.press("#annotation-card .annotation-code-button")
+        self.assertTrue(b.js(f"document.querySelector({json.dumps(row('safety'))}).classList.contains('code-flash')"))
+        b.js("document.querySelector('#annotation-card .annotation-remove').click()")
+        self.assertEqual((b.js(position), b.js(on)), ("– of 3", None))
+        b.js("document.querySelector('.stepper-next').click()")
+        self.assertEqual((b.js(position), b.js(on)), ("3 of 3", "40"))
+        # Closing it does not move the text.
+        top = "document.getElementById('text-display').getBoundingClientRect().top"
+        before = b.js(top)
+        b.js("document.querySelector('.stepper-close').click()", settle=0.3)
+        self.assertLess(abs(b.js(top) - before), 1.5)
+        self.assertEqual((b.js(f"{stepper}.hidden"), b.js(on)), (True, None))
+
+        # Used here: only the codes applied in this document, and their parents.
+        self.press("#used-codes-btn")
+        self.assertEqual(b.js(names), ["Tools", "Simulator"])
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("new Set([...document.querySelectorAll('#text-display .coded')].flatMap(e => e.dataset.ids.split(' '))).size === 3")
+        self.assertEqual(b.js("document.getElementById('used-codes-btn').getAttribute('aria-pressed')"), "true")
+        b.js("""(() => { const s = document.getElementById('code-search'); s.value = 'spare';
+            s.dispatchEvent(new Event('input', {bubbles: true})); })()""")
+        self.assertIn("No matching codes used here.", b.js("document.getElementById('code-list').textContent"))
+        self.press(".show-all-codes")
+        self.assertEqual(b.js(names), ["Spare"])
+        # A new code is used nowhere yet: the filter gives way to show it.
+        self.press("#used-codes-btn")
+        b.js("window.prompt = () => 'Fresh'; document.getElementById('add-code-btn').click()")
+        self.assertIn("Fresh", b.js(names))
+        self.assertEqual(b.js("document.getElementById('used-codes-btn').getAttribute('aria-pressed')"), "false")
+
+        # Another document starts without a stepper.
+        self.press(row("tools") + " .code-name")
+        self.assertFalse(b.js(f"{stepper}.hidden"))
+        b.js("[...document.querySelectorAll('.file-item')].find(e => e.textContent.includes('beta')).click()")
+        b.wait_for("document.getElementById('file-bar-name').textContent === 'beta.md'")
+        self.assertTrue(b.js(f"{stepper}.hidden"))
 
     def test_single_passage(self):
         project = support.fixture_project(support.temp_dir(self), stems=())

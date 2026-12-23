@@ -55,6 +55,7 @@
         </button>
       </div>
       <div style="display:flex;gap:4px">
+        <button id="used-codes-btn" type="button" aria-pressed="false" aria-label="Only codes used here" title="Show only the codes used in this document" hidden>Used here</button>
         <button id="add-code-btn" title="Add an empty code">+</button>
         <button id="prune-btn" title="Remove unused codes with no memos or related notes">Prune</button>
       </div>
@@ -132,6 +133,15 @@
       <button id="edit-text-btn" type="button" hidden>Edit</button>
       <button id="inline-cancel" type="button" hidden>Cancel</button>
       <button id="inline-save" type="button" hidden disabled>Save changes</button>
+      <details id="passages-menu">
+        <summary aria-label="Passages" title="Coded passages in this document">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 3.5h8M6 8h8M6 12.5h8M2 3.5h.5M2 8h.5M2 12.5h.5"/>
+          </svg>
+          <span class="file-bar-label">Passages</span><span id="passages-count"></span>
+        </summary>
+        <div class="passages-panel" role="group" aria-label="Coded passages in this document" tabindex="-1"></div>
+      </details>
       <details id="notes-menu">
         <summary>Notes<span id="notes-count"></span></summary>
         <div class="notes-panel" role="group" aria-label="Notes in this document"></div>
@@ -182,6 +192,7 @@
       </details>
       <button id="verify-btn" title="Check the transcript against the audio">Verify<span class="file-bar-wide"> against audio</span></button>
     </div>
+    <div id="passage-stepper" role="group" aria-label="Step through passages" hidden></div>
     <p id="inline-message" role="status"></p>
   </div>
   <dialog id="text-editor" aria-labelledby="editor-title">

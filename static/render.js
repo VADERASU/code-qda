@@ -4,6 +4,7 @@ import {searchCodes} from './code-search.js';
 import {createAnnotationResizer} from './annotation-resize.js';
 import {createAnnotationInspector} from './annotation-inspector.js';
 import {createNotes} from './notes.js';
+import {createDocumentPassages} from './document-passages.js';
 import {lineRects} from './text-geometry.js';
 import {createTranscriptText} from './transcript-text.js';
 import {renderCodebookMap} from './codebook-map.js';
@@ -31,6 +32,7 @@ const dom = {
   codeSearch: document.getElementById('code-search'),
   codeSearchClear: document.getElementById('code-search-clear'),
   collapseCodesButton: document.getElementById('collapse-codes-btn'),
+  usedCodesButton: document.getElementById('used-codes-btn'),
   saveStatus: document.getElementById('save-status'),
   emptyState: document.getElementById('empty-state'),
   openStatus: document.getElementById('open-status'),
@@ -57,7 +59,6 @@ const dom = {
 };
 
 const TREE_INDENT_PX = 7;
-const INSTANCE_OFFSET_PX = 16;
 const transcriptText = createTranscriptText(dom.textDisplay);
 export const notes = createNotes({
   textDisplay: dom.textDisplay,
@@ -68,71 +69,34 @@ export const notes = createNotes({
   scrollTo: offset => scrollToOffset(offset)
 });
 
+const documentPassages = createDocumentPassages({
+  menu: document.getElementById('passages-menu'),
+  stepper: document.getElementById('passage-stepper'),
+  show(annotation) {
+    closeSidebarDrawer();
+    // A little way down the pane, to show what leads up to the passage.
+    const line = readingLineHere();
+    const room = document.getElementById('main').getBoundingClientRect().bottom - line;
+    scrollToOffset(annotation.start, line + Math.max(0, room) / 4);
+    markOffsets(annotation.start, annotation.end);
+  },
+  mark(annotation) {
+    CSS.highlights?.delete('current-passage');
+    const range = annotation && transcriptText.rangeFor(annotation.start, annotation.end);
+    if (range && CSS.highlights) CSS.highlights.set('current-passage', new Highlight(range));
+  },
+  keepPlace(change) {
+    const main = document.getElementById('main');
+    const before = dom.textDisplay.getBoundingClientRect().top;
+    change();
+    if (main.scrollTop > 0) main.scrollTop += dom.textDisplay.getBoundingClientRect().top - before;
+  }
+});
+
 export const loadNotes = (name, options) => notes.load(name, options);
 export const notesSynced = notes.synced;
 export const reloadNotes = () => notes.reload();
 export const clearNotes = () => notes.clear();
-
-function makeInstance(annotation, depth, handlers) {
-  const instance = document.createElement('div');
-  instance.className = 'code-instance';
-  instance.dataset.id = annotation.id;
-  instance.style.paddingLeft = `${INSTANCE_OFFSET_PX + depth * TREE_INDENT_PX}px`;
-  const preview = annotation.text.replace(/\s+/g, ' ').trim();
-
-  const textSpan = document.createElement('span');
-  textSpan.className = 'code-instance-text';
-  textSpan.title = preview;
-  textSpan.textContent = preview.slice(0, 55) + (preview.length > 55 ? '…' : '');
-
-  const moveButton = document.createElement('button');
-  moveButton.className = 'code-action';
-  moveButton.type = 'button';
-  moveButton.title = 'Move to another code';
-  moveButton.textContent = 'move';
-
-  const deleteButton = document.createElement('button');
-  deleteButton.className = 'code-delete';
-  deleteButton.type = 'button';
-  deleteButton.title = 'Remove';
-  deleteButton.textContent = '×';
-
-  const resizeButton = document.createElement('button');
-  resizeButton.className = 'code-action code-resize';
-  resizeButton.type = 'button';
-  resizeButton.title = `Resize coding: ${getCodePathLabel(annotation.codeId)}`;
-  resizeButton.setAttribute('aria-label', resizeButton.title);
-  resizeButton.textContent = 'resize';
-  resizeButton.addEventListener('click', event => {
-    event.stopPropagation();
-    beginAnnotationResize(annotation.id);
-  });
-
-  moveButton.addEventListener('click', event => {
-    event.stopPropagation();
-    openMovePopover(annotation.id, moveButton.getBoundingClientRect());
-  });
-
-  deleteButton.addEventListener('click', event => {
-    event.stopPropagation();
-    handlers.onDeleteAnnotation(annotation.id);
-  });
-
-  instance.addEventListener('click', () => {
-    const element = document.querySelector(`.coded[data-ids~="${annotation.id}"]`);
-    if (element) {
-      closeSidebarDrawer();
-      element.scrollIntoView({behavior: 'smooth', block: 'center'});
-    }
-  });
-
-  instance.appendChild(textSpan);
-  instance.appendChild(resizeButton);
-  instance.appendChild(moveButton);
-  instance.appendChild(deleteButton);
-
-  return instance;
-}
 
 function annotationsByCodeId() {
   const grouped = new Map();
@@ -154,20 +118,6 @@ function subtreeCount(nodeId, grouped) {
     total += subtreeCount(child.id, grouped);
   });
   return total;
-}
-
-function firstAnnotationId(nodeId, grouped) {
-  const direct = grouped.get(nodeId) || [];
-  if (direct.length > 0) {
-    return direct[0].id;
-  }
-  for (const child of getChildren(nodeId)) {
-    const childId = firstAnnotationId(child.id, grouped);
-    if (childId) {
-      return childId;
-    }
-  }
-  return null;
 }
 
 function isDescendant(nodeId, possibleAncestorId) {
@@ -463,8 +413,8 @@ function makeCodeName(node, depth, handlers, highlights = []) {
   return nameElement;
 }
 
-function makeCodeGroup(node, grouped, depth, handlers, visibleIds, nameHighlights) {
-  if (visibleIds && !visibleIds.has(node.id)) {
+function makeCodeGroup(node, grouped, depth, handlers, visibleIds, nameHighlights, usedIds) {
+  if ((visibleIds && !visibleIds.has(node.id)) || (usedIds && !usedIds.has(node.id))) {
     return null;
   }
   const group = document.createElement('div');
@@ -472,9 +422,8 @@ function makeCodeGroup(node, grouped, depth, handlers, visibleIds, nameHighlight
   group.dataset.codeId = node.id;
 
   const children = getChildren(node.id);
-  const hasChildren = children.length > 0;
+  const hasChildren = children.some(child => !usedIds || usedIds.has(child.id));
   const isCollapsed = !visibleIds && state.collapsed.has(node.id);
-  const directAnnotations = grouped.get(node.id) || [];
   const isRenaming = state.renamingCodeId === node.id;
 
   const label = document.createElement('div');
@@ -510,32 +459,33 @@ function makeCodeGroup(node, grouped, depth, handlers, visibleIds, nameHighlight
   label.appendChild(makeCodeName(node, depth, handlers, nameHighlights.get(node.id)));
 
   const count = subtreeCount(node.id, grouped);
-  const countElement = document.createElement('span');
+  const countElement = document.createElement(count ? 'button' : 'span');
   countElement.className = 'code-count';
   countElement.textContent = count;
+  if (count) {
+    countElement.type = 'button';
+    countElement.title = 'List passages';
+    countElement.setAttribute('aria-label', `List ${count} ${count === 1 ? 'passage' : 'passages'} coded ${node.name}`);
+    countElement.addEventListener('click', event => {
+      event.stopPropagation();
+      if (dom.textDisplay.hidden) return;
+      closeSidebarDrawer();
+      documentPassages.list(node.id);
+    });
+    label.style.cursor = 'pointer';
+    label.addEventListener('click', () => {
+      if (!isRenaming && !dom.textDisplay.hidden) documentPassages.start(node.id);
+    });
+  }
   label.appendChild(countElement);
 
   appendCodeActions(label, node, handlers, count);
 
-  label.addEventListener('click', () => {
-    const annotationId = firstAnnotationId(node.id, grouped);
-    if (!annotationId) {
-      return;
-    }
-    const target = document.querySelector(`.coded[data-ids~="${annotationId}"]`);
-    if (target) {
-      target.scrollIntoView({behavior: 'smooth', block: 'center'});
-    }
-  });
-
   group.appendChild(label);
 
   if (!isCollapsed) {
-    directAnnotations.forEach(annotation => {
-      group.appendChild(makeInstance(annotation, depth, handlers));
-    });
     children.forEach((child, i) => {
-      const childGroup = makeCodeGroup(child, grouped, depth + 1, handlers, visibleIds, nameHighlights);
+      const childGroup = makeCodeGroup(child, grouped, depth + 1, handlers, visibleIds, nameHighlights, usedIds);
       if (!childGroup) return;
       group.appendChild(makeGapDropTarget(i, node.id, handlers, depth + 1));
       group.appendChild(childGroup);
@@ -1209,7 +1159,7 @@ function setupAnnotationInspector() {
       hidePopover();
       state.pendingSelection = null;
     },
-    onLocate: id => uiHandlers.onNavigateToInstance(id),
+    onLocate: id => uiHandlers.onLocateCoding(id),
     onResize: beginAnnotationResize,
     onMove: openMovePopover,
     onAddCode: (annotation, rect) => openPopoverForSpan(annotation, rect),
@@ -1320,6 +1270,7 @@ export function bindUiEvents(handlers) {
   dom.collapseCodesButton.addEventListener('click', () => {
     handlers.onToggleAllCodes(dom.collapseCodesButton.dataset.action === 'expand');
   });
+  dom.usedCodesButton.addEventListener('click', () => handlers.onShowUsedCodes(!state.usedCodesOnly));
   dom.codeSearch.addEventListener('input', handlers.onSearchCodes);
   dom.codeSearch.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
@@ -1664,10 +1615,44 @@ export function refreshCodebookMap() {
   }
 }
 
+// The codes applied in the open document, with the ancestors that place them.
+function usedCodeIds(grouped) {
+  const used = new Set();
+  for (const codeId of grouped.keys()) {
+    let node = getCodeById(codeId);
+    while (node && !used.has(node.id)) {
+      used.add(node.id);
+      node = node.parentId ? getCodeById(node.parentId) : null;
+    }
+  }
+  return used;
+}
+
+function showNoCodes(text, handlers) {
+  const message = document.createElement('div');
+  message.className = 'code-search-empty';
+  message.setAttribute('role', 'status');
+  message.textContent = text;
+  dom.codeList.replaceChildren(message);
+  if (!state.usedCodesOnly || state.currentFile === null) return;
+  const all = document.createElement('button');
+  all.type = 'button';
+  all.className = 'show-all-codes';
+  all.textContent = dom.codeSearch.value.trim() ? 'Search all codes' : 'Show all codes';
+  all.addEventListener('click', () => handlers.onShowUsedCodes(false));
+  dom.codeList.append(all);
+}
+
 export function renderSidebar(handlers) {
   lastSidebarHandlers = handlers;
+  documentPassages.refresh();
   dom.pruneButton.hidden = state.currentFile !== null;
-  const tree = state.currentFile === null ? state.overviewCodeTree : state.codeTree;
+  dom.usedCodesButton.hidden = state.currentFile === null;
+  dom.usedCodesButton.setAttribute('aria-pressed', String(state.usedCodesOnly));
+  const grouped = state.currentFile === null ? null : annotationsByCodeId();
+  const usedIds = grouped && state.usedCodesOnly ? usedCodeIds(grouped) : null;
+  const tree = state.currentFile === null ? state.overviewCodeTree
+    : usedIds ? state.codeTree.filter(node => usedIds.has(node.id)) : state.codeTree;
   const search = codeSearchResults(tree);
   syncCodebookMap(handlers, search);
   const branchIds = new Set(tree.filter(node => node.parentId !== null).map(node => node.parentId));
@@ -1691,11 +1676,7 @@ export function renderSidebar(handlers) {
   dom.codeList.innerHTML = '';
   const {visibleIds, nameHighlights} = search;
   if (visibleIds && visibleIds.size === 0) {
-    const message = document.createElement('div');
-    message.className = 'code-search-empty';
-    message.setAttribute('role', 'status');
-    message.textContent = 'No matching codes.';
-    dom.codeList.appendChild(message);
+    showNoCodes(usedIds ? 'No matching codes used here.' : 'No matching codes.', handlers);
     return;
   }
 
@@ -1790,10 +1771,13 @@ export function renderSidebar(handlers) {
     return;
   }
 
-  const grouped = annotationsByCodeId();
+  if (usedIds && !usedIds.size) {
+    showNoCodes('No codes used in this document yet.', handlers);
+    return;
+  }
   const roots = getChildren(null);
   roots.forEach((root, i) => {
-    const group = makeCodeGroup(root, grouped, 0, handlers, visibleIds, nameHighlights);
+    const group = makeCodeGroup(root, grouped, 0, handlers, visibleIds, nameHighlights, usedIds);
     if (!group) return;
     dom.codeList.appendChild(makeGapDropTarget(i, null, handlers));
     dom.codeList.appendChild(group);

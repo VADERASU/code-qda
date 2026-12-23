@@ -157,8 +157,18 @@ batch. Other file types work without the PDF tools.
   to place it at that level, including promoting a subcategory between roots.
   A blue line shows the insertion point. Child codes inherit their parent's
   color. Promoted codes keep their color, and you can recolor any top-level code.
-- **Click a code** in the sidebar to jump to its first instance. Hover an
-  instance and click **×** to remove it.
+- **Click a code** in the sidebar to go to its first passage in the document.
+  A stepper then appears above the transcript: **‹** and **›** go through the
+  passages coded with it or its subcodes, and **List** shows them all. The
+  current passage stays highlighted until you press **×**.
+- **List and search passages** with **Passages** in the file bar (the list icon
+  on a phone), or by clicking the count beside a code. The list is in document
+  order. Search the passages' text, or choose a code to see only its branch.
+  Click a passage to go to it; the stepper then follows the same list. To
+  resize, move or remove a coding, use the card on its highlight.
+- **Used here**, beside the Codes heading, limits the sidebar to the codes
+  applied in the open document and their parents. While it is on, **Search
+  codes** covers only those codes. Your choice is kept in this browser.
 - **Collapse all codes** beside the Codes heading closes the open branches.
   Click the same button to expand them again. The sidebar first opens with
   every branch closed, showing only the top-level codes; later saves and
@@ -190,8 +200,8 @@ batch. Other file types work without the PDF tools.
   finds nothing, search looks for complete code names within it. For example,
   `immigrant visas` can suggest `Visa`. Press **Esc** to clear the search.
 - **Hover coded text** for a compact preview of its codes. **Click a code** in
-  the preview to pin the card, reveal that coding's operations, and show its
-  annotation instance in the codebook in the same click. Click another code
+  the preview to pin the card, reveal that coding's operations, and show the
+  code in the codebook in the same click. Click another code
   to switch its operations and codebook entry. Clicking the transcript
   highlight also pins the card; choose a code when passages overlap.
   Point to a row (or focus its controls) to outline that code's full passage.
@@ -199,11 +209,10 @@ batch. Other file types work without the PDF tools.
   Use **Undo** to restore a removed coding.
   **Esc**, the close button, or clicking outside closes the card. Keyboard
   users can Tab to a highlight and press Enter or Space to inspect it.
-- **Resize a coded span** with **Adjust span** in its annotation card or
-  **resize** beside its sidebar entry. Drag either handle or select the
-  replacement text, then click **Save span**. **Cancel** or **Esc** discards
-  the preview. Focus a handle and use Left/Right arrow keys for precise
-  adjustments.
+- **Resize a coded span** with **Adjust span** in its annotation card. Drag
+  either handle or select the replacement text, then click **Save span**.
+  **Cancel** or **Esc** discards the preview. Focus a handle and use Left/Right
+  arrow keys for precise adjustments.
 - **Add a passage note** by choosing **Add passage note** in a coded passage's
   card. Leave **Related codes** unchecked for a general observation. Select
   one or more codes to discuss how they apply here. **More → Comment on this

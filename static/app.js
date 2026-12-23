@@ -86,7 +86,8 @@ const sidebarHandlers = {
   onCommitRenameCode: commitRenameCode,
   onCancelRenameCode: cancelRenameCode,
   onReorderCode: moveCodeToGap,
-  onAddChildCode: addEmptyCode
+  onAddChildCode: addEmptyCode,
+  onShowUsedCodes: showUsedCodes
 };
 
 // Files that have a .tx.json, so the audio-linked verification view is
@@ -199,32 +200,43 @@ bindUiEvents({
     document.getElementById('codes-panel').scrollTop = 0;
   },
   onSearchCodes: () => renderSidebar(sidebarHandlers),
-  onNavigateToInstance: navigateToInstance
+  onLocateCoding: locateCoding,
+  onShowUsedCodes: showUsedCodes
 });
 
-// Reveal and briefly highlight an annotation's instance in the sidebar. Called
-// when a coded span with a single code is clicked.
-function navigateToInstance(annotationId) {
-  const annot = state.annotations.find(a => a.id === annotationId);
-  if (!annot) {
+// Reveal and briefly highlight a coding's code in the sidebar. Called when a
+// code is chosen on the card of a coded passage.
+function locateCoding(annotationId) {
+  const annotation = state.annotations.find(a => a.id === annotationId);
+  if (!annotation) {
     return;
   }
   document.getElementById('code-search').value = '';
   // On a phone the codebook is tucked away; this is an explicit request for it.
   openSidebarDrawer();
-  // Expand the code and any collapsed ancestors so the instance is rendered.
-  let node = getCodeById(annot.codeId);
+  let node = getCodeById(getCodeById(annotation.codeId)?.parentId);
   while (node) {
     state.collapsed.delete(node.id);
-    node = node.parentId ? getCodeById(node.parentId) : null;
+    node = getCodeById(node.parentId);
   }
   renderSidebar(sidebarHandlers);
-  const el = document.querySelector(`.code-instance[data-id="${annotationId}"]`);
-  if (el) {
-    el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
-    el.classList.add('instance-flash');
-    setTimeout(() => el.classList.remove('instance-flash'), 1500);
+  const label = document.querySelector(`.code-group[data-code-id="${CSS.escape(annotation.codeId)}"] > .code-label`);
+  if (label) {
+    label.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    label.classList.add('code-flash');
+    setTimeout(() => label.classList.remove('code-flash'), 1500);
   }
+}
+
+const USED_CODES_KEY = 'code-qda.used-codes-only';
+try { state.usedCodesOnly = localStorage.getItem(USED_CODES_KEY) === '1'; }
+catch { /* Every code is shown by default. */ }
+
+function showUsedCodes(only) {
+  state.usedCodesOnly = only;
+  try { localStorage.setItem(USED_CODES_KEY, only ? '1' : '0'); }
+  catch { /* The button still works without persistent storage. */ }
+  renderSidebar(sidebarHandlers);
 }
 
 function noteTranscripts(files) {
@@ -956,6 +968,8 @@ async function addEmptyCode(parentId = null) {
 
   function revealNewCode() {
     document.getElementById('code-search').value = '';
+    // A new code is not used anywhere yet, so that filter would hide it.
+    if (!overview && state.usedCodesOnly) showUsedCodes(false);
     let ancestor = parent;
     while (ancestor) {
       state.collapsed.delete(ancestor.id);

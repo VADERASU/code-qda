@@ -401,6 +401,7 @@ html, body { overscroll-behavior: none; }
   .code-label :is(.code-more, .code-memo):active { background: var(--side-hover, #eef3f8); }
   .code-memo svg { width: 17px; height: 17px; }
   .code-label .code-count { min-width: 2ch; text-align: right; }
+  .code-label button.code-count { min-width: 36px; height: 28px; font-size: 13px; text-align: center; }
   .code-label :is(.code-count, .code-more) { order: 1; }
 }
 #code-actions, #sidebar #memo-dialog {
@@ -513,7 +514,25 @@ html, body { overscroll-behavior: none; }
   border-color: var(--side-accent, #1a73e8);
   box-shadow: 0 0 0 2px rgba(26, 115, 232, 0.12);
 }
+.code-label.code-flash { animation: code-flash 1.5s ease-out; }
+@keyframes code-flash {
+  0% { background: var(--side-selected, #c7dcff); }
+  100% { background: transparent; }
+}
 .code-count { font-size: 10px; color: var(--side-muted, #999); flex-shrink: 0; }
+/* In a document, the count opens the list of passages. */
+button.code-count {
+  min-width: 20px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 8px;
+  background: var(--side-hover, #f0f2f4);
+  color: var(--side-text, #555);
+  font-family: inherit;
+  cursor: pointer;
+}
+button.code-count:hover { background: var(--side-selected, #e8f0fe); color: var(--side-accent, #1a73e8); }
+button.code-count:focus-visible { outline: 2px solid var(--side-accent, #1a73e8); outline-offset: 1px; }
 .code-action {
   color: var(--side-muted, #999);
   border: none;
@@ -530,30 +549,6 @@ html, body { overscroll-behavior: none; }
 .code-label.editing .code-action { opacity: 1; }
 .code-action:hover { color: var(--side-accent, #1a73e8); }
 .code-add-child { font-size: 14px; }
-.code-instance {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 0 1px 16px;
-  border-radius: 3px;
-  cursor: pointer;
-}
-.code-instance:hover { background: var(--side-hover, #f5f5f5); }
-.code-instance.instance-flash {
-  animation: instance-flash 1.5s ease-out;
-}
-@keyframes instance-flash {
-  0% { background: var(--side-selected, #c7dcff); }
-  100% { background: transparent; }
-}
-.code-instance-text {
-  flex: 1;
-  font-size: 11px;
-  color: var(--side-muted, #555);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .code-delete {
   color: var(--side-muted, #ccc);
   border: none;
@@ -565,10 +560,6 @@ html, body { overscroll-behavior: none; }
   flex-shrink: 0;
   opacity: 0;
 }
-.code-instance:hover .code-delete { opacity: 1; }
-.code-instance:hover .code-action { opacity: 1; }
-.code-instance:focus-within .code-action,
-.code-instance:focus-within .code-delete { opacity: 1; }
 .code-label:hover .code-delete { opacity: 1; }
 .code-label:focus-within .code-delete { opacity: 1; }
 .code-delete:hover { color: var(--side-error, #d33); }
@@ -583,6 +574,33 @@ html, body { overscroll-behavior: none; }
 }
 #prune-btn:hover { color: var(--side-error, #d33); }
 #add-code-btn { font-size: 14px; }
+#used-codes-btn {
+  padding: 2px 7px;
+  border: 1px solid var(--side-control-border, #ddd);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--side-muted, #777);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#used-codes-btn:hover { color: var(--side-accent, #1a73e8); }
+#used-codes-btn[aria-pressed="true"] {
+  border-color: var(--side-accent, #1a73e8);
+  background: var(--side-selected, #e8f0fe);
+  color: var(--side-accent, #1a73e8);
+}
+.show-all-codes {
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--side-link, #1a73e8);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
 #add-code-btn:hover { color: var(--side-accent, #1a73e8); }
 #codes-panel:hover #prune-btn,
 #codes-panel:hover #add-code-btn { color: var(--side-muted, #bbb); }
@@ -1202,9 +1220,11 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
 .coded:focus-visible { outline: 2px solid var(--reading-outline); outline-offset: 2px; }
 #text-display::selection, #text-display ::selection { background: #b9d7fa; color: #15283e; }
 ::highlight(pending-code) { background: #b9d7fa; color: #15283e; }
+/* The passage the stepper is on. */
+::highlight(current-passage) { background: rgba(26, 115, 232, 0.24); }
 @media (prefers-reduced-motion: reduce) {
   .place-mark { animation: none; opacity: 0.18; }
-  .code-instance.instance-flash { animation: none; background: #e8f0fe; }
+  .code-label.code-flash { animation: none; background: var(--side-selected, #c7dcff); }
 }
 
 /* Inspection stays outside the transcript and does not change line wrapping. */
@@ -1695,7 +1715,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 #file-bar-inner > button:hover:not(:disabled) { border-color: var(--reading-fg); }
 #file-bar-inner > button:disabled { opacity: .55; cursor: default; }
-#main.editing #file-bar-inner > :is(#notes-menu, #reading-settings, #offline-status, #clean-ocr-btn, #edit-text-btn, #verify-btn) {
+#main.editing #passage-stepper,
+#main.editing #file-bar-inner > :is(#passages-menu, #notes-menu, #reading-settings, #offline-status, #clean-ocr-btn, #edit-text-btn, #verify-btn) {
   display: none;
 }
 #file-bar-inner #inline-save { color: white; border-color: #1967c2; background: #1967c2; }
@@ -1836,7 +1857,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 }
 #text-editor #editor-save { color: white; border-color: #1967c2; background: #1967c2; }
 #text-editor button:disabled { opacity: .5; cursor: default; }
-:is(#reading-settings, #notes-menu) summary {
+:is(#reading-settings, #notes-menu, #passages-menu) summary {
   list-style: none;
   cursor: pointer;
   border: 1px solid var(--reading-border);
@@ -1845,8 +1866,9 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   color: var(--reading-fg);
   background: var(--reading-control);
 }
-:is(#reading-settings, #notes-menu) summary::-webkit-details-marker { display: none; }
-:is(#reading-settings, #notes-menu)[open] summary { border-color: var(--reading-fg); }
+:is(#reading-settings, #notes-menu, #passages-menu) summary::-webkit-details-marker { display: none; }
+#passages-menu summary svg { display: none; }
+:is(#reading-settings, #notes-menu, #passages-menu)[open] summary { border-color: var(--reading-fg); }
 .reading-panel {
   position: absolute;
   top: calc(100% + 10px);
@@ -1880,7 +1902,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .reading-panel p, .reading-panel button { grid-column: 1 / -1; }
 .reading-panel p { color: var(--reading-muted); font-size: 12px; }
 .reading-panel button { cursor: pointer; }
-:is(#reading-settings, #notes-menu) :focus-visible, #verify-btn:focus-visible { outline: 2px solid var(--reading-outline); outline-offset: 2px; }
+:is(#reading-settings, #notes-menu, #passages-menu) :focus-visible, #verify-btn:focus-visible { outline: 2px solid var(--reading-outline); outline-offset: 2px; }
 #main[data-reading-theme="dark"] .reading-panel select { color-scheme: dark; }
 .file-audio-badge { flex-shrink: 0; color: var(--side-muted, #888); }
 .file-audio-badge.file-audio-available { color: var(--side-link, #174ea6); }
@@ -2208,7 +2230,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   #file-bar { padding: 6px 10px; }
   #file-bar-inner { flex-wrap: nowrap; gap: 6px; }
   #file-bar-name { min-width: 0; font-size: 13px; }
-  :is(#reading-settings, #notes-menu) summary, #file-bar-inner > button {
+  :is(#reading-settings, #notes-menu, #passages-menu) summary, #file-bar-inner > button {
     display: flex;
     align-items: center;
     height: 36px;
@@ -2218,6 +2240,10 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
     white-space: nowrap;
   }
   .file-bar-wide { display: none; }
+  /* No room for another word in the row: the menu keeps only its icon. */
+  #passages-menu .file-bar-label, #passages-count { display: none; }
+  #passages-menu summary { padding: 0 9px; }
+  #passages-menu summary svg { display: block; }
   /* Only say so when it matters: the transcript is open without a connection. */
   #offline-status[data-state="ready"] { display: none; }
 }
@@ -2479,7 +2505,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .note-message.error { color: #a32e2e; }
 .note-empty { margin: 4px; color: #687380; }
 
-#notes-count:not(:empty) {
+:is(#notes-count, #passages-count):not(:empty) {
   margin-left: 6px;
   color: var(--reading-muted);
   font-variant-numeric: tabular-nums;
@@ -2518,6 +2544,107 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   text-align: left;
   cursor: pointer;
 }
+.passages-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(460px, 100%);
+  max-height: calc(100vh - 110px);
+  padding: 10px;
+  background: var(--reading-control);
+  color: var(--reading-fg);
+  border: 1px solid var(--reading-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0002;
+  font-size: 13px;
+  line-height: 1.45;
+}
+#passages-menu:not([open]) .passages-panel { display: none; }
+.passages-panel:focus { outline: none; }
+.passages-controls { display: flex; gap: 8px; }
+.passages-controls > * {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--reading-bg);
+  border: 1px solid var(--reading-border);
+  border-radius: 4px;
+}
+#main[data-reading-theme="dark"] .passages-panel { color-scheme: dark; }
+.passages-status { margin: 8px 2px 4px; color: var(--reading-muted); font-size: 12px; }
+.passages-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.passages-item {
+  display: block;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  /* A heavily coded transcript lists hundreds of these. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 54px;
+}
+.passages-item + .passages-item { margin-top: 2px; }
+.passages-item:hover:not(:disabled), .passages-item[aria-current] {
+  background: color-mix(in srgb, var(--reading-outline) 14%, transparent);
+}
+.passages-item:disabled { cursor: default; opacity: .7; }
+.passages-item:focus-visible { outline-offset: -2px !important; }
+.passages-quote { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.passages-quote mark { background: #ffe58a; color: #222; border-radius: 2px; }
+.passages-item-code {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--reading-muted);
+  font-size: 11px;
+}
+.passages-swatch { display: inline-block; flex: none; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
+
+/* The stepper: a second row of the file bar, while it is in use. */
+#passage-stepper:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: var(--reading-width, 800px);
+  margin-top: 8px;
+  color: var(--reading-fg);
+}
+#passage-stepper .passages-swatch { margin-right: 0; }
+#passage-stepper .passages-swatch[hidden] { display: none; }
+.stepper-name { min-width: 0; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.stepper-position { min-width: 8ch; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#passage-stepper button {
+  flex: none;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--reading-border);
+  border-radius: 4px;
+  background: var(--reading-control);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#passage-stepper button:hover { border-color: var(--reading-fg); }
+#passage-stepper button:focus-visible { outline: 2px solid var(--reading-outline); outline-offset: 2px; }
+#passage-stepper .stepper-close { margin-left: auto; border-color: transparent; background: none; font-size: 16px; }
+@media (pointer: coarse) {
+  .passages-controls > *, .passages-item { min-height: 44px; }
+  #passage-stepper button { min-width: 44px; height: 40px; }
+}
+
 .notes-new, .notes-retry {
   padding: 6px 8px;
   border: 1px solid var(--reading-border);
