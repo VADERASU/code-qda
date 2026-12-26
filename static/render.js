@@ -77,7 +77,7 @@ const documentPassages = createDocumentPassages({
     closeSidebarDrawer();
     // A little way down the pane, to show what leads up to the passage.
     const line = readingLineHere();
-    const room = document.getElementById('main').getBoundingClientRect().bottom - line;
+    const room = Math.min(document.getElementById('main').getBoundingClientRect().bottom, layoutViewport().height) - line;
     scrollToOffset(annotation.start, line + Math.max(0, room) / 4);
     markOffsets(annotation.start, annotation.end);
   },

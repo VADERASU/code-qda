@@ -117,10 +117,11 @@ export function createAnnotationResizer({textDisplay, transcriptText, main, file
     if (!drag || !editing) return;
     const bounds = main.getBoundingClientRect();
     const top = fileBar.hidden ? bounds.top : fileBar.getBoundingClientRect().bottom;
-    const step = drag.y < top + 30 ? -12 : drag.y > bounds.bottom - 35 ? 12 : 0;
+    const bottom = Math.min(bounds.bottom, layoutViewport().height);
+    const step = drag.y < top + 30 ? -12 : drag.y > bottom - 35 ? 12 : 0;
     if (step && drag.x >= bounds.left && drag.x <= bounds.right) {
       main.scrollTop += step;
-      updateFromPoint(drag.x, Math.max(top + 2, Math.min(drag.y, bounds.bottom - 2)));
+      updateFromPoint(drag.x, Math.max(top + 2, Math.min(drag.y, bottom - 2)));
     }
     scrollFrame = requestAnimationFrame(autoScroll);
   }
@@ -258,8 +259,9 @@ export function createAnnotationResizer({textDisplay, transcriptText, main, file
       const last = rects?.[rects.length - 1];
       const bounds = main.getBoundingClientRect();
       const top = fileBar.hidden ? bounds.top : fileBar.getBoundingClientRect().bottom;
-      if (last && (last.top < top || last.bottom > bounds.bottom - 110)) {
-        main.scrollTop += last.top - (top + (bounds.bottom - top) / 2);
+      const bottom = Math.min(bounds.bottom, layoutViewport().height);
+      if (last && (last.top < top || last.bottom > bottom - 110)) {
+        main.scrollTop += last.top - (top + (bottom - top) / 2);
       }
       draw();
       (handles.end.hidden ? cancelButton : handles.end).focus({preventScroll: true});
