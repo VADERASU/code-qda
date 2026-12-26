@@ -4,8 +4,10 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import unittest
 import zipfile
+from unittest.mock import patch
 from urllib.parse import quote
 
 from support import Client, fixture_project, hosted_client, hosted_setup, local_server, signed_in, temp_dir
@@ -182,6 +184,52 @@ class Exports(unittest.TestCase):
             "documents/Week 1/fig.PNG", "coded-passages.csv", "codebook.csv", "codebook.md", "README.txt", "SHA256SUMS"})
         self.assertEqual(files["documents/alpha.md"], (self.md / "alpha.md").read_bytes())
         self.assertEqual({p: p.stat().st_mtime_ns for p in self.md.rglob("*")}, before)
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler unavailable")
+    @patch("qda_layout.detector", return_value=None)
+    def test_archive_figures_match_the_reader(self, detector):
+        from test_documents import sample_pdf
+        (self.md / "Book").mkdir()
+        name, titled = "page_50_40_100_80.png", "page_2_60_40_100_80.png"
+        text = f"## Page 1\n\n![A plot](./{name})\n\n## Page 2\n\n![B]\n({titled})\n\n![C](kept.png \"C\")\n"
+        self.write("Book/ch.md", text + "![D](https://example.org/x.png) ![E](../alpha.png)")
+        (self.md / "Book" / "ch.pdf").write_bytes(sample_pdf(bytes(600 * 300)))
+        (self.md / "Book" / "kept.png").write_bytes(b"own image")
+        files = self.archive()
+        for src, page in ((name, 1), (titled, 2)):
+            seen = self.client.get(f"/api/figure?name=Book%2Fch.md&src={src}&page={page}").body
+            self.assertTrue(seen.startswith(b"\x89PNG"))
+            self.assertEqual(files["documents/Book/" + src], seen)
+        self.assertEqual(files["documents/Book/kept.png"], b"own image")
+        self.assertEqual(files["documents/Book/ch.md"], (self.md / "Book" / "ch.md").read_bytes())
+        self.assertNotIn("missing-figures.csv", files)
+        self.assertFalse((self.md / "Book" / name).exists())
+
+    def test_archive_lists_figures_it_cannot_save(self):
+        name = "page_50_40_100_80.png"
+        self.write("ch.md", f"## Page 1\n\n![A]({name})\n\n## Page 2\n\n![B]({name})\n\n![C](page_9_9_9_9.png)")
+        (self.md / "ch.pdf").write_bytes(b"%PDF")
+        self.write("nopdf.md", "![D](gone.png)")
+
+        def reasons(crop, **limits):
+            with patch("qda_pdf.figure", side_effect=crop), \
+                    patch("qda_export.FIGURE_SECONDS", limits.get("FIGURE_SECONDS", 240)):
+                files = self.archive()
+            self.assertIn(b"missing-figures.csv", files["README.txt"])
+            rows = csv.DictReader(io.StringIO(files["missing-figures.csv"].decode("utf-8-sig")))
+            return files, {(r["document"], r["page"], r["figure"]): r["reason"] for r in rows}
+
+        files, rows = reasons(lambda pdf, src, page: b"png" + page.encode())
+        self.assertNotIn("documents/" + name, files)
+        self.assertEqual(files["documents/page_9_9_9_9.png"], b"png2")
+        self.assertEqual({k: v.split()[0] for k, v in rows.items()},
+                         {("ch.md", "1", name): "the", ("ch.md", "2", name): "the", ("nopdf.md", "1", "gone.png"): "no"})
+        files, rows = reasons(lambda *args: b"same picture")
+        self.assertEqual(files["documents/" + name], b"same picture")
+        files, rows = reasons(lambda *args: None)
+        self.assertIn("could not be cropped", rows["ch.md", "2", "page_9_9_9_9.png"])
+        files, rows = reasons(lambda *args: b"png", FIGURE_SECONDS=-1)
+        self.assertIn("ran out of time", rows["ch.md", "2", "page_9_9_9_9.png"])
 
     def test_archive_opens_as_a_project(self):
         files = self.archive("?audio=1")

@@ -332,6 +332,10 @@ change it.
 - **Project archive** is a zip of every document, coding and note, the
   codebook, both tables above, and checksums. Recordings are optional. To open
   it again, use its `documents/` folder as a project's data directory.
+  Figures the reader crops from a PDF are saved as images where the Markdown
+  refers to them, so other Markdown viewers show them too. Any that can't be
+  saved are listed in `missing-figures.csv`. Figures the reader recovers from
+  captions alone have no reference in the Markdown and aren't included.
 
 A few things to know about the passages CSV:
 

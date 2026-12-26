@@ -14,13 +14,15 @@ import io
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import qda_coding
 import qda_notes
+import qda_pdf
 import txfmt
 from qda_media import DISK_RESERVE, FIGURE_TYPES
 from qda_projects import DOCUMENT_SUFFIXES, safe_name
@@ -46,6 +48,12 @@ PEOPLE_COLUMNS = ("coded_by", "notes")
 CODEBOOK_COLUMNS = ("code_path", "code", "level", "color", "memo", "codings",
                     "codings_with_subcodes", "documents_with_subcodes", "code_id")
 
+MISSING_COLUMNS = ("document", "page", "figure", "reason")
+FIGURE_SECONDS = 240            # to crop figures for one archive; the browser is waiting
+_IMAGE_OR_PAGE = re.compile(
+    r"^ {0,3}##[ \t]+Page[ \t]+(?P<page>\d+)[ \t#]*$"
+    r"|!\[[^\]]*\]\s*\(\s*<?(?P<src>[^()<>\n]+?)>?(?:\s+[\"'][^\"'\n]*[\"'])?\s*\)", re.M | re.I)
+
 README = """{name}
 Exported from code-qda on {date}
 
@@ -60,7 +68,8 @@ In documents/, each document has a .md file (its text). Beside it there may be
   .notes.json   passage and document notes
   .tx.json      transcript with speakers, word timings and edit history
   .pdf          the original PDF
-codes.json is the codebook and code-merges.json the log of merged codes.
+Figures cropped from a PDF are saved as images where the .md refers to them.
+{missing}codes.json is the codebook and code-merges.json the log of merged codes.
 
 To open the project in code-qda again, use documents/ as its data directory
 and put any recordings in its audio directory.
@@ -301,6 +310,67 @@ def _recordings(project: Project):
                   and p.is_file() and not p.is_symlink())
 
 
+def _figure_references(project: Project, path):
+    """-> [(path in the project, page, reference)]: a document's local images."""
+    try:
+        content = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return []
+    folder = path.relative_to(project.md_dir).as_posix().removesuffix(path.name)
+    found, page = [], "1"
+    for match in _IMAGE_OR_PAGE.finditer(content):
+        if match["page"]:
+            page = str(int(match["page"]))
+            continue
+        src = unquote(match["src"].strip()).removeprefix("./")
+        # The same boundary as the reader: inside the document's own folder.
+        if (Path(src).suffix.lower() in FIGURE_TYPES and not re.search(r"[:\\?#]", src)
+                and project.document_path(folder + src) is not None):
+            found.append((folder + src, page, src))
+    return found
+
+
+def _add_figures(archive, project: Project, references):
+    """Save the reader's crops where the Markdown looks for them.
+
+    -> rows for the figures that could not be. olmOCR's names need not say
+    which page they are from, so one path can stand for two pictures. Neither
+    is saved then: a missing figure is better than the wrong one."""
+    deadline = time.monotonic() + FIGURE_SECONDS
+    wanted = {}
+    for path, target, page, src in references:
+        if not (project.md_dir / target).is_file():  # else already archived
+            wanted.setdefault(target, {}).setdefault((path, page), src)
+    missing = []
+    for target, sources in wanted.items():
+        crops, reason = set(), ""
+        for (path, page), src in sources.items():
+            pdf = path.with_suffix(".pdf")
+            if not pdf.is_file():
+                reason = "no such image, and no PDF to crop it from"
+            elif time.monotonic() > deadline:
+                reason = "ran out of time; download the archive again"
+            else:
+                try:
+                    data = qda_pdf.figure(pdf, Path(src).name, page)
+                except (qda_pdf.PDFError, OSError):
+                    data = None
+                if data:
+                    crops.add(data)
+                else:
+                    reason = "could not be cropped from the PDF"
+            if reason:
+                break
+        if len(crops) > 1:
+            reason = "the same filename stands for different figures"
+        if not reason:
+            archive.data("documents/" + target, crops.pop())
+            continue
+        missing += [{"document": path.relative_to(project.md_dir).as_posix(), "page": page,
+                     "figure": src, "reason": reason} for (path, page), src in sources.items()]
+    return missing
+
+
 def write_archive(project: Project, fh, folder, audio=False):
     archive = _Archive(fh, folder)
     recordings = _recordings(project) if audio else []
@@ -308,7 +378,7 @@ def write_archive(project: Project, fh, folder, audio=False):
     def add(path):
         archive.file("documents/" + path.relative_to(project.md_dir).as_posix(), path)
 
-    large = []
+    large, references = [], []
     with project.lock:
         for path in _project_files(project):
             # PDFs and figures never change once added, so coding need not
@@ -317,17 +387,23 @@ def write_archive(project: Project, fh, folder, audio=False):
                 large.append(path)
             else:
                 add(path)
+                if path.suffix == ".md":
+                    references += [(path, *found) for found in _figure_references(project, path)]
         nodes = _nodes(project)
         tables = {"coded-passages.csv": passages_csv(project, nodes),
                   "codebook.csv": codebook_csv(project, nodes),
                   "codebook.md": codebook_md(project, nodes)}
     for path in large:
         add(path)
+    missing = _add_figures(archive, project, references)
+    if missing:
+        tables["missing-figures.csv"] = _csv(MISSING_COLUMNS, missing)
     for path in recordings:
         archive.file("audio/" + path.name, path)
     for name, data in tables.items():
         archive.data(name, data)
     archive.data("README.txt", README.format(
+        missing="missing-figures.csv lists those that could not be.\n" if missing else "",
         name=project.name, date=datetime.date.today().isoformat(),
         audio="audio/              The recordings\n" if recordings else "").encode())
     archive.close()

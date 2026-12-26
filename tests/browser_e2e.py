@@ -4288,11 +4288,13 @@ class E2E(unittest.TestCase):
         """A real left click, so focus moves the way it does under a mouse."""
         b = self.browser
         b.js(f"document.querySelector({json.dumps(selector)}).scrollIntoView({{block: 'center'}})", settle=0.2)
-        point = b.js(f"""(() => {{
-            const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
-            return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
-        }})()""")
-        b.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+        # Twice: hovering a code's row opens its buttons, which moves what is in it.
+        for _ in range(2):
+            point = b.js(f"""(() => {{
+                const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect();
+                return {{x: r.left + r.width / 2, y: r.top + r.height / 2}};
+            }})()""")
+            b.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
         for kind in ("mousePressed", "mouseReleased"):
             b.call("Input.dispatchMouseEvent", type=kind, button="left", clickCount=1, **point)
         b.drain(0.1)
