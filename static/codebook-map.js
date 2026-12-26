@@ -10,7 +10,8 @@
 //            largest first, or grouped by color in the palette's order. A
 //            phone lays them in rows of tiles big enough to read and tap, with
 //            the smallest codes one tap away under Other; a tile still draws
-//            the codes inside it, and opens as a whole.
+//            the codes inside it, and opens as a whole, with those codes where
+//            they were.
 //
 // Both edit through the sidebar's overview handlers, so every view saves the
 // same way and is redrawn from the same state after every change. Folding and
@@ -63,12 +64,14 @@ const NEST_MIN = 22;             // a named code is at least this big each way
 const NEST_SPECK = 5;            // anything smaller is not worth drawing
 const PHONE_ASPECT = 1.5;        // tiles a little wider than tall suit names
 const PHONE_OTHER_HEIGHT = 48;
+const PHONE_STRETCH = 1.5;       // how far past its share a tile may widen to stay where it was
 const PHONE_HEIGHTS = [1, 1.25, 1.5];   // times the room on screen; past 1 it scrolls
 
 const prefs = readPrefs();
 const folded = new Set(); // grid: branches whose codes are hidden
 let zoomId = ALL;         // treemap: the branch filling the canvas
 let otherPage = 0;        // phone treemap: how many times Other has been opened at this zoom
+const drawnInside = new Map();   // phone treemap: how the codes inside a tile were last laid out
 let helpOpen = false;     // carry the disclosure through map redraws
 let optionsOpen = false;  // the same, for the phone's Options
 let renaming = null;      // {id, draft, fresh} while a name is being edited
@@ -1120,20 +1123,100 @@ function packRows(entries, width, height, fits, least = PHONE_TILE_MIN) {
   return cells;
 }
 
+// One full-width row. A tile too narrow for its label takes what it lacks from
+// the others, within reason. Null when that is not enough.
+function fitRow(row, y, width, height, fits) {
+  const sum = row.reduce((total, entry) => total + entry.weight, 0);
+  const shares = row.map(entry => width * entry.weight / sum);
+  const needs = row.map((entry, i) => {
+    let need = shares[i];
+    while (need <= shares[i] * PHONE_STRETCH && !fits(entry, need, height)) need++;
+    return need;
+  });
+  const lacking = needs.reduce((total, need, i) => total + need - shares[i], 0);
+  const giving = shares.reduce((total, share, i) => total + (needs[i] > share ? 0 : share), 0);
+  if (lacking >= giving && lacking > 0) return null;
+  let x = 0;
+  const cells = row.map((entry, i) => {
+    const w = needs[i] > shares[i] ? needs[i] : shares[i] * (1 - lacking / (giving || 1));
+    const cell = {entry, x, y, w, h: height};
+    x += w;
+    return cell;
+  });
+  return cells.every(({entry, w}) => fits(entry, w, height)) ? cells : null;
+}
+
+// Lay out an opened tile the way it was drawn when closed: the same codes side
+// by side, the same ones above and below. What had no name there comes after,
+// and the branch's own passages fill the side that was left blank. Null when
+// the labels don't fit that way, or the codes have changed since.
+function packAsDrawn(drawn, shown, width, height, fits) {
+  if (!drawn) return null;
+  const byId = new Map(shown.map(entry => [entry.node?.id, entry]));
+  const rows = drawn.rows.map(row => row.map(id => byId.get(id)).filter(Boolean)).filter(row => row.length);
+  const named = rows.flat();
+  if (!named.length || named.some((entry, i) => entry !== shown[i])) return null;
+  const direct = shown.find(entry => !entry.node);
+  const unnamed = shown.slice(named.length).filter(entry => entry.node);
+  const after = shown.slice(named.length);
+  const weigh = entries => entries.reduce((sum, entry) => sum + entry.weight, 0);
+
+  const stack = (rows, below, width, height) => {
+    const scale = height / (weigh(rows.flat()) + weigh(below));
+    const cells = [];
+    let y = 0;
+    for (const row of rows) {
+      const rowHeight = weigh(row) * scale;
+      const laid = fitRow(row, y, width, rowHeight, fits);
+      if (!laid) return null;
+      cells.push(...laid);
+      y += rowHeight;
+    }
+    if (!below.length) return cells;
+    const rest = packRows(below, width, height - y, fits);
+    return rest && [...cells, ...rest.map(cell => ({...cell, y: cell.y + y}))];
+  };
+  const extended = extra => [...rows.slice(0, -1), [...rows.at(-1), ...extra]];
+  // With the unnamed codes in the last row, if that is where "+3" was.
+  const either = (below, width, height) => (drawn.moreInRow && unnamed.length
+    && stack(extended(unnamed), below, width, height)) || stack(rows, [...unnamed, ...below], width, height);
+
+  if (direct && drawn.beside) {
+    const inside = width * (1 - direct.weight / weigh(shown));
+    const cells = fits(direct, width - inside, height) && either([], inside, height);
+    if (cells) return [...cells, {entry: direct, x: inside, y: 0, w: width - inside, h: height}];
+  }
+  return either(direct ? [direct] : [], width, height)
+    || (after.length ? stack(extended(after), [], width, height) : null);
+}
+
 // `entries` come heaviest first. Show as many as fit, in the least height that
-// shows that many, and leave the rest to Other.
-function layoutPhone(entries, width, room, fits, arrange) {
+// shows that many, and leave the rest to Other. Codes stay where `drawn` had
+// them, even if that takes more height.
+function layoutPhone(entries, width, room, fits, arrange, drawn) {
   for (let count = entries.length; count > 0; count--) {
     if (count === entries.length - 1 && count > 1) continue;    // Other is for two or more
     const rest = entries.slice(count);
     const shown = arrange(entries.slice(0, count));
-    for (const factor of PHONE_HEIGHTS) {
-      const height = Math.round(room * factor);
-      const cells = packRows(shown, width, height - (rest.length ? PHONE_OTHER_HEIGHT : 0), fits);
-      if (cells) return {cells, rest, height};
+    for (const pack of [packAsDrawn.bind(null, drawn), packRows]) {
+      for (const factor of PHONE_HEIGHTS) {
+        const height = Math.round(room * factor);
+        const cells = pack(shown, width, height - (rest.length ? PHONE_OTHER_HEIGHT : 0), fits);
+        if (cells) return {cells, rest, height};
+      }
     }
   }
   return {cells: [], rest: [], height: room};
+}
+
+// Largest first, or by color and then largest first (the sort is stable). A
+// branch's own passages come last: closed, its tile shows them as blank space
+// after the codes.
+function arrangePhone(entries) {
+  const byColor = prefs.arrange === 'color';
+  const colorOf = ({node}) => getOverviewEffectiveColor(node.id);
+  return [...entries].sort((a, b) => (!a.node || !b.node ? Number(!a.node) - Number(!b.node)
+    : byColor ? compareColors(colorOf(a), colorOf(b)) : 0));
 }
 
 // How much room labels take, for tiles and for the codes inside them.
@@ -1192,9 +1275,10 @@ function phoneType(canvas) {
 // the codes under those in turn. Codes too small to name are merged into one
 // block, "+3"; when none can be named, they are drawn without names. What is
 // left of the box stands for the passages on `id` itself. True when every code
-// right under `id` is named.
+// right under `id` is named. Opening the tile keeps to the rows drawn here.
 function drawNested(parent, id, box, level, context) {
   const {model, byCodes, type, visibleIds} = context;
+  drawnInside.delete(id);
   const entries = model.kids.get(id).map(node => ({node, name: node.name, count: model.total.get(node.id),
     weight: weightOf(node.id, model, byCodes)})).sort((a, b) => b.weight - a.weight);
   if (!entries.length || box.w < NEST_SPECK || box.h < NEST_SPECK) return false;
@@ -1212,7 +1296,7 @@ function drawNested(parent, id, box, level, context) {
   let named = 0;
   for (let count = entries.length; count > 0 && !cells; count--) {
     const rest = entries.slice(count);
-    const shown = entries.slice(0, count);
+    const shown = arrangePhone(entries.slice(0, count));
     if (rest.length) {
       const codes = rest.reduce((sum, {node}) => sum + 1 + model.size.get(node.id), 0);
       shown.push({node: null, name: `+${codes}`, ids: rest.map(({node}) => node.id),
@@ -1224,6 +1308,10 @@ function drawNested(parent, id, box, level, context) {
       if (packed && (!cells || worstAspect(packed) < worstAspect(cells))) {
         cells = packed;
         named = count;
+        const rows = [...new Set(packed.map(cell => cell.y))].map(y => packed.filter(cell => cell.y === y));
+        drawnInside.set(id, {rows: rows.map(row => row.filter(({entry}) => entry.node).map(({entry}) => entry.node.id)),
+          moreInRow: rest.length > 0 && rows.at(-1).length > 1,
+          beside: share < 1 && h >= box.h - 1});
       }
     }
   }
@@ -1266,10 +1354,6 @@ function drawPhoneTreemap(container, model, options, scrolled) {
   const direct = zoomId !== ALL && !byCodes ? model.own.get(zoomId) : 0;
   if (direct) entries.push({node: null, name: 'Coded directly', weight: direct, count: direct, chip: ''});
   entries.sort((a, b) => b.weight - a.weight);
-  const colorOf = entry => getOverviewEffectiveColor(entry.node ? entry.node.id : zoomId);
-  // A stable sort: within a color, still heaviest first.
-  const arrange = shown => (prefs.arrange === 'color'
-    ? [...shown].sort((a, b) => compareColors(colorOf(a), colorOf(b))) : shown);
 
   const canvas = h('div', {class: 'map-treemap', role: 'group', 'aria-label': 'Codebook treemap'});
   container.append(canvas);
@@ -1298,7 +1382,8 @@ function drawPhoneTreemap(container, model, options, scrolled) {
     const panels = [...container.querySelectorAll('.map-help, .map-options')]
       .reduce((sum, panel) => sum + panel.offsetHeight, 0);
     const top = canvas.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - panels;
-    return layoutPhone(remaining, width, Math.max(360, Math.floor(pane.clientHeight - top - bottom)), fits, arrange);
+    return layoutPhone(remaining, width, Math.max(360, Math.floor(pane.clientHeight - top - bottom)), fits, arrangePhone,
+      drawnInside.get(zoomId));
   };
 
   // Go through the pages of Other to the one that was open, or to a code being

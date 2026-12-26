@@ -2545,6 +2545,66 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js("getComputedStyle(document.getElementById('sidebar-backdrop')).backgroundColor"),
                          "rgba(0, 0, 0, 0)")
 
+    def test_phone_treemap_opens_a_tile_as_it_was_drawn(self):
+        """The codes drawn inside a closed tile keep their places when it opens:
+        what was to the left stays left, and what was above stays above."""
+        b = self.browser
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        template = json.loads((md / "alpha.annot.json").read_text())[0]
+        specs = [("design", "experimental design", None, 11), ("factorial", "factorial", "design", 9),
+                 ("fractional", "fractional", "factorial", 3), ("response", "response", "design", 2),
+                 ("contours", "response contours", "response", 1), ("experiments", "Experiments", None, 12),
+                 ("screening", "screening experiment", "experiments", 3), ("example", "Example", "experiments", 2),
+                 ("process", "Process", None, 2), ("optimize", "optimize", "process", 2),
+                 ("examples", "Examples", "process", 1), ("steps", "steps", "process", 1),
+                 ("factors", "factors", None, 12), ("interaction", "interaction", "factors", 6),
+                 ("variables", "variables", "factors", 3), ("levels", "levels", "factors", 2),
+                 ("tools", "Tools", None, 0), ("jmp", "JMP", "tools", 2), ("excel", "Excel", "tools", 1),
+                 ("python", "Python", "tools", 1), ("minitab", "Minitab", "tools", 1)]
+        (md / "codes.json").write_text(json.dumps(
+            [{"id": code, "name": name, "parentId": parent, "order": i, "color": "#a6cee3"}
+             for i, (code, name, parent, _) in enumerate(specs)]), encoding="utf-8")
+        (md / "alpha.annot.json").write_text(json.dumps(
+            [dict(template, id=f"{code}-{n}", codeId=code) for code, _, _, count in specs for n in range(count)]),
+            encoding="utf-8")
+        server = support.local_server(self, project)
+        boxes = """(selector => Object.fromEntries([...document.querySelectorAll(selector)].map(e => {
+            const r = e.getBoundingClientRect();
+            return [e.dataset.codeId ?? 'own', [r.left, r.top, r.right, r.bottom].map(Math.round)]; })))"""
+
+        def side(a, c):
+            """Where box `a` lies from box `c`."""
+            return ("left" if a[2] <= c[0] + 1 else "right" if a[0] >= c[2] - 1 else
+                    "above" if a[3] <= c[1] + 1 else "below")
+
+        compared = 0
+        for width in (393, 430, 320):
+            b.call("Emulation.setDeviceMetricsOverride", width=width, height=760, deviceScaleFactor=1, mobile=True)
+            for arrange in ("size", "color"):
+                b.go(f"http://localhost:{server.port}/")
+                b.wait_for("document.querySelectorAll('.map-tile').length > 3")
+                b.js(f"""(() => {{ const select = document.querySelector('select[name="arrange"]');
+                    select.value = {json.dumps(arrange)};
+                    select.dispatchEvent(new Event('change', {{bubbles: true}})); }})()""")
+                for path in (["design"], ["design", "factorial"], ["experiments"], ["process"], ["factors"]):
+                    with self.subTest(width=width, arrange=arrange, path=path):
+                        b.js("document.querySelector('.map-crumb')?.click()")
+                        for code in path:
+                            tile = f'.map-tile[data-code-id="{code}"]'
+                            closed = b.js(boxes + f"""({json.dumps(tile + ' > .map-nests > .map-nest.map-item:has(> .map-nest-name)')})""")
+                            b.js(f"document.querySelector({json.dumps(tile)}).click()")
+                        opened = b.js(boxes + "('.map-tile')")
+                        shown = [code for code in closed if code in opened]
+                        for i, one in enumerate(shown):
+                            for two in shown[i + 1:]:
+                                compared += 1
+                                self.assertEqual(side(opened[one], opened[two]), side(closed[one], closed[two]), (one, two))
+                            if "own" in opened:
+                                self.assertIn(side(opened[one], opened["own"]), ("left", "above"))
+        self.assertGreater(compared, 20)
+
     def test_treemap_packs_children_before_direct_passages(self):
         b = self.browser
         b.call("Emulation.setDeviceMetricsOverride", width=1920, height=960, deviceScaleFactor=1, mobile=False)
