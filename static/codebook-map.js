@@ -8,8 +8,9 @@
 //            codes): where the coding went, at a glance. Branches too small to
 //            open show how many codes they hold; zoom in to see them. Tiles go
 //            largest first, or grouped by color in the palette's order. A
-//            phone shows one level at a time, in rows of tiles big enough to
-//            read and tap, with the smallest codes one tap away under Other.
+//            phone lays them in rows of tiles big enough to read and tap, with
+//            the smallest codes one tap away under Other; a tile still draws
+//            the codes inside it, and opens as a whole.
 //
 // Both edit through the sidebar's overview handlers, so every view saves the
 // same way and is redrawn from the same state after every change. Folding and
@@ -17,6 +18,7 @@
 // one code, the map for seeing the codebook's shape.
 
 import {h} from './dom.js';
+import {isTouch} from './touch.js';
 import {state, compareColors, getOverviewChildren, getOverviewEffectiveColor, overviewIsDescendant} from './state.js';
 
 const ALL = '';           // the synthetic root: drop a code here to make it top-level
@@ -54,6 +56,11 @@ const PHONE_INSET = 8;           // a tile's border and padding, on each side
 const PHONE_NAME_LINES = 3;
 const PHONE_WORD_MAX = 130;      // a longer word may break
 const PHONE_CHIP_ROOM = 14;      // the gap and padding around "+4 ›"
+const NEST_LINE = 15;            // the codes drawn inside a tile, in smaller type
+const NEST_INSET = 5;
+const NEST_GAP = 4;              // between a tile's edge and the codes inside it
+const NEST_MIN = 22;             // a named code is at least this big each way
+const NEST_SPECK = 5;            // anything smaller is not worth drawing
 const PHONE_ASPECT = 1.5;        // tiles a little wider than tall suit names
 const PHONE_OTHER_HEIGHT = 48;
 const PHONE_HEIGHTS = [1, 1.25, 1.5];   // times the room on screen; past 1 it scrolls
@@ -328,8 +335,8 @@ function compactHeader(model, wide) {
       onclick: () => { optionsOpen = !optionsOpen; redraw(); }}, 'Options'));
   const choices = h('div', {id: 'codebook-map-options', class: 'map-options', hidden: !optionsOpen}, viewOptions(model));
   return h('header', {class: 'map-header'},
-    h('div', {class: `map-bar${wide ? ' wide' : ''}`}, h('h2', {}, 'Codebook'), helpButton(null),
-      wide ? tools : null),
+    h('div', {class: `map-bar${wide ? ' wide' : ''}`}, h('h2', {}, 'Codebook'),
+      h('div', {class: 'map-bar-end'}, wide ? tools : null, helpButton(null))),
     wide ? choices : null,
     mapHelp(model),
     summaryLine(model),
@@ -355,7 +362,7 @@ function mapHelp(model) {
       h('p', {}, `Tile size follows ${sizedByCodes(model) ? 'the number of codes' : 'coded passages'}.`),
       h('ul', {},
         h('li', {}, 'Tap a code to read its passages.'),
-        h('li', {}, 'Tap a tile marked › to see the codes inside it.'),
+        h('li', {}, 'Tap a tile marked › to open the codes inside it.'),
         h('li', {}, 'The smallest codes are together under ', h('strong', {}, 'Other'), '.')));
   }
   return h('div', {id: 'codebook-map-help', class: 'map-help', hidden: !helpOpen},
@@ -974,13 +981,18 @@ function attachTreemapActions(tile, bar) {
     clearTimeout(timer);
     if (bar.matches(':popover-open')) bar.hidePopover();
   };
-  tile.addEventListener('pointerenter', () => { timer = setTimeout(show, ACTION_HOVER_DELAY); });
+  // For a resting mouse or the keyboard. A finger lands on tiles to scroll or
+  // open them; on touch screens the sidebar's ⋯ has these actions.
+  tile.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'touch') return;
+    timer = setTimeout(show, ACTION_HOVER_DELAY);
+  });
   tile.addEventListener('pointerleave', () => {
     clearTimeout(timer);
     if (!tile.matches(':focus-within')) hide();
   });
   tile.addEventListener('focusin', event => {
-    if (!tile.contains(event.relatedTarget)) show();
+    if (!isTouch() && !tile.contains(event.relatedTarget)) show();
   });
   tile.addEventListener('focusout', event => {
     if (!tile.contains(event.relatedTarget) && !tile.matches(':hover')) hide();
@@ -1066,18 +1078,19 @@ function zoomTo(id, page = 0) {
 }
 
 // --- the phone's treemap ---------------------------------------------------------
-// One level at a time. Tiles keep areas in proportion to one another, but lie in
-// full-width rows, broken where every name fits whole. When some are too small
-// for that, the smallest go under Other, which opens them at a scale of their own.
+// Tiles keep areas in proportion to one another, but lie in full-width rows,
+// broken where every name fits whole. When some are too small for that, the
+// smallest go under Other, which opens them at a scale of their own. The codes
+// inside a tile are drawn to show its make-up: a tap opens the tile they are in.
 
 // Break `entries`, in order, into rows filling the box so that every tile fits
 // its label, preferring well-shaped tiles. Null when no way of breaking works.
-function packRows(entries, width, height, fits) {
+function packRows(entries, width, height, fits, least = PHONE_TILE_MIN) {
   const scale = width * height / entries.reduce((sum, entry) => sum + entry.weight, 0);
   const best = [{cost: 0}];    // best[n]: the first n entries, and where their last row starts
   for (let end = 1; end <= entries.length; end++) {
     let area = 0;
-    for (let start = end - 1; start >= 0 && (end - start) * PHONE_TILE_MIN <= width; start--) {
+    for (let start = end - 1; start >= 0 && (end - start) * least <= width; start--) {
       area += entries[start].weight * scale;
       if (!best[start]) continue;
       const rowHeight = area / width;
@@ -1123,28 +1136,29 @@ function layoutPhone(entries, width, room, fits, arrange) {
   return {cells: [], rest: [], height: room};
 }
 
-// Whether a tile has room for its whole name, over its count.
-function phoneFit(canvas) {
+// How much room labels take, for tiles and for the codes inside them.
+function phoneType(canvas) {
   const {fontSize, fontFamily} = getComputedStyle(canvas);
   const context = document.createElement('canvas').getContext('2d');
   const measured = new Map();
-  const textWidth = text => {
-    if (!measured.has(text)) {
-      context.font = `600 ${fontSize} ${fontFamily}`;
-      measured.set(text, context.measureText(text).width);
+  const textWidth = (text, font) => {
+    const key = font + text;
+    if (!measured.has(key)) {
+      context.font = `${font} ${fontFamily}`;
+      measured.set(key, context.measureText(text).width);
     }
-    return measured.get(text);
+    return measured.get(key);
   };
-  return ({name, count, chip}, width, height) => {
-    const inner = Math.floor(width) - 2 * PHONE_INSET - 1;
-    if (width < PHONE_TILE_MIN || height < PHONE_TILE_MIN) return false;
-    if (textWidth(String(count)) + (chip ? textWidth(chip) + PHONE_CHIP_ROOM : 0) > inner) return false;
+  const bold = `600 ${fontSize}`;
+  const small = '400 12px';
+  // The lines a name wraps to without breaking a word, or 0 if it can't.
+  const linesOf = (name, inner, font) => {
     let lines = 1;
     let used = 0;
     for (const word of name.trim().split(/\s+/)) {
-      const wordWidth = textWidth(word);
-      if (wordWidth > inner && inner < PHONE_WORD_MAX) return false;
-      const joined = used ? used + textWidth(' ') + wordWidth : wordWidth;
+      const wordWidth = textWidth(word, font);
+      if (wordWidth > inner && inner < PHONE_WORD_MAX) return 0;
+      const joined = used ? used + textWidth(' ', font) + wordWidth : wordWidth;
       if (used && joined > inner) {
         lines++;
         used = wordWidth;
@@ -1152,8 +1166,92 @@ function phoneFit(canvas) {
         used = joined;
       }
     }
-    return (Math.min(lines, PHONE_NAME_LINES) + 1) * PHONE_LINE + 2 * PHONE_INSET <= Math.floor(height);
+    return Math.min(lines, PHONE_NAME_LINES);
   };
+  return {
+    // A tile's name with its count beside it, or below when there is no room.
+    tile({name, count, chip}, width) {
+      const inner = Math.floor(width) - 2 * PHONE_INSET - 1;
+      const meta = textWidth(String(count), bold) + (chip ? textWidth(chip, bold) + PHONE_CHIP_ROOM : 0);
+      const lines = linesOf(name, inner, bold);
+      if (!lines || meta > inner) return null;
+      const inline = textWidth(name, bold) + 6 + meta <= inner;
+      return {inline, height: (inline ? 1 : lines + 1) * PHONE_LINE + 2 * PHONE_INSET};
+    },
+    nested({name, count}, width) {
+      const inner = Math.floor(width) - 2 * NEST_INSET - 1;
+      const lines = linesOf(name, inner, small);
+      if (!lines) return null;
+      return {counted: textWidth(name, small) + 5 + textWidth(String(count), small) <= inner,
+        height: lines * NEST_LINE + NEST_INSET};
+    },
+  };
+}
+
+// Draw the codes under `id` into a box, each with an area in proportion, and
+// the codes under those in turn. Codes too small to name are merged into one
+// block, "+3"; when none can be named, they are drawn without names. What is
+// left of the box stands for the passages on `id` itself. True when every code
+// right under `id` is named.
+function drawNested(parent, id, box, level, context) {
+  const {model, byCodes, type, visibleIds} = context;
+  const entries = model.kids.get(id).map(node => ({node, name: node.name, count: model.total.get(node.id),
+    weight: weightOf(node.id, model, byCodes)})).sort((a, b) => b.weight - a.weight);
+  if (!entries.length || box.w < NEST_SPECK || box.h < NEST_SPECK) return false;
+  const inside = entries.reduce((sum, entry) => sum + entry.weight, 0);
+  const share = inside / (inside + (byCodes ? 0 : model.own.get(id)));
+  // The same area from full width to full height: some shape may suit the names.
+  const shapes = [1, 0.85, 0.7, 0.55, 0.4, share].filter(part => part >= share)
+    .map(part => ({w: box.w * part, h: box.h * share / part}));
+  const fits = (entry, w, h) => {
+    const label = w >= NEST_MIN && h >= NEST_MIN && type.nested(entry, w);
+    return Boolean(label) && label.height <= Math.floor(h);
+  };
+
+  let cells = null;
+  let named = 0;
+  for (let count = entries.length; count > 0 && !cells; count--) {
+    const rest = entries.slice(count);
+    const shown = entries.slice(0, count);
+    if (rest.length) {
+      const codes = rest.reduce((sum, {node}) => sum + 1 + model.size.get(node.id), 0);
+      shown.push({node: null, name: `+${codes}`, ids: rest.map(({node}) => node.id),
+        count: rest.reduce((sum, entry) => sum + entry.count, 0),
+        weight: rest.reduce((sum, entry) => sum + entry.weight, 0)});
+    }
+    for (const {w, h} of shapes) {
+      const packed = packRows(shown, w, h, fits, NEST_MIN);
+      if (packed && (!cells || worstAspect(packed) < worstAspect(cells))) {
+        cells = packed;
+        named = count;
+      }
+    }
+  }
+  cells ??= shapes.map(({w, h}) => packTiles(entries, 0, 0, w, h))
+    .reduce((best, other) => (worstAspect(other) < worstAspect(best) ? other : best));
+
+  for (const cell of cells) {
+    const {node, name, count, ids} = cell.entry;
+    if (cell.w < NEST_SPECK || cell.h < NEST_SPECK) continue;
+    const element = h('div', {class: `map-nest${node ? ' map-item' : ' more'}`, 'data-code-id': node ? node.id : null});
+    element.style.setProperty('--tint', `${tint(level)}%`);
+    const {width, height} = place(element, {...cell, x: box.x + cell.x, y: box.y + cell.y});
+    if ((ids ?? [node.id]).every(code => isDim(code, visibleIds))) element.classList.add('dim');
+    let top = NEST_GAP;
+    if (named) {
+      const label = type.nested(cell.entry, width) ?? {height: NEST_LINE};
+      element.append(h('div', {class: 'map-nest-name'}, name,
+        node && label.counted ? h('span', {class: 'map-count'}, String(count)) : null));
+      top = (label.counted ? NEST_LINE + NEST_INSET : label.height) + 1;
+    }
+    parent.append(element);
+    if (node) {
+      // Inside its own 1px border.
+      drawNested(element, node.id, {x: NEST_GAP - 1, y: top, w: width - 2 * NEST_GAP, h: height - top - NEST_GAP - 1},
+        level + 1, context);
+    }
+  }
+  return named === entries.length;
 }
 
 function drawPhoneTreemap(container, model, options, scrolled) {
@@ -1177,7 +1275,9 @@ function drawPhoneTreemap(container, model, options, scrolled) {
   container.append(canvas);
   const pane = container.parentElement;
   const width = canvas.clientWidth;
-  const fits = phoneFit(canvas);
+  const type = phoneType(canvas);
+  const fits = (entry, w, h) => w >= PHONE_TILE_MIN && h >= PHONE_TILE_MIN
+    && type.tile(entry, w)?.height <= Math.floor(h);
   const bottom = parseFloat(getComputedStyle(pane).paddingBottom) || 0;
   let crumbs = null;
   // The crumbs take some of the room, and whether they show depends on the page.
@@ -1217,7 +1317,7 @@ function drawPhoneTreemap(container, model, options, scrolled) {
 
   const {cells, rest, height} = layout;
   canvas.style.height = `${height}px`;
-  for (const cell of cells) canvas.append(makePhoneTile(cell, model, options));
+  for (const cell of cells) canvas.append(makePhoneTile(cell, {model, byCodes, type, visibleIds}, options));
   if (rest.length) {
     const nodes = rest.filter(entry => entry.node).map(entry => entry.node);
     const other = h('button', {type: 'button', class: 'map-other', 'data-focus': 'other',
@@ -1234,17 +1334,27 @@ function drawPhoneTreemap(container, model, options, scrolled) {
 }
 
 // The whole tile is one target: a branch opens, and a code shows its passages.
-function makePhoneTile(cell, model, options) {
-  const {handlers, visibleIds} = options;
+function makePhoneTile(cell, context, options) {
+  const {model, type, visibleIds} = context;
+  const {handlers} = options;
   const {node, name, count, chip} = cell.entry;
   const id = node ? node.id : zoomId;
   const run = () => (chip ? zoomTo(id) : handlers.onToggleOverview(id));
   const element = h('div', {class: `map-tile phone${node ? ' map-item' : ' own'}${chip ? ' branch' : ''}`
     + `${count === 0 ? ' unused' : ''}`, 'data-code-id': node ? id : null});
   element.style.setProperty('--code-color', getOverviewEffectiveColor(id));
-  element.style.setProperty('--tint', `${tint(node ? 2 : 1)}%`);
-  place(element, cell);
-  element.append(h('div', {class: 'map-label'},
+  element.style.setProperty('--tint', `${tint(1)}%`);
+  const {width, height} = place(element, cell);
+  const label = type.tile(cell.entry, width) ?? {inline: false, height: 2 * PHONE_LINE + 2 * PHONE_INSET};
+  let named = false;
+  if (chip) {
+    const nest = h('div', {class: 'map-nests', 'aria-hidden': 'true'});
+    // Inside the tile's own 2px border, and close under its label.
+    const top = label.height - PHONE_INSET;
+    named = drawNested(nest, id, {x: NEST_GAP, y: top, w: width - 4 - 2 * NEST_GAP, h: height - 4 - top - NEST_GAP}, 2, context);
+    element.append(nest);
+  }
+  element.append(h('div', {class: `map-label${label.inline ? ' inline' : ''}`},
     renaming?.id === node?.id && node ? renameInput(node, handlers)
       : h('button', {type: 'button', class: 'map-name', 'data-focus': `name:${node ? id : 'own'}`,
         onkeydown: event => {
@@ -1255,7 +1365,8 @@ function makePhoneTile(cell, model, options) {
         }},
         h('span', {class: 'map-name-text'}, ...highlighted(name, node ? options.nameHighlights?.get(id) : []))),
     h('span', {class: 'map-meta'}, h('span', {class: 'map-count'}, String(count)),
-      chip ? h('span', {class: 'map-chip', 'aria-label': `${plural(model.size.get(id), 'code')} inside`}, chip) : null)));
+      chip ? h('span', {class: 'map-chip', 'aria-label': `${plural(model.size.get(id), 'code')} inside`},
+        named ? '›' : chip) : null)));
   element.addEventListener('click', event => {
     if (!event.target.closest('input, .map-actions')) run();
   });

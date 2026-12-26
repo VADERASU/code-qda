@@ -2440,6 +2440,9 @@ class E2E(unittest.TestCase):
                 middles = b.js("""['#sidebar-toggle', '.map-header h2', '.map-help-button'].map(s => {
                     const r = document.querySelector(s).getBoundingClientRect(); return (r.top + r.bottom) / 2; })""")
                 self.assertLess(max(middles) - min(middles), 2)
+                # Help is at the far end, in line with the map.
+                self.assertEqual(*b.js("""['.map-help-icon', '.map-treemap'].map(s =>
+                    Math.round(document.querySelector(s).getBoundingClientRect().right))"""))
                 self.assertLess(b.js("document.querySelector('.map-treemap').getBoundingClientRect().top"), 140)
                 self.assertEqual(b.js("""(() => { const m = document.getElementById('main');
                     return m.scrollWidth - m.clientWidth; })()"""), 0)
@@ -2480,6 +2483,18 @@ class E2E(unittest.TestCase):
         self.assertEqual(b.js(crumbs), "All codes > experimental design")
 
         # The settings wait behind Options, which does not lay the map out anew.
+        click(".map-crumb")
+        # A branch shows its codes inside it, to scale: 11 of its 20 passages.
+        nested = b.js("""(() => { const nest = document.querySelector('.map-tile[data-code-id="cat0"] .map-nest');
+            const box = nest.getBoundingClientRect(), tile = nest.closest('.map-tile').getBoundingClientRect();
+            return {name: nest.innerText.trim(), share: box.width * box.height / (tile.width * tile.height),
+                inside: box.left > tile.left && box.right < tile.right && box.top > tile.top && box.bottom < tile.bottom}; })()""")
+        self.assertRegex(nested["name"], r"^factorial\s*11$")
+        self.assertTrue(nested["inside"])
+        self.assertFalse(b.js("""[...document.querySelectorAll('.map-tile:has(.map-nest)')].some(tile =>
+            tile.querySelector('.map-label').getBoundingClientRect().bottom - 7
+                > Math.min(...[...tile.querySelectorAll('.map-nest')].map(n => n.getBoundingClientRect().top)))"""))
+        self.assertTrue(0.35 < nested["share"] < 0.6, nested)
         height = b.js("document.querySelector('.map-treemap').offsetHeight")
         self.assertTrue(b.js("document.getElementById('codebook-map-options').hidden"))
         click(".map-options-button")
@@ -2495,15 +2510,35 @@ class E2E(unittest.TestCase):
                 b.js("document.getElementById('sidebar-toggle').click()") if phone else None
                 b.wait_for(f"Boolean(document.querySelector('.map-bar.wide')) && Boolean(document.querySelector('.map-tile'))"
                            f" && Boolean(document.querySelector('.map-tile.phone')) === {json.dumps(phone)}")
-                boxes = b.js("""['#sidebar-toggle', '.map-header h2', '.map-segmented', '.map-options-button', '.map-treemap'].map(s => { const r = document.querySelector(s).getBoundingClientRect();
+                boxes = b.js("""['#sidebar-toggle', '.map-header h2', '.map-segmented', '.map-help-icon', '.map-treemap'].map(s => { const r = document.querySelector(s).getBoundingClientRect();
                     return {left: r.left, right: r.right, middle: (r.top + r.bottom) / 2}; })""")
                 middles = [box["middle"] for box in boxes[:-1]]
                 self.assertLess(max(middles) - min(middles), 2)
                 self.assertAlmostEqual(boxes[0]["left"], boxes[-1]["left"], delta=1)
                 self.assertAlmostEqual(boxes[3]["right"], boxes[-1]["right"], delta=1)
+                # A finger resting on a tile, or tapping it, brings up no actions; a mouse does.
+                x, y = b.js("""(() => { const r = document.querySelector('.map-tile .map-name').getBoundingClientRect();
+                    return [r.left + 5, r.top + 5]; })()""")
+                opened = "Boolean(document.querySelector('.map-actions:popover-open'))"
+                b.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": x, "y": y}])
+                b.drain(0.6)
+                self.assertFalse(b.js(opened))
+                b.js("document.querySelector('.map-tile .map-name').focus()")
+                self.assertFalse(b.js(opened))
+                b.js("document.activeElement.blur()")
+                b.call("Input.dispatchTouchEvent", type="touchCancel", touchPoints=[])
+                b.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+                b.wait_for(opened)
+                b.call("Input.dispatchMouseEvent", type="mouseMoved", x=2, y=2)
+                b.wait_for("!" + opened)
         # New codes come from the sidebar, whose + cannot wait for a hover here.
         self.assertNotEqual(b.js("getComputedStyle(document.getElementById('add-code-btn')).color"), "rgba(0, 0, 0, 0)")
         b.js("localStorage.removeItem('code-qda.sidebar-hidden')")
+        # The overview is light whatever the reading theme, its pinned row too.
+        for theme in ("light", "warm", "dark"):
+            b.js(f"document.getElementById('main').dataset.readingTheme = {json.dumps(theme)}")
+            self.assertEqual(b.js("[document.querySelector('.map-bar'), document.body].map(e => getComputedStyle(e).backgroundColor)"),
+                             ["rgb(250, 250, 250)"] * 2, theme)
         # Safari takes its toolbar's color from fixed elements: none may be dark.
         self.assertEqual(b.js("getComputedStyle(document.body, '::before').backgroundColor"),
                          b.js("getComputedStyle(document.body).backgroundColor"))

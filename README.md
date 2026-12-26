@@ -276,10 +276,11 @@ batch. Other file types work without the PDF tools.
     to zoom in, and use the trail above the map to zoom back out. Drag a tile
     onto another to nest it, or onto **All codes** in the trail to make it
     top-level.
-    On a phone the treemap shows one level at a time, in tiles large enough to
-    read and tap: a tile marked **+N ›** opens the codes inside it, **Coded
-    directly** holds the passages on the parent itself, and the codes too
-    small to draw are together under **Other**. **Tile size** and **Order**
+    On a phone the top-level tiles are large enough to read and tap, and the
+    codes nested in them are drawn inside, with **+N** for those too small to
+    name. A tile marked **›** opens as a whole; inside, **Coded directly**
+    holds the passages on the parent itself. The codes too small for a tile
+    are together under **Other**. **Tile size** and **Order**
     are behind **Options**. Turned sideways it works the same way; a tablet
     gets the full treemap.
   - **Grid** gives each top-level code a card, flowing down and across the
@@ -292,7 +293,8 @@ batch. Other file types work without the PDF tools.
   In both, click a code to browse its instances; codes also drag between the
   map and the sidebar. In the treemap, rest the pointer on a code (or focus
   it) for **rename**, **+ child** and, for unused codes, **delete**; the grid
-  leaves those to the sidebar. **F2** renames the focused code in either.
+  leaves those to the sidebar, as does using either by touch (**⋯** beside the
+  code). **F2** renames the focused code in either.
   Searching the sidebar dims the map's other codes.
 - **+ beside a code's edit button** adds a child beneath that code, at any
   nesting level. The **+** in the Codes heading adds a top-level code.
