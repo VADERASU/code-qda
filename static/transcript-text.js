@@ -357,6 +357,29 @@ function textPosition(run, offset, edge) {
   return Math.max(0, Math.min(offset - run.start, run.node.length));
 }
 
+const inlineTag = new RegExp(`</?(?:${inlineTags.join('|')})\\s*>`, 'gi');
+const FORMULA = '\uFFFC';
+const segmenter = globalThis.Intl?.Segmenter && new Intl.Segmenter(undefined, {granularity: 'word'});
+
+// Where words start or end in some displayed text, as indexes. Punctuation
+// touching a word can be taken with it or left out ("first" or "first."), and
+// a hyphenated word stays whole.
+function wordEdges(text, edge) {
+  const found = new Set();
+  for (const {0: chunk, index} of text.matchAll(/\S+/g)) found.add(edge === 'start' ? index : index + chunk.length);
+  const words = segmenter
+    ? [...segmenter.segment(text)].filter(item => item.isWordLike || item.segment.includes(FORMULA))
+      .map(item => [item.index, item.index + item.segment.length])
+    : [...text.matchAll(/\uFFFC|[\p{L}\p{N}\p{M}]+(?:['’][\p{L}\p{N}\p{M}]+)*/gu)]
+      .map(match => [match.index, match.index + match[0].length]);
+  for (const [start, end] of words) {
+    const at = edge === 'start' ? start : end;
+    const hyphen = edge === 'start' ? at - 1 : at;
+    if (!/^[\p{L}\p{N}][-‐‑][\p{L}\p{N}]$/u.test(text.slice(hyphen - 1, hyphen + 2))) found.add(at);
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
 export function createTranscriptText(container) {
   let runs = [];
   let byNode = new WeakMap();
@@ -661,6 +684,54 @@ export function createTranscriptText(container) {
     return sourcePosition(run, at - width, 'start');
   }
 
+  // Whether a run continues the line of text before it. Formatting can change
+  // within a word; a new line, table cell or <br> always ends one.
+  function continues(index) {
+    const gap = cachedSource.slice(runs[index - 1].end, runs[index].start);
+    return !/[\n<|]/.test(gap.replace(inlineTag, ''));
+  }
+
+  function wordEdgesIn(from, to, edge) {
+    const bases = [];
+    let text = '';
+    for (let i = from; i < to; i++) {
+      bases.push(text.length);
+      text += runs[i].math ? FORMULA : runs[i].node.data;
+    }
+    let at = 0;
+    return wordEdges(text, edge).map(index => {
+      while (at + 1 < bases.length && (edge === 'start' ? bases[at + 1] <= index : bases[at + 1] < index)) at++;
+      const run = runs[from + at];
+      if (run.math) return edge === 'start' ? run.start : run.end;
+      return sourcePosition(run, index - bases[at], edge);
+    });
+  }
+
+  // The nearest places a span can start (or end) on a whole word, at or before
+  // an offset and at or after it. Null where there is none. An offset inside a
+  // formula stays as it is: its parts are not words.
+  function wordStops(offset, edge) {
+    if (!runs.length || mathRunAt(offset)) return {before: offset, after: offset};
+    let from = Math.min(firstRun(run => run.end >= offset), runs.length - 1);
+    let to = from + 1;
+    while (from > 0 && continues(from)) from--;
+    while (to < runs.length && continues(to)) to++;
+    const stops = wordEdgesIn(from, to, edge);
+    let before = stops.findLast(stop => stop <= offset) ?? null;
+    let after = stops.find(stop => stop >= offset) ?? null;
+    while (before === null && from > 0) {
+      const end = from--;
+      while (from > 0 && continues(from)) from--;
+      before = wordEdgesIn(from, end, edge).at(-1) ?? null;
+    }
+    while (after === null && to < runs.length) {
+      const start = to++;
+      while (to < runs.length && continues(to)) to++;
+      after = wordEdgesIn(start, to, edge)[0] ?? null;
+    }
+    return {before, after};
+  }
+
   function characterAt(offset) {
     const run = runs[firstRun(item => item.end > offset)] || runs.at(-1);
     if (!run) return null;
@@ -680,6 +751,6 @@ export function createTranscriptText(container) {
     return [...new Set([...figures.values()].filter(Boolean).map(image => image.src))];
   }
 
-  return {render, rangeFor, offsetAt, spanFor, snap, mathUnitAt, widen, step, characterAt,
+  return {render, rangeFor, offsetAt, spanFor, snap, mathUnitAt, widen, step, wordStops, characterAt,
     figureSources, get runs() { return runs; }};
 }

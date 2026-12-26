@@ -849,6 +849,125 @@ class E2E(unittest.TestCase):
         b.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
         b.drain(0.2)
 
+    def test_adjust_passage_by_touch(self):
+        """One adjustment moves every code on the passage, and a dragged handle
+        lands on whole words even when the thumb stops partway through one."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        text = (md / "alpha.md").read_text()
+        codes = json.loads((md / "codes.json").read_text())
+        codes += [dict(id=key, name=key, parentId=None, order=i) for i, key in enumerate(("two", "three"), 1)]
+        (md / "codes.json").write_text(json.dumps(codes))
+
+        def ann(key, code, quote):
+            start = text.index(quote)
+            return dict(id=key, codeId=code, text=quote, start=start, end=start + len(quote))
+        # "around" repeats a code on the passage the small one will grow into.
+        (md / "alpha.annot.json").write_text(json.dumps([
+            ann("a", "code-root1", "simulator"), ann("b", "two", "simulator"), ann("c", "three", "simulator"),
+            ann("around", "two", "with a simulator first.")]))
+        server = support.local_server(self, project)
+        note = support.Client(server).post("/api/notes?name=alpha.md", dict(
+            ann("a", "", "simulator"), action="add", body="Which one?"))
+        self.assertEqual(note.status, 200)
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        b.go(f"http://localhost:{server.port}/?file=alpha.md")
+        b.wait_for("document.querySelectorAll('#text-display .coded').length === 3")
+        self.tap("#text-display .coded[data-ids~='a']")
+        b.wait_for("!document.getElementById('annotation-card').hidden")
+        self.assertEqual(b.js("document.querySelectorAll('#annotation-card .annotation-adjust').length"), 1)
+        self.tap("#annotation-card .annotation-adjust")
+        b.wait_for("!document.getElementById('annotation-resize').hidden")
+        self.assertIn("3 codes", b.js("document.querySelector('.annotation-resize-bar strong').textContent"))
+
+        def letter(word, index):
+            """The left edge and middle of a letter on screen."""
+            return b.js(f"""(() => {{
+                const nodes = document.createTreeWalker(document.getElementById('text-display'), NodeFilter.SHOW_TEXT);
+                let node;
+                while ((node = nodes.nextNode()) && !node.data.includes({json.dumps(word)})) {{}}
+                const range = document.createRange(), at = node.data.indexOf({json.dumps(word)}) + {index};
+                range.setStart(node, at);
+                range.setEnd(node, at + 1);
+                const r = range.getBoundingClientRect();
+                return {{x: r.left, y: r.top + r.height / 2}};
+            }})()""")
+
+        def drag(edge, to, lift=True):
+            # Grab the handle's knob, off the text, and keep that distance.
+            box = b.js(f"""(() => {{ const r = document.querySelector('.annotation-resize-{edge}').getBoundingClientRect();
+                return {{x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height}}; }})()""")
+            off = (box["h"] / 2 + 12) * (-1 if edge == "start" else 1)
+            self.assertTrue(b.js(f"document.elementFromPoint({box['x']}, {box['y'] + off})"
+                                 f".classList.contains('annotation-resize-{edge}')"), "the knob is not the handle")
+            b.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[{"x": box["x"], "y": box["y"] + off}])
+            for part in (0.5, 1):
+                b.call("Input.dispatchTouchEvent", type="touchMove", touchPoints=[{
+                    "x": box["x"] + (to["x"] - box["x"]) * part,
+                    "y": box["y"] + (to["y"] - box["y"]) * part + off}])
+            # Rest before lifting, as a thumb does: Chromium takes a lift at speed
+            # for a fling, and drops the click of a tap that follows at once.
+            b.drain(0.3)
+            if lift:
+                b.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+                b.drain(0.1)
+
+        ends = "+document.querySelector('.annotation-resize-end').getAttribute('aria-valuenow')"
+        starts = "+document.querySelector('.annotation-resize-start').getAttribute('aria-valuenow')"
+        end = text.index("simulator") + len("simulator")
+        drag("end", letter("first.", 2))      # not far enough into the word
+        self.assertEqual(b.js(ends), end)
+        drag("end", letter("first.", 4), lift=False)
+        self.assertEqual(b.js(ends), end + len(" first"))
+        self.assertIn("simulator first”", b.js("document.querySelector('.annotation-resize-bar span').textContent"))
+        b.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        b.drain(0.1)
+        drag("end", {**letter("first.", 5), "x": 380})      # past the period takes it too
+        self.assertEqual(b.js(ends), end + len(" first."))
+        drag("start", letter("with a", 1))
+        self.assertEqual(b.js(starts), text.index("with a simulator"))
+        # The buttons stay put when the thumb lifts and the hint comes back.
+        drag("end", {**letter("first.", 5), "x": 380}, lift=False)
+        top = b.js("document.querySelector('.annotation-resize-save').getBoundingClientRect().top")
+        b.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+        b.drain(0.1)
+        self.assertEqual(b.js("document.querySelector('.annotation-resize-save').getBoundingClientRect().top"), top)
+        self.tap(".annotation-resize-save")
+        b.wait_for("document.getElementById('save-status').textContent === 'saved'")
+        quote = "with a simulator first."
+        saved = json.loads((md / "alpha.annot.json").read_text())
+        self.assertEqual({(a["id"], a["codeId"], a["text"]) for a in saved},
+                         {("a", "code-root1", quote), ("b", "two", quote), ("c", "three", quote)})
+        [kept] = json.loads((md / "alpha.notes.json").read_text())
+        self.assertEqual(kept["text"], quote)
+
+    def test_word_stops(self):
+        """Where a dragged handle may land, across formatting, blocks and formulas."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        b.go(f"http://localhost:{support.local_server(self, project).port}/")
+        source = 'Say "well-known" **in**ter-lab, don\'t.\n\nNext $x^2$ end'
+        result = b.js(f"""import('/static/transcript-text.js').then(({{createTranscriptText}}) => {{
+            const box = document.createElement('div'), text = createTranscriptText(box);
+            const source = {json.dumps(source)};
+            text.render(source, [], () => document.createElement('span'), 'x.md');
+            const all = edge => [...new Set([...source].flatMap((_, i) => Object.values(text.wordStops(i, edge))))]
+                .filter(i => i !== null).sort((a, b) => a - b);
+            const inside = source.indexOf('x^2');
+            return JSON.stringify({{
+                start: all('start').filter(i => i <= source.indexOf('$') || i > source.lastIndexOf('$')).map(i => source.slice(i, i + 4)),
+                end: all('end').filter(i => i <= source.indexOf('$') || i > source.lastIndexOf('$')).map(i => source.slice(i - 4, i)),
+                inside: text.wordStops(inside, 'start').before === inside}});
+        }})""")
+        result = json.loads(result)
+        self.assertEqual(result["start"], ["Say ", '"wel', "well", "in**", "don'", "Next", "$x^2", "end"])
+        self.assertEqual(result["end"], ["", "nown", 'own"', "-lab", "lab,", "on't", "n't.", "Next", "x^2$", " end"])
+        self.assertTrue(result["inside"])
+
     def test_touch_coding(self):
         """Coding on a phone. iOS selects text with its own handles and sends no
         mouseup afterwards; here the selection is set in script, with no mouseup,

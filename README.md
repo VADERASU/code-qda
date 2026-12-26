@@ -212,10 +212,13 @@ batch. Other file types work without the PDF tools.
   Use **Undo** to restore a removed coding.
   **Esc**, the close button, or clicking outside closes the card. Keyboard
   users can Tab to a highlight and press Enter or Space to inspect it.
-- **Resize a coded span** with **Adjust span** in its annotation card. Drag
-  either handle or select the replacement text, then click **Save span**.
-  **Cancel** or **Esc** discards the preview. Focus a handle and use Left/Right
-  arrow keys for precise adjustments.
+- **Resize a coded passage** with **Adjust passage** in its annotation card.
+  Every code on exactly that passage moves with it. If passages overlap,
+  choose a code first to pick its passage. Drag either handle, which snaps to
+  whole words, or select the replacement text, then click **Save**.
+  **Cancel** or **Esc** discards the preview. For part of a word, select the
+  text, hold **Alt** while dragging, or focus a handle and use the Left/Right
+  arrow keys (with **Ctrl** or **Option** they move by whole words).
 - **Add a passage note** by choosing **Add passage note** in a coded passage's
   card. A note belongs to the passage, whichever codes are on it. A yellow marker in the margin shows each passage
   with notes. Click it to read the notes, reply, or edit or delete your own
@@ -225,7 +228,7 @@ batch. Other file types work without the PDF tools.
   every note.
 
   Notes move with their passage when the text is corrected. When you resize a
-  coding, notes on the passage move with it unless another coding stays behind.
+  passage, its notes move with it.
   Removing a coding never removes a note. If a correction changes the noted
   words themselves, the note keeps its original quote and appears under
   **Text changed since** in the Notes list.

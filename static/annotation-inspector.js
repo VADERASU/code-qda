@@ -260,8 +260,6 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
       const tools = document.createElement('div');
       tools.className = 'annotation-tools';
       tools.id = `annotation-tools-${annotation.id}`;
-      const resize = button('Adjust span', 'annotation-adjust', () => onResize(annotation.id), `Adjust span: ${path}`);
-      resize.dataset.id = annotation.id;
       const actions = document.createElement('div');
       actions.className = 'annotation-actions';
       actions.id = `annotation-actions-${annotation.id}`;
@@ -285,7 +283,7 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
         }),
         button('Remove coding', 'annotation-remove', () => remove(annotation))
       );
-      tools.append(add, resize, more);
+      tools.append(add, more);
       row.append(tools, actions);
       row.addEventListener('click', event => {
         if (!event.target.closest('button')) selectAnnotation(annotation.id);
@@ -307,13 +305,17 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
     const hint = document.createElement('span');
     hint.className = 'annotation-card-hint';
     hint.textContent = `${isTouch() ? 'Tap' : 'Click'} a name to find it in Codes.`;
-    footer.append(hint);
+    // These act on the selected code's passage, with every code on it.
+    const passage = () => state.annotations.find(a => a.id === selectedId) || mostSpecific(annotations);
+    const adjust = button('Adjust passage', 'annotation-adjust', () => onResize(passage().id),
+      'Adjust where this passage starts and ends, for every code on it');
+    footer.append(hint, adjust);
     if (canAddNotes()) {
       footer.append(button('Add passage note', 'annotation-add-note', () => {
-        const passage = state.annotations.find(a => a.id === selectedId) || mostSpecific(annotations);
+        const target = passage();
         const r = card.getBoundingClientRect();
         hide();
-        onOpenNotes(passage, r, {compose: true});
+        onOpenNotes(target, r, {compose: true});
       }, 'Add a note on this passage'));
     }
     card.append(footer);

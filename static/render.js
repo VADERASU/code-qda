@@ -539,7 +539,7 @@ const annotationResizer = createAnnotationResizer({
   main: document.getElementById('main'),
   fileBar: dom.fileBar,
   codeLabel: getCodePathLabel,
-  onSave: (id, start, end) => uiHandlers.onResizeAnnotation(id, start, end)
+  onSave: (ids, start, end) => uiHandlers.onResizePassage(ids, start, end)
 });
 
 function beginAnnotationResize(annotationId) {

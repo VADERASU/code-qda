@@ -1332,13 +1332,14 @@ body:has(#main[data-reading-theme="dark"] :is(#file-bar:not([hidden]), .instance
 .annotation-card-hint { color: #737d87; font-size: 11px; }
 .annotation-card-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 7px 4px 0;
   padding-top: 6px;
   border-top: 1px solid #edf0f3;
 }
-.annotation-card-footer .annotation-card-hint { flex: 1; min-width: 0; }
+.annotation-card-footer .annotation-card-hint { flex: 1 0 100%; }
 #annotation-card .annotation-add-note { min-height: 28px; padding: 4px 7px; color: #8a5a00; white-space: nowrap; }
 #annotation-card .annotation-add-note:hover { background: #fbf1da; }
 .annotation-notes { margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid #edf0f3; }
@@ -2506,7 +2507,24 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   .palette-color { height: 40px; }
   #code-scope button, #code-scope [aria-current] { min-height: 36px; padding: 0 8px; font-size: 14px; }
   /* Wider targets for a finger without changing what is drawn. */
-  .annotation-resize-handle::before { content: ''; position: absolute; inset: -6px -10px; }
+  /* Room for two lines, so the buttons do not move when a drag ends. */
+  .annotation-resize-bar span { line-height: 1.4; min-height: 2.8em; }
+  /* The passage handles reach away from the text and carry a knob there, so
+     the thumb need not cover the words, and two close handles stay apart. */
+  .annotation-resize-handle::before { content: ''; position: absolute; inset: -30px -6px -4px -30px; }
+  .annotation-resize-end::before { inset: -4px -30px -30px -6px; }
+  .annotation-resize-handle::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: -21px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #1a73e8;
+    transform: translateX(-50%);
+  }
+  .annotation-resize-end::after { top: auto; bottom: -21px; }
   #resize-handle::before { content: ''; position: absolute; inset: 0 -8px; }
   #code-search-clear::before { content: ''; position: absolute; inset: -12px; }
 }

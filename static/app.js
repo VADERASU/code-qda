@@ -188,7 +188,7 @@ bindUiEvents({
   onApplyCode: applyCode,
   onDeleteAnnotation: deleteCode,
   onMoveAnnotation: moveAnnotation,
-  onResizeAnnotation: resizeAnnotation,
+  onResizePassage: resizePassage,
   onPruneEmptyCodes: pruneEmptyCodes,
   onAddEmptyCode: () => addEmptyCode(),
   onToggleAllCodes: expand => {
@@ -1121,14 +1121,20 @@ function deleteCode(annotationId) {
   };
 }
 
-function resizeAnnotation(annotationId, start, end) {
-  const annotation = state.annotations.find(entry => entry.id === annotationId);
-  if (!state.currentFile || !annotation || !Number.isInteger(start) || !Number.isInteger(end)
+function resizePassage(ids, start, end) {
+  const moving = state.annotations.filter(entry => ids.includes(entry.id));
+  if (!state.currentFile || !moving.length || !Number.isInteger(start) || !Number.isInteger(end)
       || start < 0 || end > state.rawText.length || start >= end
       || !state.rawText.slice(start, end).trim()
-      || (annotation.start === start && annotation.end === end)) return;
-  state.annotations = state.annotations.map(entry => entry.id === annotationId
-    ? {...entry, start, end, text: state.rawText.slice(start, end)} : entry);
+      || moving.every(entry => entry.start === start && entry.end === end)) return;
+  const codes = new Set(moving.map(entry => entry.codeId));
+  const text = state.rawText.slice(start, end);
+  // Landing exactly on a passage that already has one of these codes would
+  // apply it twice, so the two codings become one.
+  state.annotations = state.annotations
+    .filter(entry => ids.includes(entry.id) || entry.stale
+      || entry.start !== start || entry.end !== end || !codes.has(entry.codeId))
+    .map(entry => ids.includes(entry.id) ? {...entry, start, end, text} : entry);
   renderText();
   renderSidebar(sidebarHandlers);
   saveCodes();
