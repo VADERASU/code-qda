@@ -2331,6 +2331,88 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
     background: none;
   }
 }
+/* The codebook map on a phone (codebook-map.js draws it its own header and
+   treemap): one row pinned beside the sidebar's button, then the map. Controls
+   look 36px tall and take taps from 44. */
+@media (max-width: 600px) {
+  #main:has(#codebook-map:not([hidden])) { padding: 0 0 12px; scrollbar-gutter: stable; }
+  body:has(#codebook-map:not([hidden])) #sidebar-toggle { top: 8px; left: 12px; }
+  #codebook-map { padding: 0 12px; }
+  .map-message, .map-empty { padding-top: 52px; }
+  /* No box of its own, so the bar stays pinned past the header's end. */
+  .map-header { display: contents; }
+  .map-bar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; gap: 2px;
+    height: 52px; margin-inline: -12px; padding-inline: 58px 12px;
+    background: var(--reading-bg);
+  }
+  .map-header h2 { font-size: 20px; }
+  .map-header .map-summary { margin: 0 0 10px; }
+  .map-header button { position: relative; min-height: 36px; font-size: 14px; }
+  .map-header button::after { content: ''; position: absolute; inset: -4px 0; }
+  .map-header .map-help-button { justify-content: center; width: 40px; padding: 0; }
+  .map-help-icon { width: 20px; height: 20px; font-size: 13px; }
+  .map-bar .map-new-code {
+    margin-inline-start: auto; padding: 0 12px;
+    border: 0; border-radius: 6px; background: #174ea6; color: #fff;
+    font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  }
+  .map-help { margin-bottom: 10px; padding: 10px 12px; border: 1px solid #e0e4e9; border-radius: 6px; background: #fff; }
+  .map-tools { flex-wrap: nowrap; justify-content: space-between; padding: 0 0 10px; }
+  .map-header .map-segmented button { min-height: 32px; padding: 0 14px; }
+  .map-segmented button::after { inset: -6px 0; }
+  .map-segmented button[aria-pressed="true"] { background: #fff; box-shadow: 0 1px 2px #0003; }
+  .map-tools > .map-options-button { padding: 0 12px; }
+  .map-options-button::before {
+    content: ''; float: right; width: 6px; height: 6px; margin: 5px 1px 0 8px;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+  }
+  .map-options-button[aria-expanded="true"]::before { margin-top: 8px; transform: rotate(225deg); }
+  .map-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-bottom: 12px; }
+  .map-options[hidden] { display: none; }
+  .map-options .map-setting { display: block; min-width: 0; }
+  .map-options .map-setting select { display: block; width: 100%; height: 44px; margin-top: 4px; }
+  .map-options > button {
+    border: 1px solid #d6dbe1; border-radius: 6px; background: #fff; color: #333; font: inherit; font-size: 14px;
+  }
+  .map-options > button:disabled { opacity: 0.45; }
+
+  .map-crumbs { gap: 0 2px; margin-bottom: 6px; }
+  .map-crumb, .map-read { min-height: 40px; align-items: center; font-size: 14px; }
+  .map-crumb { padding-inline: 6px; }
+  .map-crumb:first-child { margin-left: -7px; }
+  .map-read { margin-left: auto; border: 0; background: none; padding: 0 0 0 8px; color: #174ea6; font: inherit; font-size: 14px; }
+
+  .map-treemap { font-size: 13px; }
+  .map-tile.phone { border-width: 2px; border-radius: 5px; scroll-margin-top: 60px; }
+  .map-tile.phone > .map-label {
+    inset: 0; height: auto; padding: 6px;
+    flex-direction: column; align-items: flex-start; gap: 0; line-height: 17px;
+  }
+  .map-tile.phone .map-name { flex: none; max-width: 100%; white-space: normal; font-weight: 600; }
+  .map-tile.phone .map-name-text {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: break-word;
+  }
+  .map-tile.phone .map-rename { width: 100%; }
+  .map-meta { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .map-meta .map-count { font-size: 12px; color: #4b5259; }
+  .map-chip {
+    padding: 0 4px; border-radius: 4px; background: #ffffffa6; color: #333;
+    font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums;
+  }
+  .map-tile.own .map-name { font-style: italic; font-weight: 400; }
+  .map-other {
+    position: absolute; inset: auto 2px 2px; height: 44px;
+    display: flex; align-items: center; gap: 8px; padding: 0 10px;
+    border: 0; border-radius: 4px; background: #e9ecf0; color: #4b5259;
+    font: inherit; cursor: pointer;
+  }
+  .map-other.dim { opacity: 0.3; }
+  .map-other-name { font-weight: 600; color: #222; }
+  .map-other-count { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .map-card { scroll-margin-top: 60px; }
+}
 /* Tablets: the sidebar stays beside the transcript until the button hides it. */
 @media (min-width: 601px) and (any-pointer: coarse) {
   /* Over the corner of #main, wherever the sidebar's edge is: a flex item just

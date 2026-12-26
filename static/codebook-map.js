@@ -7,7 +7,9 @@
 //   treemap  nested tiles whose area follows coded passages (or the number of
 //            codes): where the coding went, at a glance. Branches too small to
 //            open show how many codes they hold; zoom in to see them. Tiles go
-//            largest first, or grouped by color in the palette's order.
+//            largest first, or grouped by color in the palette's order. A
+//            phone shows one level at a time, in rows of tiles big enough to
+//            read and tap, with the smallest codes one tap away under Other.
 //
 // Both edit through the sidebar's overview handlers, so every view saves the
 // same way and is redrawn from the same state after every change. Folding and
@@ -41,10 +43,24 @@ const UNUSED_WEIGHT = 0.4;   // so a code with no passages still shows, as a sli
 const GROUP_PAD = 4;      // between a color group's frame and its tiles
 const ACTION_HOVER_DELAY = 350;
 
+// The phone's treemap, in px. The label sizes match the stylesheet.
+const PHONE = matchMedia('(max-width: 600px)');   // in step with styles.css
+const PHONE_TILE_MIN = 44;       // a finger's width
+const PHONE_LINE = 17;
+const PHONE_INSET = 8;           // a tile's border and padding, on each side
+const PHONE_NAME_LINES = 3;
+const PHONE_WORD_MAX = 130;      // a longer word may break
+const PHONE_CHIP_ROOM = 14;      // the gap and padding around "+4 ›"
+const PHONE_ASPECT = 1.5;        // tiles a little wider than tall suit names
+const PHONE_OTHER_HEIGHT = 48;
+const PHONE_HEIGHTS = [1, 1.25, 1.5];   // times the room on screen; past 1 it scrolls
+
 const prefs = readPrefs();
 const folded = new Set(); // grid: branches whose codes are hidden
 let zoomId = ALL;         // treemap: the branch filling the canvas
+let otherPage = 0;        // phone treemap: how many times Other has been opened at this zoom
 let helpOpen = false;     // carry the disclosure through map redraws
+let optionsOpen = false;  // the same, for the phone's Options
 let renaming = null;      // {id, draft, fresh} while a name is being edited
 let generation = 0;       // bumped per render, so a rename input that was replaced never commits
 let reveal = null;        // {id, at, scrolled}: a code being pointed out
@@ -82,7 +98,12 @@ export function revealInCodebookMap(codeId) {
     folded.delete(node.parentId);
     node = state.overviewById.get(node.parentId);
   }
-  if (zoomId !== ALL && !overviewIsDescendant(codeId, zoomId)) zoomId = ALL;
+  // A phone reads a zoomed branch's own passages from inside it: go back there.
+  if (PHONE.matches && codeId === zoomId) return;
+  if (zoomId !== ALL && !overviewIsDescendant(codeId, zoomId)) {
+    zoomId = ALL;
+    otherPage = 0;
+  }
 }
 
 function redraw() {
@@ -99,6 +120,11 @@ const resizeObserver = typeof ResizeObserver === 'function' && new ResizeObserve
     if (!container || container.hidden || state.draggedCodeId) return;
     if (paneSize(container) !== drawnSize) redraw();
   });
+});
+
+// The phone has its own header and treemap.
+PHONE.addEventListener('change', () => {
+  if (last && !last.container.hidden) redraw();
 });
 
 // The grid reflows by itself; the treemap is laid out for one size.
@@ -124,6 +150,7 @@ export function renderCodebookMap(container, options) {
   last = {container, options};
   generation += 1;
   const focused = container.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const scrolled = container.parentElement?.scrollTop ?? 0;
   container.replaceChildren();
   container.classList.remove('dragging');
   container.dataset.view = prefs.view;
@@ -142,12 +169,16 @@ export function renderCodebookMap(container, options) {
   for (const id of folded) {
     if (!model.kids.get(id)?.length) folded.delete(id);
   }
-  if (zoomId !== ALL && !model.kids.get(zoomId)?.length) zoomId = ALL;
+  if (zoomId !== ALL && !model.kids.get(zoomId)?.length) {
+    zoomId = ALL;
+    otherPage = 0;
+  }
   if (renaming && !state.overviewById.has(renaming.id)) renaming = null;
 
-  container.append(header(model, options.handlers));
+  container.append(PHONE.matches ? phoneHeader(model, options.handlers) : header(model, options.handlers));
   drawnSize = paneSize(container);
-  if (prefs.view === 'treemap') drawTreemap(container, model, options);
+  if (prefs.view === 'treemap' && PHONE.matches) drawPhoneTreemap(container, model, options, scrolled);
+  else if (prefs.view === 'treemap') drawTreemap(container, model, options);
   else drawGrid(container, model, options);
 
   const input = container.querySelector('.map-rename');
@@ -221,7 +252,7 @@ function plural(count, word, words = `${word}s`) {
   return `${count.toLocaleString()} ${count === 1 ? word : words}`;
 }
 
-function header(model, handlers) {
+function summaryLine(model) {
   const codes = state.overviewCodeTree.length;
   const categories = model.kids.get(ALL).length;
   const passages = model.total.get(ALL);
@@ -234,37 +265,69 @@ function header(model, handlers) {
     summary.append(' · ', h('span', {class: 'map-unused-key', title: 'Codes with no coded passages in any transcript'},
       `${unused.toLocaleString()} unused`));
   }
+  return summary;
+}
 
-  const tools = h('div', {class: 'map-tools'},
-    h('div', {class: 'map-segmented', role: 'group', 'aria-label': 'Codebook view'},
-      VIEWS.map(view => h('button', {type: 'button', 'data-focus': `view:${view}`,
-        'aria-pressed': String(view === prefs.view),
-        onclick: () => { if (view !== prefs.view) setPref('view', view); }},
-      view === 'treemap' ? 'Treemap' : 'Grid'))));
+function viewSwitch() {
+  return h('div', {class: 'map-segmented', role: 'group', 'aria-label': 'Codebook view'},
+    VIEWS.map(view => h('button', {type: 'button', 'data-focus': `view:${view}`,
+      'aria-pressed': String(view === prefs.view),
+      onclick: () => { if (view !== prefs.view) setPref('view', view); }},
+    view === 'treemap' ? 'Treemap' : 'Grid')));
+}
+
+// What the current view can be adjusted by.
+function viewOptions(model) {
   if (prefs.view === 'grid') {
     const branches = state.overviewCodeTree.filter(node => model.kids.get(node.id)?.length);
-    tools.append(
+    return [
       h('button', {type: 'button', 'data-focus': 'tool:unfold', disabled: folded.size === 0,
         onclick: () => { folded.clear(); redraw(); }}, 'Expand all'),
       h('button', {type: 'button', 'data-focus': 'tool:fold',
         disabled: branches.length === 0 || branches.every(node => folded.has(node.id)),
-        onclick: () => { branches.forEach(node => folded.add(node.id)); redraw(); }}, 'Collapse all'));
-  } else {
-    tools.append(
-      setting('Tile size', 'size', passages ? SIZES : {...SIZES, passages: 'Coded passages (none yet)'}),
-      setting('Order', 'arrange', ARRANGEMENTS));
+        onclick: () => { branches.forEach(node => folded.add(node.id)); redraw(); }}, 'Collapse all'),
+    ];
   }
-  tools.append(h('button', {type: 'button', class: 'map-new-code', 'data-focus': 'tool:add',
-    onclick: () => handlers.onAddChildCode(null)}, '+ New code'));
+  return [
+    setting('Tile size', 'size', model.total.get(ALL) ? SIZES : {...SIZES, passages: 'Coded passages (none yet)'}),
+    setting('Order', 'arrange', ARRANGEMENTS),
+  ];
+}
 
+function newCodeButton(handlers) {
+  return h('button', {type: 'button', class: 'map-new-code', 'data-focus': 'tool:add',
+    onclick: () => handlers.onAddChildCode(null)}, '+ New code');
+}
+
+function helpButton(label) {
+  return h('button', {type: 'button', class: 'map-help-button', 'data-focus': 'tool:help',
+    'aria-label': label ? null : 'How to use',
+    'aria-expanded': String(helpOpen), 'aria-controls': 'codebook-map-help',
+    onclick: () => { helpOpen = !helpOpen; redraw(); }},
+  h('span', {class: 'map-help-icon', 'aria-hidden': 'true'}, '?'), label);
+}
+
+function header(model, handlers) {
   return h('header', {class: 'map-header'},
     h('div', {class: 'map-heading'},
-      h('div', {}, h('h2', {}, 'Codebook'), summary),
-      h('button', {type: 'button', class: 'map-help-button', 'data-focus': 'tool:help',
-        'aria-expanded': String(helpOpen), 'aria-controls': 'codebook-map-help',
-        onclick: () => { helpOpen = !helpOpen; redraw(); }},
-      h('span', {class: 'map-help-icon', 'aria-hidden': 'true'}, '?'), 'How to use')),
-    tools, mapHelp(model));
+      h('div', {}, h('h2', {}, 'Codebook'), summaryLine(model)),
+      helpButton('How to use')),
+    h('div', {class: 'map-tools'}, viewSwitch(), viewOptions(model), newCodeButton(handlers)),
+    mapHelp(model));
+}
+
+// On a phone the title shares a pinned row with the sidebar's button, and the
+// options wait behind one of their own.
+function phoneHeader(model, handlers) {
+  return h('header', {class: 'map-header'},
+    h('div', {class: 'map-bar'}, h('h2', {}, 'Codebook'), helpButton(null), newCodeButton(handlers)),
+    mapHelp(model),
+    summaryLine(model),
+    h('div', {class: 'map-tools'}, viewSwitch(),
+      h('button', {type: 'button', class: 'map-options-button', 'data-focus': 'tool:options',
+        'aria-expanded': String(optionsOpen), 'aria-controls': 'codebook-map-options',
+        onclick: () => { optionsOpen = !optionsOpen; redraw(); }}, 'Options')),
+    h('div', {id: 'codebook-map-options', class: 'map-options', hidden: !optionsOpen}, viewOptions(model)));
 }
 
 function setting(label, key, choices) {
@@ -281,6 +344,14 @@ function sizedByCodes(model) {
 
 function mapHelp(model) {
   const grid = prefs.view === 'grid';
+  if (!grid && PHONE.matches) {
+    return h('div', {id: 'codebook-map-help', class: 'map-help', hidden: !helpOpen},
+      h('p', {}, `Tile size follows ${sizedByCodes(model) ? 'the number of codes' : 'coded passages'}.`),
+      h('ul', {},
+        h('li', {}, 'Tap a code to read its passages.'),
+        h('li', {}, 'Tap a tile marked › to see the codes inside it.'),
+        h('li', {}, 'The smallest codes are together under ', h('strong', {}, 'Other'), '.')));
+  }
   return h('div', {id: 'codebook-map-help', class: 'map-help', hidden: !helpOpen},
     grid ? null : h('p', {},
       `Tile size follows ${sizedByCodes(model) ? 'the number of codes' : 'coded passages'}.`,
@@ -825,20 +896,28 @@ function breadcrumb(model, handlers) {
     trail.unshift(state.overviewById.get(id));
   }
   const nav = h('nav', {class: 'map-crumbs', 'aria-label': 'Treemap zoom'});
+  const add = crumb => {
+    if (nav.childElementCount) nav.append(h('span', {class: 'map-crumb-sep', 'aria-hidden': 'true'}, '›'));
+    nav.append(crumb);
+  };
   [null, ...trail].forEach((node, index, all) => {
     const id = node ? node.id : ALL;
-    const current = index === all.length - 1;
-    if (index) nav.append(h('span', {class: 'map-crumb-sep', 'aria-hidden': 'true'}, '›'));
+    const current = index === all.length - 1 && otherPage === 0;
     const crumb = h('button', {type: 'button', class: 'map-crumb', 'data-focus': `zoom:${id}`,
       'aria-current': current ? 'location' : false,
       title: current ? (node ? countTitle(model, id) : 'Drop a code here to make it a category')
         : `Zoom out to ${node ? node.name : 'All codes'}`,
-      onclick: () => { if (!current) { zoomId = id; redraw(); } }},
+      onclick: () => { if (!current) zoomTo(id); }},
       node ? node.name : 'All codes', h('span', {class: 'map-count'}, String(model.total.get(id))));
     if (node) crumb.style.setProperty('--code-color', getOverviewEffectiveColor(id));
     attachDrop(crumb, id, () => 'inside', handlers);
-    nav.append(crumb);
+    add(crumb);
   });
+  for (let page = 1; page <= otherPage; page++) {
+    add(h('button', {type: 'button', class: 'map-crumb', 'data-focus': `other:${page}`,
+      'aria-current': page === otherPage ? 'location' : false,
+      onclick: () => { if (page !== otherPage) zoomTo(zoomId, page); }}, 'Other'));
+  }
   return nav;
 }
 
@@ -970,9 +1049,215 @@ function directTile(tile) {
   return element;
 }
 
-function zoomTo(id) {
+function zoomTo(id, page = 0) {
   zoomId = id;
+  otherPage = page;
+  if (PHONE.matches && last?.container.parentElement) last.container.parentElement.scrollTop = 0;
   redraw();
+}
+
+// --- the phone's treemap ---------------------------------------------------------
+// One level at a time. Tiles keep areas in proportion to one another, but lie in
+// full-width rows, broken where every name fits whole. When some are too small
+// for that, the smallest go under Other, which opens them at a scale of their own.
+
+// Break `entries`, in order, into rows filling the box so that every tile fits
+// its label, preferring well-shaped tiles. Null when no way of breaking works.
+function packRows(entries, width, height, fits) {
+  const scale = width * height / entries.reduce((sum, entry) => sum + entry.weight, 0);
+  const best = [{cost: 0}];    // best[n]: the first n entries, and where their last row starts
+  for (let end = 1; end <= entries.length; end++) {
+    let area = 0;
+    for (let start = end - 1; start >= 0 && (end - start) * PHONE_TILE_MIN <= width; start--) {
+      area += entries[start].weight * scale;
+      if (!best[start]) continue;
+      const rowHeight = area / width;
+      let cost = best[start].cost;
+      for (let i = start; i < end && cost < Infinity; i++) {
+        const cellWidth = entries[i].weight * scale / rowHeight;
+        const shape = cellWidth / (rowHeight * PHONE_ASPECT);
+        cost += fits(entries[i], cellWidth, rowHeight) ? Math.max(shape, 1 / shape) : Infinity;
+      }
+      if (cost < (best[end]?.cost ?? Infinity)) best[end] = {cost, start, rowHeight};
+    }
+  }
+  if (!best[entries.length]) return null;
+  const rows = [];
+  for (let end = entries.length; end > 0; end = best[end].start) rows.unshift({...best[end], end});
+  const cells = [];
+  let y = 0;
+  for (const {start, end, rowHeight} of rows) {
+    let x = 0;
+    for (const entry of entries.slice(start, end)) {
+      const w = entry.weight * scale / rowHeight;
+      cells.push({entry, x, y, w, h: rowHeight});
+      x += w;
+    }
+    y += rowHeight;
+  }
+  return cells;
+}
+
+// `entries` come heaviest first. Show as many as fit, in the least height that
+// shows that many, and leave the rest to Other.
+function layoutPhone(entries, width, room, fits, arrange) {
+  for (let count = entries.length; count > 0; count--) {
+    if (count === entries.length - 1 && count > 1) continue;    // Other is for two or more
+    const rest = entries.slice(count);
+    const shown = arrange(entries.slice(0, count));
+    for (const factor of PHONE_HEIGHTS) {
+      const height = Math.round(room * factor);
+      const cells = packRows(shown, width, height - (rest.length ? PHONE_OTHER_HEIGHT : 0), fits);
+      if (cells) return {cells, rest, height};
+    }
+  }
+  return {cells: [], rest: [], height: room};
+}
+
+// Whether a tile has room for its whole name, over its count.
+function phoneFit(canvas) {
+  const {fontSize, fontFamily} = getComputedStyle(canvas);
+  const context = document.createElement('canvas').getContext('2d');
+  const measured = new Map();
+  const textWidth = text => {
+    if (!measured.has(text)) {
+      context.font = `600 ${fontSize} ${fontFamily}`;
+      measured.set(text, context.measureText(text).width);
+    }
+    return measured.get(text);
+  };
+  return ({name, count, chip}, width, height) => {
+    const inner = Math.floor(width) - 2 * PHONE_INSET - 1;
+    if (width < PHONE_TILE_MIN || height < PHONE_TILE_MIN) return false;
+    if (textWidth(String(count)) + (chip ? textWidth(chip) + PHONE_CHIP_ROOM : 0) > inner) return false;
+    let lines = 1;
+    let used = 0;
+    for (const word of name.trim().split(/\s+/)) {
+      const wordWidth = textWidth(word);
+      if (wordWidth > inner && inner < PHONE_WORD_MAX) return false;
+      const joined = used ? used + textWidth(' ') + wordWidth : wordWidth;
+      if (used && joined > inner) {
+        lines++;
+        used = wordWidth;
+      } else {
+        used = joined;
+      }
+    }
+    return (Math.min(lines, PHONE_NAME_LINES) + 1) * PHONE_LINE + 2 * PHONE_INSET <= Math.floor(height);
+  };
+}
+
+function drawPhoneTreemap(container, model, options, scrolled) {
+  const {handlers, visibleIds} = options;
+  const byCodes = sizedByCodes(model);
+  const entries = model.kids.get(zoomId).map(node => {
+    const below = model.size.get(node.id);
+    return {node, name: node.name, weight: weightOf(node.id, model, byCodes),
+      count: model.total.get(node.id), chip: below ? `+${below} ›` : ''};
+  });
+  // Passages coded on the zoomed branch itself, not refined into a child.
+  const direct = zoomId !== ALL && !byCodes ? model.own.get(zoomId) : 0;
+  if (direct) entries.push({node: null, name: 'Coded directly', weight: direct, count: direct, chip: ''});
+  entries.sort((a, b) => b.weight - a.weight);
+  const colorOf = entry => getOverviewEffectiveColor(entry.node ? entry.node.id : zoomId);
+  // A stable sort: within a color, still heaviest first.
+  const arrange = shown => (prefs.arrange === 'color'
+    ? [...shown].sort((a, b) => compareColors(colorOf(a), colorOf(b))) : shown);
+
+  const canvas = h('div', {class: 'map-treemap', role: 'group', 'aria-label': 'Codebook treemap'});
+  container.append(canvas);
+  const pane = container.parentElement;
+  const width = canvas.clientWidth;
+  const fits = phoneFit(canvas);
+  const bottom = parseFloat(getComputedStyle(pane).paddingBottom) || 0;
+  let crumbs = null;
+  // The crumbs take some of the room, and whether they show depends on the page.
+  const layOut = remaining => {
+    crumbs?.remove();
+    crumbs = null;
+    if (zoomId !== ALL || otherPage) {
+      crumbs = breadcrumb(model, handlers);
+      if (zoomId !== ALL) {
+        crumbs.append(h('button', {type: 'button', class: 'map-read', 'data-focus': 'tool:read',
+          onclick: () => handlers.onToggleOverview(zoomId)}, 'Read passages'));
+      }
+      canvas.before(crumbs);
+    }
+    // Open help or options push the map down rather than laying it out anew.
+    const panels = [...container.querySelectorAll('.map-help, .map-options')]
+      .reduce((sum, panel) => sum + panel.offsetHeight, 0);
+    const top = canvas.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - panels;
+    return layoutPhone(remaining, width, Math.max(360, Math.floor(pane.clientHeight - top - bottom)), fits, arrange);
+  };
+
+  // Go through the pages of Other to the one that was open, or to a code being
+  // pointed out for the first time.
+  const wanted = reveal && !reveal.scrolled ? entries.find(({node}) => node
+    && (node.id === reveal.id || overviewIsDescendant(reveal.id, node.id))) : null;
+  const target = otherPage;
+  let remaining = entries;
+  otherPage = 0;
+  let layout = layOut(remaining);
+  while (layout.rest.length && (wanted ? layout.rest.includes(wanted) : otherPage < target)) {
+    otherPage++;
+    remaining = layout.rest;
+    layout = layOut(remaining);
+  }
+
+  const {cells, rest, height} = layout;
+  canvas.style.height = `${height}px`;
+  for (const cell of cells) canvas.append(makePhoneTile(cell, model, options));
+  if (rest.length) {
+    const nodes = rest.filter(entry => entry.node).map(entry => entry.node);
+    const other = h('button', {type: 'button', class: 'map-other', 'data-focus': 'other',
+      onclick: () => zoomTo(zoomId, otherPage + 1)},
+    h('span', {class: 'map-other-name'}, 'Other'),
+    h('span', {}, zoomId === ALL ? plural(nodes.length, 'smaller category', 'smaller categories')
+      : plural(nodes.length, 'smaller code')),
+    h('span', {class: 'map-other-count'}, `${rest.reduce((sum, entry) => sum + entry.count, 0)} ›`));
+    if (nodes.every(node => isDim(node.id, visibleIds))) other.classList.add('dim');
+    canvas.append(other);
+  }
+  // Emptying the map let go of the reader's place in it.
+  pane.scrollTop = scrolled;
+}
+
+// The whole tile is one target: a branch opens, and a code shows its passages.
+function makePhoneTile(cell, model, options) {
+  const {handlers, visibleIds} = options;
+  const {node, name, count, chip} = cell.entry;
+  const id = node ? node.id : zoomId;
+  const run = () => (chip ? zoomTo(id) : handlers.onToggleOverview(id));
+  const element = h('div', {class: `map-tile phone${node ? ' map-item' : ' own'}${chip ? ' branch' : ''}`
+    + `${count === 0 ? ' unused' : ''}`, 'data-code-id': node ? id : null});
+  element.style.setProperty('--code-color', getOverviewEffectiveColor(id));
+  element.style.setProperty('--tint', `${tint(node ? 2 : 1)}%`);
+  place(element, cell);
+  element.append(h('div', {class: 'map-label'},
+    renaming?.id === node?.id && node ? renameInput(node, handlers)
+      : h('button', {type: 'button', class: 'map-name', 'data-focus': `name:${node ? id : 'own'}`,
+        onkeydown: event => {
+          if (event.key === 'F2' && node) {
+            event.preventDefault();
+            startRename(id);
+          }
+        }},
+        h('span', {class: 'map-name-text'}, ...highlighted(name, node ? options.nameHighlights?.get(id) : []))),
+    h('span', {class: 'map-meta'}, h('span', {class: 'map-count'}, String(count)),
+      chip ? h('span', {class: 'map-chip', 'aria-label': `${plural(model.size.get(id), 'code')} inside`}, chip) : null)));
+  element.addEventListener('click', event => {
+    if (!event.target.closest('input, .map-actions')) run();
+  });
+  if (!node) return element;
+
+  if (isDim(id, visibleIds)) element.classList.add('dim');
+  const bar = h('span', {class: 'map-actions'}, h('span', {class: 'map-actions-name'}, name),
+    h('span', {class: 'map-actions-controls'}, actionButtons(node, model, handlers)));
+  element.append(bar);
+  attachTreemapActions(element, bar);
+  attachDrag(element, element, id);
+  attachDrop(element, id, () => 'inside', handlers);
+  return element;
 }
 
 // --- drag and drop -------------------------------------------------------------

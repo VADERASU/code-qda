@@ -2402,6 +2402,93 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js("""(() => { const header = document.querySelector('.map-header');
             return header.scrollWidth <= header.clientWidth; })()"""))
 
+    def test_codebook_map_on_phone(self):
+        """A phone gets a compact header, and a treemap of one level at a time
+        whose names all fit whole, with the smallest codes under Other."""
+        b = self.browser
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=740, deviceScaleFactor=1, mobile=True)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        template = json.loads((md / "alpha.annot.json").read_text())[0]
+        names = ["experimental design", "factors", "Experiments", "Tools", "Models", "experimentation", "Manual steps",
+                 "Workarounds", "Collaboration", "Process", "Tasks", "Comments", "Wish list", "confounders",
+                 "Facts learned", "mock data", "Data loss", "Highlight", "Quotes"]
+        weights = [9, 14, 7, 5, 5, 5, 3, 3, 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 1]
+        codes = [{"id": f"cat{i}", "name": name, "parentId": None, "order": i, "color": "#a6cee3"}
+                 for i, name in enumerate(names)]
+        codes.append({"id": "factorial", "name": "factorial", "parentId": "cat0", "order": 0})
+        counts = {f"cat{i}": weight for i, weight in enumerate(weights)} | {"factorial": 11}
+        (md / "codes.json").write_text(json.dumps(codes), encoding="utf-8")
+        (md / "alpha.annot.json").write_text(json.dumps(
+            [dict(template, id=f"{code}-{n}", codeId=code) for code, count in counts.items() for n in range(count)]))
+        server = support.local_server(self, project)
+
+        def click(selector):
+            b.js(f"document.querySelector({json.dumps(selector)}).click()")
+
+        def tiles():
+            return b.js("[...document.querySelectorAll('.map-tile')].map(t => t.dataset.codeId ?? 'own')")
+
+        crumbs = "[...document.querySelectorAll('.map-crumb')].map(c => c.firstChild.textContent).join(' > ')"
+        for width in (390, 320):
+            with self.subTest(width=width):
+                b.call("Emulation.setDeviceMetricsOverride", width=width, height=740, deviceScaleFactor=1, mobile=True)
+                b.go(f"http://localhost:{server.port}/")
+                b.wait_for("document.querySelectorAll('.map-tile').length > 3")
+                # The sidebar's button, title and New code share a line.
+                middles = b.js("""['#sidebar-toggle', '.map-header h2', '.map-new-code'].map(s => {
+                    const r = document.querySelector(s).getBoundingClientRect(); return (r.top + r.bottom) / 2; })""")
+                self.assertLess(max(middles) - min(middles), 2)
+                self.assertLess(b.js("document.querySelector('.map-treemap').getBoundingClientRect().top"), 140)
+                self.assertEqual(b.js("""(() => { const m = document.getElementById('main');
+                    return m.scrollWidth - m.clientWidth; })()"""), 0)
+                seen = []
+                for page in range(10):
+                    seen += tiles()
+                    self.assertEqual(b.js("""[...document.querySelectorAll('.map-tile')].filter(tile => {
+                        const label = tile.querySelector('.map-label'), r = tile.getBoundingClientRect();
+                        const text = tile.querySelector('.map-name-text');
+                        return label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight
+                            || text.scrollHeight > text.clientHeight || text.scrollWidth > text.clientWidth
+                            || r.width < 43 || r.height < 43 || !tile.querySelector('.map-count');
+                    }).map(tile => tile.textContent)"""), [])
+                    if not b.js("Boolean(document.querySelector('.map-other'))"):
+                        break
+                    click(".map-other")
+                self.assertGreater(page, 0)
+                self.assertEqual(sorted(seen), sorted(f"cat{i}" for i in range(len(names))))
+                self.assertEqual(b.js(crumbs), "All codes" + " > Other" * page)
+
+        # Coming back from a code under Other returns to it.
+        last = tiles()[-1]
+        click(f'.map-tile[data-code-id="{last}"]')
+        b.wait_for("document.getElementById('codebook-map').hidden && Boolean(document.querySelector('.instance-list-back'))")
+        click(".instance-list-back")
+        b.wait_for(f"document.querySelector('.map-tile.flash')?.dataset.codeId === {json.dumps(last)}")
+        self.assertEqual(b.js(crumbs), "All codes" + " > Other" * page)
+
+        # A branch opens; its own passages are a tile beside its codes.
+        click(".map-crumb")
+        click('.map-tile[data-code-id="cat0"]')
+        self.assertEqual(b.js(crumbs), "All codes > experimental design")
+        self.assertEqual(tiles(), ["factorial", "own"])
+        click(".map-tile.own")
+        b.wait_for("document.getElementById('codebook-map').hidden && Boolean(document.querySelector('.instance-list-back'))")
+        click(".instance-list-back")
+        b.wait_for("!document.getElementById('codebook-map').hidden")
+        self.assertEqual(b.js(crumbs), "All codes > experimental design")
+
+        # The settings wait behind Options, which does not lay the map out anew.
+        height = b.js("document.querySelector('.map-treemap').offsetHeight")
+        self.assertTrue(b.js("document.getElementById('codebook-map-options').hidden"))
+        click(".map-options-button")
+        self.assertEqual(b.js("document.querySelectorAll('#codebook-map-options select').length"), 2)
+        self.assertEqual(b.js("document.querySelector('.map-treemap').offsetHeight"), height)
+        # Turned sideways, it is the full treemap again.
+        b.call("Emulation.setDeviceMetricsOverride", width=844, height=390, deviceScaleFactor=1, mobile=True)
+        b.wait_for("!document.querySelector('.map-tile.phone') && Boolean(document.querySelector('.map-tile'))")
+
     def test_treemap_packs_children_before_direct_passages(self):
         b = self.browser
         b.call("Emulation.setDeviceMetricsOverride", width=1920, height=960, deviceScaleFactor=1, mobile=False)

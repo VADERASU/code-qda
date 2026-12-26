@@ -276,6 +276,11 @@ batch. Other file types work without the PDF tools.
     to zoom in, and use the trail above the map to zoom back out. Drag a tile
     onto another to nest it, or onto **All codes** in the trail to make it
     top-level.
+    On a phone the treemap shows one level at a time, in tiles large enough to
+    read and tap: a tile marked **+N ›** opens the codes inside it, **Coded
+    directly** holds the passages on the parent itself, and the codes too
+    small to draw are together under **Other**. **Tile size** and **Order**
+    are behind **Options**.
   - **Grid** gives each top-level code a card, flowing down and across the
     pane, with its codes indented beneath it over bars for their passage
     counts. **+N** shows the N codes folded under a code, and **−** folds
