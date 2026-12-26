@@ -1759,8 +1759,11 @@ async function setupCodingSession() {
   const handle = document.getElementById('files-resize-handle');
   const footer = document.getElementById('sidebar-footer');
   const sessionBar = document.getElementById('session-bar');
+  const STORAGE_KEY = 'code-qda.files-height';
   const defaultHeight = 140;
   let preferredHeight = defaultHeight;
+  try { preferredHeight = Number(localStorage.getItem(STORAGE_KEY)) || defaultHeight; }
+  catch { /* Storage can be unavailable; the default height still works. */ }
 
   function limits() {
     const available = Math.max(0, sidebar.clientHeight - footer.offsetHeight
@@ -1783,6 +1786,8 @@ async function setupCodingSession() {
     const {min, max} = limits();
     preferredHeight = Math.max(min, Math.min(max, height));
     updateHeight();
+    try { localStorage.setItem(STORAGE_KEY, preferredHeight); }
+    catch { /* It lasts until the page is reloaded. */ }
   }
 
   handle.addEventListener('pointerdown', event => {

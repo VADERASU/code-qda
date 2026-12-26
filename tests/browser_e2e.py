@@ -3299,6 +3299,39 @@ class E2E(unittest.TestCase):
         })()"""))
         self.tap("#related-notes header button")
 
+    def test_files_pane_remembers_its_height(self):
+        """A dragged height survives a reload, and a short window that squeezes
+        the pane does not replace it. Double-clicking restores the default."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        url = f"http://localhost:{support.local_server(self, project).port}/"
+        height = "document.getElementById('files-panel').offsetHeight"
+
+        def resize_window(pixels):
+            b.call("Emulation.setDeviceMetricsOverride", width=1200, height=pixels, deviceScaleFactor=1, mobile=False)
+        resize_window(900)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        b.go(url)
+        self.addCleanup(b.js, "localStorage.removeItem('code-qda.files-height')")
+        self.assertEqual(b.js(height), 140)
+        point = b.js("""(() => { const r = document.getElementById('files-resize-handle').getBoundingClientRect();
+            return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()""")
+        b.call("Input.dispatchMouseEvent", type="mouseMoved", **point)
+        b.call("Input.dispatchMouseEvent", type="mousePressed", button="left", clickCount=1, **point)
+        point["y"] += 100
+        b.call("Input.dispatchMouseEvent", type="mouseMoved", button="left", buttons=1, **point)
+        b.call("Input.dispatchMouseEvent", type="mouseReleased", button="left", clickCount=1, **point)
+        self.assertEqual(b.js(height), 240)
+        resize_window(400)
+        b.go(url)
+        self.assertLess(b.js(height), 200)
+        resize_window(900)
+        b.go(url)
+        self.assertEqual(b.js(height), 240)
+        b.js("document.getElementById('files-resize-handle').dispatchEvent(new MouseEvent('dblclick'))")
+        b.go(url)
+        self.assertEqual(b.js(height), 140)
+
     def test_code_rows_use_the_whole_sidebar(self):
         """Hidden row buttons leave their room to the name, on the map and in a
         document; hovering or tabbing opens them without moving the count."""
