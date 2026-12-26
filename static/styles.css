@@ -646,7 +646,7 @@ button.code-count:focus-visible { outline: 2px solid var(--side-accent, #1a73e8)
 }
 
 /* overview instance list */
-.code-label.ov-selected { background: #e8f0fe; border-radius: 4px; }
+.code-label.ov-selected { background: var(--side-selected, #e8f0fe); border-radius: 4px; }
 /* Passage review uses the reading theme. Keep controls in the UI font. */
 #main:has(.instance-list) {
   padding-top: 10px;
@@ -1089,13 +1089,13 @@ body:has(#main[data-reading-theme="dark"] :is(#file-bar:not([hidden]), .instance
     background: inherit; pointer-events: none;
   }
 }
-body:has(#main[data-reading-theme="warm"] #file-bar:not([hidden])) #sidebar {
+body:has(#main[data-reading-theme="warm"] :is(#file-bar:not([hidden]), .instance-list)) #sidebar {
   --side-bg: #fbf7ef;
   --side-control: #fffcf6;
   --side-hover: #f2ead9;
   --side-border: #e8e0d0;
 }
-body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar {
+body:has(#main[data-reading-theme="dark"] :is(#file-bar:not([hidden]), .instance-list)) #sidebar {
   color-scheme: dark;
   --side-bg: #1f2328;
   --side-fg: #edf0f2;
@@ -2332,9 +2332,9 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
     cursor: pointer;
   }
   body:has(#verify-view:not([hidden])) #sidebar-toggle, #sidebar-toggle:disabled { display: none; }
-  /* Over a transcript, the toggle wears the reading theme like the bar's buttons. */
-  body:has(#main[data-reading-theme="warm"] #file-bar:not([hidden])) #sidebar-toggle { background: #fffcf6; }
-  body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) #sidebar-toggle {
+  /* Over a transcript or a code's passages, the toggle wears the reading theme. */
+  body:has(#main[data-reading-theme="warm"] :is(#file-bar:not([hidden]), .instance-list)) #sidebar-toggle { background: #fffcf6; }
+  body:has(#main[data-reading-theme="dark"] :is(#file-bar:not([hidden]), .instance-list)) #sidebar-toggle {
     border-color: #656d76;
     background: #2d333b;
     color: #edf0f2;

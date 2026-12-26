@@ -1578,6 +1578,25 @@ class E2E(unittest.TestCase):
         b.wait_for("document.querySelectorAll('.file-item').length === 1")
         self.assertEqual(b.js(background("sidebar")), "rgb(255, 255, 255)")
 
+        # A code's passages use the reading background, so the sidebar and its
+        # button do too, on a phone as well. The map takes both back.
+        b.call("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=1, mobile=True)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        b.wait_for("document.querySelector('.code-label') !== null")
+        b.js("document.querySelector('.code-label').click()")
+        b.wait_for("document.querySelector('.instance-list-back') !== null")
+        for theme, button in (("warm", "rgb(255, 252, 246)"), ("dark", "rgb(45, 51, 59)")):
+            b.js(f"""(() => {{ const select = document.getElementById('reading-theme');
+                select.value = '{theme}'; select.dispatchEvent(new Event('change')); }})()""")
+            self.assertEqual(b.js(background("sidebar")), b.js(background("main")))
+            self.assertEqual(b.js(background("sidebar-toggle")), button)
+        self.assertEqual(b.js("getComputedStyle(document.querySelector('.code-label.ov-selected')).backgroundColor"),
+                         "rgb(37, 58, 87)")
+        b.js("document.querySelector('.instance-list-back').click()")
+        b.wait_for("document.querySelector('.instance-list') === null")
+        for element in ("sidebar", "sidebar-toggle"):
+            self.assertEqual(b.js(background(element)), "rgb(255, 255, 255)")
+
     def test_page_itself_stays_put(self):
         """The panels scroll and the page does not. iPadOS rubber-bands the page
         when a swipe runs past a panel's end, and leaves it scrolled up after the
