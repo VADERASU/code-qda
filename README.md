@@ -66,8 +66,9 @@ also place PNG, JPEG, WebP or GIF files beside the Markdown or in a
 subfolder. A matching image file takes precedence over automatic crops.
 The reader never fetches remote images.
 
-The optional detector runs locally on the CPU and stops after two idle
-minutes. By default it uses `/opt/conda-envs/olmocr/bin/python` and the
+The optional detector runs locally and stops after two idle minutes. It uses
+an NVIDIA GPU when PyTorch finds one, and the CPU otherwise or when the GPU
+is out of memory. Set `CUDA_VISIBLE_DEVICES=` (empty) to keep it on the CPU. By default it uses `/opt/conda-envs/olmocr/bin/python` and the
 cached DocLayout-YOLO-DocStructBench weights under
 `/var/cache/olmocr/huggingface` (or `HF_HOME`). To use a different local
 installation, set `QDA_LAYOUT_PYTHON` to the interpreter with

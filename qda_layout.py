@@ -37,7 +37,7 @@ def detector():
     return None
 
 
-# Only one CPU model is resident, even if several pages enter view together.
+# Only one model is resident, even if several pages enter view together.
 _lock = threading.Lock()
 _process = None
 _config = None
@@ -76,7 +76,7 @@ def detect(config, page, *, references=False):
             _process = subprocess.Popen(
                 [python, "-I", "-u", Path(__file__).absolute(), model],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                env=dict(os.environ, CUDA_VISIBLE_DEVICES="", OMP_NUM_THREADS="3",
+                env=dict(os.environ, OMP_NUM_THREADS="3",
                          OPENBLAS_NUM_THREADS="1", HF_HUB_OFFLINE="1", YOLO_AUTOINSTALL="false"))
             _config = config
         try:
@@ -209,6 +209,29 @@ def _numbered_boxes(image, detections):
                                min(image.width, max(right, x1 + 12)), min(image.height, max(end, y1 + 12)))
 
 
+def _predictor(load, cuda):
+    """-> predict(image), on the GPU while it works.
+
+    OCR and transcription share the GPU and can fill it. The CPU is about 40
+    times slower but always there, so the first GPU error moves this worker
+    to it for good; the next worker tries the GPU again."""
+    model, device = load(), "cuda:0" if cuda else "cpu"
+
+    def predict(image):
+        nonlocal model, device
+        try:
+            return model.predict(image, device=device, conf=0.35, verbose=False)[0]
+        except RuntimeError as exc:  # includes CUDA out of memory
+            if device == "cpu":
+                raise
+            print(f"Figure detection moved to the CPU: {exc}", file=sys.stderr, flush=True)
+            # A model stays on the device it first ran on.
+            model, device = load(), "cpu"
+        return predict(image)
+
+    return predict
+
+
 def _worker():
     # DocLayout probes internet connectivity at import time. Keep this child
     # offline and give its settings and font caches a private working directory.
@@ -228,12 +251,12 @@ def _worker():
         from PIL import Image
 
         torch.set_num_threads(3)
-        model = YOLOv10(sys.argv[1])
+        predict = _predictor(lambda: YOLOv10(sys.argv[1]), torch.cuda.is_available())
         for line in sys.stdin:
             filename, references = json.loads(line)
             path = Path(filename)
             with Image.open(path) as image:
-                result = model.predict(np.asarray(image), device="cpu", conf=0.35, verbose=False)[0]
+                result = predict(np.asarray(image))
                 detections = [(result.names[int(label)], tuple(map(round, coords)))
                               for label, coords in zip(result.boxes.cls, result.boxes.xyxy.tolist())]
                 if references:

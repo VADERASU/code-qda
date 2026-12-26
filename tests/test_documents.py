@@ -94,6 +94,29 @@ time.sleep(.5)
 
 
 class FigureLayout(unittest.TestCase):
+    def test_full_gpu_falls_back_to_the_cpu(self):
+        used = []
+
+        class Model:
+            def predict(self, image, device, **options):
+                used.append((id(self), device))
+                if device != "cpu" and image == "big":
+                    raise RuntimeError("CUDA out of memory")
+                if image == "bad":
+                    raise RuntimeError("broken")
+                return [image]
+
+        models = []
+        predict = qda_layout._predictor(lambda: models.append(Model()) or models[-1], True)
+        with patch("sys.stderr"):
+            self.assertEqual([predict(i) for i in ("small", "big", "small")], ["small", "big", "small"])
+        self.assertEqual([device for _, device in used], ["cuda:0", "cuda:0", "cpu", "cpu"])
+        self.assertNotEqual(used[1][0], used[2][0])
+        with self.assertRaisesRegex(RuntimeError, "broken"):
+            predict("bad")
+        self.assertEqual(qda_layout._predictor(Model, False)("small"), "small")
+        self.assertEqual(used[-1][1], "cpu")
+
     def test_split_stacked_figures_only_at_blank_band(self):
         try:
             import numpy  # noqa: F401
