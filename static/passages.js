@@ -1,6 +1,7 @@
 // One row per exact source span. A passage can match several codes in the
 // selected branch. Overlapping spans have their own notes and navigation.
 import {h} from './dom.js';
+import {exportUrl} from './export.js';
 import {state, getOverviewEffectiveColor} from './state.js';
 import {searchCodes} from './code-search.js';
 import {createTranscriptText} from './transcript-text.js';
@@ -92,6 +93,8 @@ export function renderPassages(container, codeId, passages, actions, saved) {
   list.style.setProperty('--passage-color', getOverviewEffectiveColor(codeId));
   const header = h('div', {class: 'instance-list-header', role: 'heading', 'aria-level': 1}, h('i'), codeName(codeId));
   const stats = h('div', {class: 'passage-stats', role: 'status'});
+  const download = h('a', {class: 'passage-export', download: '', hidden: !passages.length,
+    title: 'Every passage with this code, whichever filters are on below'}, 'Export CSV ↓');
   const memo = h('div', {class: 'passage-memo'});
   function showMemo() {
     const current = state.overviewById.get(codeId);
@@ -111,7 +114,7 @@ export function renderPassages(container, codeId, passages, actions, saved) {
   const results = h('div', {class: 'passage-results'});
   const tray = h('div', {class: 'passage-tray'});
   list.append(button('← Codebook', actions.back, {class: 'instance-list-back'}),
-    header, stats, memo, overview, results, tray);
+    header, stats, download, memo, overview, results, tray);
   container.replaceChildren(list);
 
   const byKey = new Map();
@@ -250,6 +253,7 @@ export function renderPassages(container, codeId, passages, actions, saved) {
     overview.replaceChildren();
     results.replaceChildren();
     showTray();
+    download.href = exportUrl('passages', {codeId, ...(view.direct ? {direct: '1'} : {})});
     const scope = view.direct ? passages.filter(p => p.codes.includes(codeId)) : passages;
     const withNotes = scope.filter(p => p.notes.length);
     const coCoded = scope.filter(p => p.codes.length > 1);

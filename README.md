@@ -315,6 +315,38 @@ before dismissing it. Audio verification needs a connection. Signing out
 clears local copies, including unsynced drafts. When the server is updated,
 the next page load brings the new version.
 
+## Exporting
+
+Choose **Export** above the codebook map. Exports read the project and never
+change it.
+
+- **Coded passages** is a CSV with one row per coding: quote, context, code and
+  its full path, document, page or section, who coded it and when, and the
+  notes on that passage. Transcripts add the speaker and the time in the
+  recording. Limit it to one document, or leave out notes and coder names.
+  To export one code, open it and choose **Export CSV**. That covers its
+  subcodes unless **Include subcodes** is off.
+- **Codebook** lists every code with its memo and number of codings, as CSV or
+  Markdown.
+- **Project archive** is a zip of every document, coding and note, the
+  codebook, both tables above, and checksums. Recordings are optional. To open
+  it again, use its `documents/` folder as a project's data directory.
+
+A few things to know about the passages CSV:
+
+- `start` and `end` count characters in the document's `.md` file from 0, so
+  `text[start:end]` in Python is the quote.
+- `audio_start` and `audio_end` are the times of the transcript rows the
+  passage touches, not of its first and last word.
+- `status` is `current` unless the coded text has changed or the code has left
+  the codebook. Codings made before the app recorded coders have no
+  `coded_by` or `coded_at`.
+- A cell starting with `=`, `+`, `-` or `@` gets a leading `'`, so a
+  spreadsheet can't run it as a formula.
+
+Leaving out coder names doesn't anonymize an export. Speaker names, and names
+spoken in the text, remain.
+
 ## Reviewing an existing transcript with matching audio
 
 For local review, put the saved `.tx.json` in `md/` and the matching recording

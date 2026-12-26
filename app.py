@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 
 import qda_coding
 import qda_editing
+import qda_export
 import qda_media
 import qda_notes
 from qda_hosted import HostedMixin
@@ -126,6 +127,9 @@ PROJECT_ROUTES = {
     ("GET", "/api/codes"): (qda_coding.get_codes, False),
     ("GET", "/api/codes-overview"): (qda_coding.get_codes_overview, False),
     ("GET", "/api/instances"): (qda_coding.get_instances, False),
+    ("GET", "/api/export/passages"): (qda_export.export_passages, False),
+    ("GET", "/api/export/codebook"): (qda_export.export_codebook, False),
+    ("GET", "/api/export/archive"): (qda_export.export_archive, False),
     ("GET", "/api/tx"): (qda_editing.get_tx, False),
     ("GET", "/api/notes"): (qda_notes.get_notes, False),
     ("GET", "/api/related-notes"): (qda_notes.get_related_notes, False),

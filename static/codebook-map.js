@@ -19,6 +19,7 @@
 // one code, the map for seeing the codebook's shape.
 
 import {h} from './dom.js';
+import {openExportDialog} from './export.js';
 import {isTouch} from './touch.js';
 import {state, compareColors, getOverviewChildren, getOverviewEffectiveColor, overviewIsDescendant} from './state.js';
 
@@ -322,11 +323,16 @@ function helpButton(label) {
   h('span', {class: 'map-help-icon', 'aria-hidden': 'true'}, '?'), label);
 }
 
+function exportButton() {
+  return h('button', {type: 'button', class: 'map-export-button', 'data-focus': 'tool:export',
+    'aria-haspopup': 'dialog', onclick: openExportDialog}, 'Export');
+}
+
 function header(model) {
   return h('header', {class: 'map-header'},
     h('div', {class: 'map-heading'},
       h('div', {}, h('h2', {}, 'Codebook'), summaryLine(model)),
-      helpButton('How to use')),
+      h('div', {class: 'map-bar-end'}, exportButton(), helpButton('How to use'))),
     h('div', {class: 'map-tools'}, viewSwitch(), viewOptions(model)),
     mapHelp(model));
 }
@@ -341,7 +347,7 @@ function compactHeader(model, wide) {
   const choices = h('div', {id: 'codebook-map-options', class: 'map-options', hidden: !optionsOpen}, viewOptions(model));
   return h('header', {class: 'map-header'},
     h('div', {class: `map-bar${wide ? ' wide' : ''}`}, h('h2', {}, 'Codebook'),
-      h('div', {class: 'map-bar-end'}, wide ? tools : null, helpButton(null))),
+      h('div', {class: 'map-bar-end'}, wide ? tools : null, exportButton(), helpButton(null))),
     wide ? choices : null,
     mapHelp(model),
     summaryLine(model),

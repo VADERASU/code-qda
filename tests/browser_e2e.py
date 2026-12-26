@@ -296,6 +296,56 @@ class E2E(unittest.TestCase):
         self.assertIn("simulator", b.js("document.querySelector('#text-display .coded').textContent"))
         self.assertTrue(b.js("location.search.includes('file=alpha.md')"))
 
+    def test_export(self):
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        server = support.local_server(self, project)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        fetch = """(async id => {
+            const r = await fetch(document.getElementById(id).href);
+            return [r.status, r.headers.get('content-disposition').split('.').at(-1), (await r.blob()).size > 50];
+        })"""
+        for width, mobile in ((1200, False), (390, True)):
+            b.call("Emulation.setDeviceMetricsOverride", width=width, height=844, deviceScaleFactor=1, mobile=mobile)
+            b.go(f"http://localhost:{server.port}/")
+            b.wait_for("!!document.querySelector('[data-focus=\"tool:export\"]')")
+            self.assertTrue(b.js("document.documentElement.scrollWidth <= innerWidth"))
+            b.js("document.querySelector('[data-focus=\"tool:export\"]').click()")
+            b.wait_for("document.getElementById('export-document').options.length === 2")
+            self.assertTrue(b.js("""(() => {
+                const d = document.getElementById('export-dialog'), r = d.getBoundingClientRect();
+                return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && d.scrollWidth <= d.clientWidth;
+            })()"""))
+            if os.environ.get("QDA_SHOTS"):
+                shot = b.call("Page.captureScreenshot")["data"]
+                Path(os.environ["QDA_SHOTS"], f"export-{width}.png").write_bytes(base64.b64decode(shot))
+        for link, kind in (("export-passages", "csv"), ("export-codebook-csv", "csv"),
+                           ("export-codebook-md", "md"), ("export-archive", "zip")):
+            self.assertEqual(b.js(f"{fetch}('{link}')"), [200, kind, True], link)
+        b.js("""(() => { const s = document.getElementById('export-document');
+            s.value = 'alpha.md'; s.dispatchEvent(new Event('change'));
+            document.getElementById('export-people').click(); document.getElementById('export-audio').click(); })()""")
+        self.assertTrue(b.js("document.getElementById('export-passages').href.endsWith('passages?name=alpha.md&people=0')"))
+        self.assertTrue(b.js("document.getElementById('export-archive').href.endsWith('archive?audio=1')"))
+        b.js("document.getElementById('export-close').click()")
+        self.assertFalse(b.js("document.getElementById('export-dialog').open"))
+        # A code's own passages.
+        b.call("Emulation.setDeviceMetricsOverride", width=1200, height=844, deviceScaleFactor=1, mobile=False)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("!!document.querySelector('#code-list [data-code-id=\"code-root1\"] .code-name')")
+        b.js("document.querySelector('#code-list [data-code-id=\"code-root1\"] .code-name').click()")
+        b.wait_for("document.querySelector('.passage-export')?.href.endsWith('passages?codeId=code-root1')")
+        self.assertEqual(b.js("""(() => {
+            const a = document.querySelector('.passage-export'), shown = getComputedStyle(a).display;
+            a.hidden = true;
+            const hidden = getComputedStyle(a).display;
+            a.hidden = false;
+            return [shown, hidden];
+        })()"""), ["inline-block", "none"])
+        if os.environ.get("QDA_SHOTS"):
+            shot = b.call("Page.captureScreenshot")["data"]
+            Path(os.environ["QDA_SHOTS"], "export-code.png").write_bytes(base64.b64decode(shot))
+
     @unittest.skipUnless(shutil.which("pdftotext"), "Poppler unavailable")
     def test_nested_pdf(self):
         from test_documents import sample_pdf

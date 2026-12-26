@@ -250,6 +250,31 @@
   </footer>
 </dialog>
 
+<dialog id="export-dialog" aria-labelledby="export-title">
+  <h2 id="export-title" tabindex="-1" autofocus>Export</h2>
+  <section>
+    <h3>Coded passages</h3>
+    <p>A spreadsheet with one row per coding: quote, code, document, speaker and time.</p>
+    <label>Document <select id="export-document"></select></label>
+    <label><input id="export-people" type="checkbox" checked> Include notes and coder names</label>
+    <a id="export-passages" download>Download CSV</a>
+  </section>
+  <section>
+    <h3>Codebook</h3>
+    <p>Every code with its memo and number of codings.</p>
+    <a id="export-codebook-csv" download>Download CSV</a>
+    <a id="export-codebook-md" download>Download Markdown</a>
+  </section>
+  <section>
+    <h3>Project archive</h3>
+    <p>A zip of all documents, codings, notes and the codebook, for backup or deposit.</p>
+    <label><input id="export-audio" type="checkbox"> Include recordings (can be large)</label>
+    <a id="export-archive" download>Download zip</a>
+  </section>
+  <p class="export-warning">Exports contain participants’ words and speaker names. Store and share them as your study’s approval allows.</p>
+  <footer><button type="button" id="export-close">Close</button></footer>
+</dialog>
+
 <div id="color-picker" hidden>
   <div id="cp-title"></div>
   <div id="cp-grid"></div>

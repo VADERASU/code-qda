@@ -689,6 +689,8 @@ button.code-count:focus-visible { outline: 2px solid var(--side-accent, #1a73e8)
   box-shadow: inset 0 0 0 1px #0001;
 }
 .passage-stats { color: var(--reading-muted); margin: 5px 0 10px; font-variant-numeric: tabular-nums; }
+#text-display .passage-export { display: inline-block; margin-bottom: 10px; color: var(--link); font-size: 13px; }
+#text-display .passage-export[hidden] { display: none; }
 .passage-memo { position: relative; margin-bottom: 12px; }
 .passage-memo > button:only-child { padding-left: 0; }
 .passage-memo details {
@@ -798,16 +800,17 @@ button.code-count:focus-visible { outline: 2px solid var(--side-accent, #1a73e8)
 .map-header h2 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -0.025em; }
 .map-summary { margin-top: 5px; font-size: 13px; line-height: 1.5; color: #555e68; }
 .map-unused-key { border: 1px dashed #aaa; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
-.map-help-button {
+.map-help-button, .map-export-button {
   display: inline-flex; align-items: center; gap: 6px;
   border: 0; border-radius: 5px; background: none; color: #174ea6;
   font: inherit; font-size: 13px; padding: 5px 7px; cursor: pointer;
 }
-.map-help-button:hover, .map-help-button[aria-expanded="true"] { background: #e8f0fe; }
+.map-help-button:hover, .map-export-button:hover, .map-help-button[aria-expanded="true"] { background: #e8f0fe; }
 .map-help-icon {
   display: grid; place-items: center; width: 15px; height: 15px;
   border: 1px solid currentColor; border-radius: 50%; font-size: 11px; line-height: 1;
 }
+.map-heading .map-bar-end { display: flex; }
 .map-tools {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 13px 0 11px;
 }
@@ -1753,7 +1756,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 #file-bar-inner #inline-save { color: white; border-color: #1967c2; background: #1967c2; }
 #inline-message:not(:empty) { max-width: var(--reading-width, 800px); margin-top: 6px; line-height: 1.5; }
 /* Codebook dialogs */
-:is(#merge-dialog, #memo-dialog) {
+:is(#merge-dialog, #memo-dialog, #export-dialog) {
   margin: auto;
   width: min(440px, 94vw);
   max-height: min(600px, 88dvh);
@@ -1764,8 +1767,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   color: #222;
   box-shadow: 0 12px 48px #0003;
 }
-:is(#merge-dialog, #memo-dialog)[open] { display: flex; flex-direction: column; gap: 10px; }
-:is(#merge-dialog, #memo-dialog)::backdrop { background: #10182866; }
+:is(#merge-dialog, #memo-dialog, #export-dialog)[open] { display: flex; flex-direction: column; gap: 10px; }
+:is(#merge-dialog, #memo-dialog, #export-dialog)::backdrop { background: #10182866; }
 #merge-title, #memo-title { font-size: 17px; overflow-wrap: anywhere; outline: none; }
 #merge-search {
   padding: 7px 10px;
@@ -1814,8 +1817,8 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .merge-empty { padding: 14px 10px; color: #777; font-size: 13px; }
 #merge-summary { min-height: 3em; color: #444; font-size: 13px; line-height: 1.5; }
 #merge-summary.error { color: #b3261e; }
-:is(#merge-dialog, #memo-dialog) footer { display: flex; justify-content: flex-end; gap: 8px; }
-:is(#merge-dialog, #memo-dialog) footer button {
+:is(#merge-dialog, #memo-dialog, #export-dialog) footer { display: flex; justify-content: flex-end; gap: 8px; }
+:is(#merge-dialog, #memo-dialog, #export-dialog) footer button {
   padding: 8px 14px;
   border: 1px solid #ccc;
   border-radius: 6px;
@@ -1826,10 +1829,30 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   cursor: pointer;
 }
 #merge-dialog footer #merge-confirm, #memo-dialog footer #memo-save { border-color: #1a73e8; background: #1a73e8; color: #fff; }
-:is(#merge-dialog, #memo-dialog) footer button:disabled { opacity: 0.5; cursor: default; }
+:is(#merge-dialog, #memo-dialog, #export-dialog) footer button:disabled { opacity: 0.5; cursor: default; }
 @media (pointer: coarse) {
   .merge-option { min-height: 48px; }
-  :is(#merge-dialog, #memo-dialog) footer button { min-height: 44px; }
+  :is(#merge-dialog, #memo-dialog, #export-dialog) footer button { min-height: 44px; }
+}
+
+#export-dialog { max-height: 90dvh; overflow-y: auto; }
+#export-title { font-size: 17px; outline: none; }
+#export-dialog section { padding-top: 10px; border-top: 1px solid #e7ebee; }
+#export-dialog h3 { margin: 0 0 3px; font-size: 14px; }
+#export-dialog p { margin: 0 0 8px; color: #555e68; font-size: 13px; line-height: 1.45; }
+#export-dialog label { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; font-size: 13px; }
+#export-dialog select { flex: 1; min-width: 0; padding: 5px; font: inherit; }
+#export-dialog a {
+  display: inline-block; margin-right: 6px; padding: 7px 12px;
+  border: 1px solid #1a73e8; border-radius: 6px; color: #174ea6;
+  font-size: 13px; font-weight: 600; text-decoration: none;
+}
+#export-dialog a:hover { background: #e8f0fe; }
+#export-dialog .export-warning { margin: 0; }
+@media (pointer: coarse) {
+  #export-dialog a { padding-block: 12px; }
+  #export-dialog label { min-height: 40px; }
+  #export-dialog select { min-height: 40px; font-size: 16px; }
 }
 
 #text-editor {
@@ -2383,6 +2406,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   .map-header button { position: relative; min-height: 36px; font-size: 14px; }
   .map-header button::after { content: ''; position: absolute; inset: -4px 0; }
   .map-header .map-help-button { justify-content: center; width: 40px; margin-right: -10px; padding: 0; }
+  .map-header .map-export-button { padding: 0 8px; }
   .map-help-icon { width: 20px; height: 20px; font-size: 13px; }
   .map-help { margin-bottom: 10px; padding: 10px 12px; border: 1px solid #e0e4e9; border-radius: 6px; background: #fff; }
   .map-tools { flex-wrap: nowrap; justify-content: space-between; padding: 0 0 10px; }

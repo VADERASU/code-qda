@@ -578,10 +578,16 @@ def _migrate_to_shared_codes(project: Project):
     print(f"migrated {len(all_nodes)} codes to {project.codes_file.name}", flush=True)
 
 
+def codepoint_index(content):
+    """-> a function from a stored (UTF-16) offset to an index into `content`."""
+    units = [m.start() + i for i, m in enumerate(re.finditer(r"[\U00010000-\U0010ffff]", content))]
+    return lambda offset: offset - bisect_left(units, offset)
+
+
 def _passage_contexts(content, spans):
     """Index Markdown once. Stored annotation offsets count UTF-16 code units."""
     extra = [m.start() for m in re.finditer(r"[\U00010000-\U0010ffff]", content)]
-    units = [offset + i for i, offset in enumerate(extra)]
+    codepoint = codepoint_index(content)
 
     def browser(index):
         return index + bisect_left(extra, index)
@@ -596,8 +602,7 @@ def _passage_contexts(content, spans):
     for start, end in spans:
         if not 0 <= start < end <= length:
             continue
-        left = start - bisect_left(units, start)
-        right = end - bisect_left(units, end)
+        left, right = codepoint(start), codepoint(end)
         first = bisect_right(starts, left) - 1
         last = bisect_left(ends, right)
         lo, hi = starts[first], ends[last]

@@ -285,11 +285,11 @@ class HostedMixin(Protocol):
                          project=slug, email=email, by=me)
         return {}
 
-    def _audit_write(self, route, params):
+    def _audit_write(self, route, params, event="write"):
         if self.app.mode != "hosted" or self.user is None:
             return
         name = params.get("name", [None])[0]
-        self._auth.audit("write", email=self._current_user["email"], project=self.project.slug,
+        self._auth.audit(event, email=self._current_user["email"], project=self.project.slug,
                          route=route, file=name)
 
     # --- sign-in ------------------------------------------------------------
