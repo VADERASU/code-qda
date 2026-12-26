@@ -388,6 +388,11 @@ export function createTranscriptText(container) {
           figures.set(key, null);
           image.remove();
         };
+        // Hold its height from here on, so repainting the text cannot collapse it.
+        image.addEventListener('load', () => {
+          image.width = image.naturalWidth;
+          image.height = image.naturalHeight;
+        }, {once: true});
         figures.set(key, image);
         image.src = apiUrl('/api/figure?' + key);
       }

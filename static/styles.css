@@ -12,7 +12,7 @@ body {
   height: 100vh;
   /* 100vh on iOS reaches behind the browser's toolbars and hides the end of
      the transcript; the dynamic height is the part actually on screen. */
-  height: 100dvh;
+  height: var(--app-height, 100dvh);     /* touch.js: the part above the keyboard */
   overflow: hidden;
   background: #fafafa;
   color: #222;
@@ -2211,7 +2211,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .vf-overwrite button { padding: 8px 12px; cursor: pointer; }
 
 @media (max-width: 920px) {
-  body:has(#verify-view:not([hidden])) { height: 100dvh; }
+  body:has(#verify-view:not([hidden])) { height: var(--app-height, 100dvh); }
   body:has(#verify-view:not([hidden])) > :is(#sidebar, #resize-handle) { display: none; }
 }
 /* Phones: the sidebar slides over the transcript (sidebar-drawer.js). */
@@ -2222,6 +2222,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
     top: 0;
     bottom: 0;
     left: 0;
+    height: var(--app-height, auto);
     z-index: 300;
     width: 320px;
     max-width: min(85vw, 320px);

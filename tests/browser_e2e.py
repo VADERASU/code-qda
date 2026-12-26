@@ -954,10 +954,11 @@ class E2E(unittest.TestCase):
         self.assertTrue(b.js(f"{bar}.hidden"))
         self.assertEqual(b.js("document.activeElement.id"), "code-input")
         b.wait_for("window.copied.at(-1) === 'Tell me more about that.'")
-        self.assertTrue(b.js("""(() => { const popover = document.getElementById('popover');
+        # It waits a second above where a keyboard would be; none opens here.
+        b.wait_for("""(() => { const popover = document.getElementById('popover');
             const r = popover.getBoundingClientRect();
             return popover.classList.contains('is-sheet') && r.width === innerWidth - 16
-                && Math.abs(r.bottom - (visualViewport.height - 8)) < 1; })()"""))
+                && Math.abs(r.bottom - (visualViewport.height - 8)) < 1; })()""")
         # Tapping › opens a code; the keyboard stays up for a name to add inside it.
         self.tap('.suggestion-item[data-code-id="code-root1"] .suggestion-open')
         b.wait_for("!document.getElementById('code-scope').hidden")
@@ -1040,6 +1041,126 @@ class E2E(unittest.TestCase):
         self.tap("#sidebar-toggle")
         b.wait_for(f"{visible} === 'visible'")
         self.assertEqual(b.js(width), beside)
+
+    def phone(self, text, keyboard=0):
+        """long.md on a phone with no scroll anchoring of its own, like Safari.
+        A focused field brings up a `keyboard` that covers this much of the
+        visual viewport; Chromium cannot emulate one."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        (project.md_dir / "long.md").write_text(text)
+        codes = [{"id": f"code-{i}", "name": f"Code {i}", "parentId": None, "order": i, "color": "#1a73e8"}
+                 for i in range(40)]
+        (project.md_dir / "codes.json").write_text(json.dumps(codes))
+        server = support.local_server(self, project)
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True, maxTouchPoints=5)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        self.rotated(390, 844)
+        b.go(f"http://localhost:{server.port}/?file=long.md")
+        b.wait_for("document.querySelector('#text-display').textContent.includes('Paragraph 59')")
+        b.js(f"""(() => {{
+            window.reader = document.getElementById('main');
+            reader.style.overflowAnchor = 'none';
+            let shown = false;
+            const set = up => {{ if (up === shown) return; shown = up;
+                visualViewport.dispatchEvent(new Event('resize')); }};
+            Object.defineProperty(visualViewport, 'height', {{configurable: true,
+                get: () => 844 - (shown ? {keyboard} : 0)}});
+            const typing = () => document.activeElement.matches('input');
+            addEventListener('focusin', () => setTimeout(() => set(typing()), 300));
+            addEventListener('focusout', () => setTimeout(() => set(typing()), 50));
+            window.selectWords = (paragraph, words) => {{
+                const p = [...document.querySelectorAll('#text-display p')].find(p => p.textContent.startsWith(paragraph + ' '));
+                const node = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode();
+                const at = node.data.indexOf(words);
+                getSelection().setBaseAndExtent(node, at, node, at + words.length);
+                window.passage = p;
+            }};
+        }})()""")
+        return project
+
+    LONG = "\n\n".join(f"Paragraph {i} " + "has enough words in it to wrap over several lines. " * 6 for i in range(60))
+
+    def test_selection_holds_still_as_figures_load(self):
+        """A figure that loads above the text must not push it down the screen."""
+        b = self.browser
+        self.phone(self.LONG)
+        b.js("reader.scrollTop = 6000", settle=0.3)
+        b.js("""(() => { const y = [...document.querySelectorAll('#text-display p')]
+            .find(p => p.getBoundingClientRect().top > 300);
+            selectWords(y.textContent.split(' ').slice(0, 2).join(' '), 'enough words'); })()""", settle=0.4)
+        top = "passage.getBoundingClientRect().top"
+        for where in ("#text-display p", "#text-display p:nth-of-type(3)"):
+            before = b.js(top)
+            b.js(f"""(() => {{ const figure = document.createElement('div');
+                figure.style.height = '345px';
+                document.querySelector({json.dumps(where)}).before(figure); }})()""", settle=0.4)
+            self.assertAlmostEqual(b.js(top), before, delta=2)
+        # Scrolling afterwards is the reader's.
+        b.js("reader.scrollTop -= 500", settle=0.3)
+        self.assertAlmostEqual(b.js(top), before + 500, delta=2)
+
+    def test_keyboard_leaves_the_page_alone(self):
+        """The app fits above the keyboard, before it opens if it can, so the
+        browser has no reason to push the page up to show the field."""
+        b = self.browser
+        project = self.phone(self.LONG, keyboard=360)
+        b.js("reader.scrollTop = 6000", settle=0.3)
+        # The lowest paragraph on screen: the keyboard would cover it.
+        b.js("""(() => { const p = [...document.querySelectorAll('#text-display p')]
+            .filter(p => p.getBoundingClientRect().top < 700).at(-1);
+            selectWords(p.textContent.split(' ').slice(0, 2).join(' '), 'enough words'); })()""")
+        b.wait_for("!document.getElementById('selection-bar').hidden")
+        self.tap("#selection-code-btn")
+        field = "document.activeElement.getBoundingClientRect().bottom"
+        self.assertEqual(b.js("document.activeElement.id"), "code-input")
+        self.assertLess(b.js(field), 844 - 360)
+        b.wait_for("document.body.offsetHeight === 844 - 360")
+        b.drain(1.2)
+        self.assertEqual(b.js("document.body.offsetHeight"), 844 - 360)
+        self.assertFalse(b.js("document.getElementById('popover').hidden"))
+        self.assertTrue(b.js("""(() => {
+            const words = CSS.highlights.get('pending-code').values().next().value.getBoundingClientRect();
+            return words.top > document.getElementById('file-bar').getBoundingClientRect().bottom
+                && words.bottom <= document.getElementById('popover').getBoundingClientRect().top; })()"""))
+        # Coding it moves nothing, the page included.
+        before = b.js("passage.textContent.split(' ').slice(0, 2).join(' ')")
+        where = f"[...document.querySelectorAll('#text-display p')].find(p => p.textContent.startsWith({json.dumps(before + ' ')})).getBoundingClientRect().top"
+        top = b.js(where)
+        b.js("document.getElementById('code-input').value = 'Brand new'; document.getElementById('code-input').dispatchEvent(new Event('input', {bubbles: true}))")
+        self.tap("#code-save")
+        self.wait_for_code(project, "Brand new")
+        b.wait_for("document.body.offsetHeight === 844")
+        b.drain(0.5)
+        self.assertAlmostEqual(b.js(where), top, delta=2)
+        self.assertEqual(b.js("[scrollX, scrollY]"), [0, 0])
+
+    def test_rename_opens_keyboard_in_the_tap(self):
+        """iOS raises the keyboard only for a focus() inside the tap itself."""
+        b = self.browser
+        project = self.phone(self.LONG, keyboard=360)
+        self.tap("#sidebar-toggle")
+        b.wait_for("document.getElementById('sidebar').getBoundingClientRect().left === 0")
+        b.js("document.getElementById('codes-panel').scrollTop = 1e6", settle=0.2)
+        b.js("document.querySelector('[data-code-id=\"code-38\"] .code-more').click()")
+        self.assertEqual(b.js("""(() => {
+            [...document.querySelectorAll('#code-actions .action-list button')]
+                .find(button => button.textContent === 'Rename code').click();
+            return document.activeElement.className; })()"""), "code-rename-input")
+        b.wait_for("document.body.offsetHeight === 844 - 360")
+        b.drain(1.2)
+        self.assertTrue(b.js("""(() => {
+            const r = document.activeElement.getBoundingClientRect();
+            return document.activeElement.matches('.code-rename-input')
+                && r.top >= document.getElementById('codes-header').getBoundingClientRect().bottom - 1
+                && r.bottom <= document.getElementById('codes-panel').getBoundingClientRect().bottom + 1
+                && r.bottom <= 844 - 360; })()"""))
+        b.js("document.activeElement.value = 'Renamed'")
+        self.send_key("Enter", "Enter", 13)
+        self.wait_for_code(project, "Renamed")
+        b.wait_for("document.body.offsetHeight === 844")
+        self.assertEqual(b.js("[scrollX, scrollY]"), [0, 0])
 
     def rotated(self, width, height):
         b = self.browser
@@ -1181,8 +1302,9 @@ class E2E(unittest.TestCase):
         self.tap("#selection-code-btn")
         b.wait_for("!document.getElementById('popover').hidden")
         # The sheet takes more than half the short view, and the passage's
-        # first line still shows between the file bar and the sheet.
-        b.drain(0.3)
+        # first line still shows between the file bar and the sheet. This view
+        # is what a keyboard leaves, so wait out the room kept for another.
+        b.drain(1.3)
         sheet = b.js("""(() => {
             const nodes = document.createTreeWalker(document.querySelector('#text-display'), NodeFilter.SHOW_TEXT);
             const phrase = 'Tell me more about that.';

@@ -1,12 +1,15 @@
-// keep-place.js — keeping your place when the pane changes width.
+// keep-place.js — keeping your place when the pane changes width or the text
+// above it changes height.
 //
 // Turning a phone rewraps the text while #main keeps its pixel offset, which
 // is then over different words. By the time the page hears about it the old
 // layout is gone, so the place is noted as the reader scrolls and put back
-// after each change of width.
-import {readingOffset, revealWork, scrollToOffset} from './render.js';
+// after each change of width. Figures load late and coding can space out the
+// lines; Safari does not keep the text still through that, so this does.
+import {characterTop, readingOffset, revealWork, scrollToOffset, workOffset} from './render.js';
 import {readingLine} from './place.js';
 import {state} from './state.js';
+import {visibleViewport} from './touch.js';
 
 const main = document.getElementById('main');
 const textDisplay = document.getElementById('text-display');
@@ -19,6 +22,7 @@ let width = main.clientWidth;
 let place = null;
 let placedAt = 0;      // the scrollTop that `place` was noted at or put back to
 let quietUntil = 0;
+let anchor = null;     // a character to hold still, and where it was on screen
 
 // Verification rows and passage cards have no offset into the open transcript;
 // note which one is on the reading line, and how far through it that line is.
@@ -63,6 +67,32 @@ function note() {
   placedAt = main.scrollTop;
 }
 
+// The passage being selected or coded if it is on screen, or else the place.
+function noteAnchor() {
+  anchor = null;
+  const bottom = Math.min(main.getBoundingClientRect().bottom, visibleViewport().bottom);
+  for (const offset of [workOffset(), place?.offset]) {
+    const top = offset == null ? null : characterTop(offset);
+    if (top === null || (offset !== place?.offset && (top < rowLine() || top > bottom))) continue;
+    anchor = {offset, top, scroll: main.scrollTop, text: state.rawText};
+    return;
+  }
+}
+
+function hold() {
+  // A different scrollTop means the reader, or the browser itself, moved it.
+  if (anchor && anchor.text === state.rawText && main.clientWidth === width
+      && main.scrollTop === anchor.scroll) {
+    const top = characterTop(anchor.offset);
+    if (top !== null && Math.abs(top - anchor.top) >= 1) {
+      main.scrollTop += top - anchor.top;
+      placedAt = main.scrollTop;
+    }
+  }
+  note();
+  noteAnchor();
+}
+
 function restore() {
   if (main.clientWidth === width) return;
   width = main.clientWidth;
@@ -79,6 +109,7 @@ function restore() {
   revealWork();
   placedAt = main.scrollTop;
   quietUntil = performance.now() + SETTLE_MS;
+  noteAnchor();
 }
 
 // Call before anything else listens for a resize: the code popover closes when
@@ -86,13 +117,15 @@ function restore() {
 export function initKeepPlace() {
   window.addEventListener('resize', restore);
   window.visualViewport?.addEventListener('resize', restore);
-  const observer = new ResizeObserver(() => { restore(); note(); });
+  const observer = new ResizeObserver(() => { restore(); hold(); });
   observer.observe(main);
   observer.observe(textDisplay);
-  main.addEventListener('scroll', note, {passive: true});
+  main.addEventListener('scroll', hold, {passive: true});
+  document.addEventListener('selectionchange', hold);
   main.addEventListener('readingchange', () => {
     place = currentPlace();
     placedAt = main.scrollTop;
+    noteAnchor();
   });
   for (const type of ['pointerdown', 'wheel', 'keydown']) {
     window.addEventListener(type, () => { quietUntil = 0; }, {capture: true, passive: true});

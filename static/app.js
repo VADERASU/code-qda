@@ -57,6 +57,8 @@ import {
   renderFiles,
   renderSidebar,
   renderText,
+  revealInCodes,
+  focusCodeRename,
   scrollToOffset,
   shouldApplyColorInBulk,
   showMainContent,
@@ -223,7 +225,7 @@ function locateCoding(annotationId) {
   renderSidebar(sidebarHandlers);
   const label = document.querySelector(`.code-group[data-code-id="${CSS.escape(annotation.codeId)}"] > .code-label`);
   if (label) {
-    label.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    revealInCodes(label, true);
     label.classList.add('code-flash');
     setTimeout(() => label.classList.remove('code-flash'), 1500);
   }
@@ -882,6 +884,8 @@ function startRenameCode(codeId) {
   state.pickerTarget = null;
   state.renamingCodeId = codeId;
   renderSidebar(sidebarHandlers);
+  // Within the tap: iOS raises the keyboard for no later focus().
+  focusCodeRename();
 }
 
 function cancelRenameCode(codeId) {
@@ -978,7 +982,7 @@ async function addEmptyCode(parentId = null) {
     }
     renderSidebar(sidebarHandlers);
     const el = document.querySelector(`.code-group[data-code-id="${node.id}"]`);
-    if (el) el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    if (el) revealInCodes(el, true);
   }
 
   if (!overview) {
@@ -1090,7 +1094,7 @@ function applyCode(explicitCodeId = null) {
   }
   renderSidebar(sidebarHandlers);
   const el = document.querySelector(`.code-group[data-code-id="${node.id}"]`);
-  if (el) el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  if (el) revealInCodes(el, true);
   saveCodes();
 }
 

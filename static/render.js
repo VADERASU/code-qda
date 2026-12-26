@@ -9,7 +9,7 @@ import {createDocumentPassages} from './document-passages.js';
 import {lineRects} from './text-geometry.js';
 import {createTranscriptText} from './transcript-text.js';
 import {renderCodebookMap} from './codebook-map.js';
-import {isTouch, layoutViewport, onPress, pointerKind, visibleViewport} from './touch.js';
+import {expectKeyboard, isTouch, layoutViewport, onPress, pointerKind, visibleViewport} from './touch.js';
 import {closeSidebarDrawer} from './sidebar-drawer.js';
 import {
   PALETTE,
@@ -345,6 +345,27 @@ function appendCodeActions(label, node, handlers, localCount = 0) {
   label.append(more);
 }
 
+// Scroll the code list alone. scrollIntoView also scrolls whatever is around
+// it, and on a phone, where the list is off screen, that moves the page.
+export function revealInCodes(element, smooth = false) {
+  const panel = document.getElementById('codes-panel');
+  const listTop = document.getElementById('codes-header').getBoundingClientRect().bottom;
+  const listBottom = panel.getBoundingClientRect().bottom;
+  const {top, bottom} = element.getBoundingClientRect();
+  const shift = top < listTop ? top - listTop
+    : bottom > listBottom ? Math.min(bottom - listBottom, top - listTop) : 0;
+  if (shift) panel.scrollTo({top: panel.scrollTop + shift, behavior: smooth ? 'smooth' : 'auto'});
+}
+
+export function focusCodeRename() {
+  const input = dom.codeList.querySelector('.code-rename-input');
+  if (!input) return;
+  expectKeyboard();
+  revealInCodes(input);
+  input.focus({preventScroll: true});
+  input.select();
+}
+
 function makeCodeName(node, depth, handlers, highlights = []) {
   if (state.renamingCodeId === node.id) {
     const input = document.createElement('input');
@@ -386,9 +407,7 @@ function makeCodeName(node, depth, handlers, highlights = []) {
     input.addEventListener('blur', commit);
 
     requestAnimationFrame(() => {
-      if (!input.isConnected) return;
-      input.focus();
-      input.select();
+      if (input.isConnected && document.activeElement !== input) focusCodeRename();
     });
     return input;
   }
@@ -575,11 +594,22 @@ function positionCodePopover() {
     hidePopover();
     return;
   }
-  const anchor = popoverAnchorRect();
   const mainEl = document.getElementById('main');
   const main = mainEl.getBoundingClientRect();
   const visibleTop = Math.max(main.top, dom.fileBar.hidden ? main.top : dom.fileBar.getBoundingClientRect().bottom);
-  if (!anchor || (range && (anchor.bottom < visibleTop || anchor.top > Math.min(main.bottom, layoutViewport().height)))) {
+  const visibleBottom = Math.min(main.bottom, layoutViewport().height);
+  // A keyboard that opens or closes moves the sheet: clear the passage again.
+  const viewBottom = Math.min(visibleBottom, visibleViewport().bottom);
+  if (popoverAnchor.viewBottom !== viewBottom) {
+    popoverAnchor.viewBottom = viewBottom;
+    popoverAnchor.revealUntil = Math.max(popoverAnchor.revealUntil, performance.now() + 300);
+  }
+  const revealing = range && performance.now() < popoverAnchor.revealUntil;
+  // An opening keyboard can cover the passage; bring it back above.
+  if (revealing && !PHONE.matches && isTouch()) revealAbove(range, visibleBottom - gap, visibleTop);
+  const anchor = popoverAnchorRect();
+  if (!anchor || (range && !(revealing && isTouch())
+      && (anchor.bottom < visibleTop || anchor.top > visibleBottom))) {
     hidePopover();
     return;
   }
@@ -601,7 +631,7 @@ function positionCodePopover() {
     // above the sheet and the keyboard.
     mainEl.style.setProperty('--code-sheet-room', `${Math.ceil(main.bottom - sheetTop + gap)}px`);
     mainEl.classList.add('code-sheet-open');
-    if (range && performance.now() < popoverAnchor.revealUntil) revealAbove(range, sheetTop - gap, visibleTop);
+    if (revealing) revealAbove(range, sheetTop - gap, visibleTop);
     return;
   }
   mainEl.classList.remove('code-sheet-open');
@@ -930,6 +960,7 @@ function openCodePopover({rect, range = null, anchorRange = null, initialText = 
   popoverAnchor = {rect: {left: rect.left, top: rect.top ?? rect.bottom, bottom: rect.bottom},
     range, anchorRange, lineIndex, file: state.currentFile, text: state.rawText,
     revealUntil: performance.now() + 1000};
+  expectKeyboard();
   dom.popover.hidden = false;
   codeScopeId = null;
   newCodeColor = null;
@@ -1177,6 +1208,11 @@ export function bindUiEvents(handlers) {
   }, true);
   const layoutObserver = new ResizeObserver(positionCodePopover);
   layoutObserver.observe(dom.textDisplay);
+  layoutObserver.observe(document.getElementById('main'));
+  // The keyboard shortens the code list: keep the name being typed in it.
+  new ResizeObserver(() => {
+    if (document.activeElement?.matches('.code-rename-input')) revealInCodes(document.activeElement);
+  }).observe(document.getElementById('codes-panel'));
   document.getElementById('main').addEventListener('readingchange', positionCodePopover);
   dom.textDisplay.addEventListener('mouseup', () => {
     // A finger's selection goes through the selection bar instead.
@@ -1534,6 +1570,17 @@ export function scrollToOffset(offset, top) {
   if (current === null) return;
   if (top != null) document.getElementById('main').scrollTop += current - top;
   else placeAt(current, readingLineHere(), dom.textDisplay);
+}
+
+// Where the passage being selected or coded starts, or null.
+export function workOffset() {
+  if (dom.textDisplay.hidden) return null;
+  if (state.pendingSelection) return state.pendingSelection.start;
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!dom.textDisplay.contains(range.commonAncestorContainer)) return null;
+  return transcriptText.spanFor(range)?.start ?? null;
 }
 
 // After the text rewraps, bring back what the reader is working on if that left
