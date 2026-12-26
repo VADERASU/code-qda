@@ -6,8 +6,8 @@
 //            much each holds. For reading the whole codebook and reshaping it.
 //   treemap  nested tiles whose area follows coded passages (or the number of
 //            codes): where the coding went, at a glance. Branches too small to
-//            open show how many codes they hold; zoom in to see them. Tiles go
-//            largest first, or grouped by color in the palette's order. A
+//            open show how many codes they hold; zoom in to see them, with the
+//            codes already in view keeping their places. Tiles go largest first, or grouped by color in the palette's order. A
 //            phone lays them in rows of tiles big enough to read and tap, with
 //            the smallest codes one tap away under Other; a tile still draws
 //            the codes inside it, and opens as a whole, with those codes where
@@ -42,6 +42,8 @@ const NAME_MIN = 28;      // below this width, a shortened name would only be a 
 const HOVER_SIDE = 16;    // aim for at least this much room on both sides of a tile
 const DIRECT_LABEL_WIDTH = 70;
 const DIRECT_LABEL_HEIGHT = 18;
+const KEPT_SIDE = 20;     // a tile stretched thinner than this has no room for its name,
+const KEPT_ASPECT = 5;    // or longer than this is hard to compare: pack it again
 const UNUSED_WEIGHT = 0.4;   // so a code with no passages still shows, as a sliver
 const GROUP_PAD = 4;      // between a color group's frame and its tiles
 const ACTION_HOVER_DELAY = 350;
@@ -713,6 +715,70 @@ function packWithDirect(entries, x, y, w, h, direct) {
   return [...cells, ...background.map(part => ({...part, entry: direct, showDirectLabel: part === label}))];
 }
 
+// --- keeping an arrangement ---
+// Opening a branch stretches the arrangement it had when closed to the new box,
+// so areas stay in proportion and every code keeps its side of the others.
+
+const isDirect = cell => !cell.entry.node && !cell.entry.members;
+
+function stretchTo(cells, from, to) {
+  const across = to.w / from.w;
+  const down = to.h / from.h;
+  return cells.map(cell => ({...cell, x: to.x + (cell.x - from.x) * across, y: to.y + (cell.y - from.y) * down,
+    w: cell.w * across, h: cell.h * down}));
+}
+
+function boundsOf(cells) {
+  const x = Math.min(...cells.map(cell => cell.x));
+  const y = Math.min(...cells.map(cell => cell.y));
+  return {x, y, w: Math.max(...cells.map(cell => cell.x + cell.w)) - x,
+    h: Math.max(...cells.map(cell => cell.y + cell.h)) - y};
+}
+
+// The parts of a layout on either side of the straight cuts through all of it.
+function cutApart(cells) {
+  for (const [at, size] of [['x', 'w'], ['y', 'h']]) {
+    const parts = [];
+    let end = -Infinity;
+    for (const cell of [...cells].sort((a, b) => a[at] - b[at])) {
+      if (cell[at] >= end - 0.01) parts.push([]);
+      parts.at(-1).push(cell);
+      end = Math.max(end, cell[at] + cell[size]);
+    }
+    if (parts.length > 1) return parts;
+  }
+  return [cells];
+}
+
+// Pack again only the smallest part around a tile that stretching spoiled.
+function mendCells(cells, spoiled) {
+  const count = list => list.filter(spoiled).length;
+  if (cells.length < 2 || !count(cells)) return cells;
+  const parts = cutApart(cells);
+  const mended = parts.length > 1 ? parts.flatMap(part => mendCells(part, spoiled)) : cells;
+  if (!count(mended)) return mended;
+  const {x, y, w, h} = boundsOf(cells);
+  const entries = cells.map(cell => cell.entry).sort((a, b) => b.weight - a.weight);
+  const repacked = packTiles(entries, x, y, w, h);
+  return count(repacked) < count(mended) ? repacked : mended;
+}
+
+// `kept` is laid out in a box of 1 by 1, and `fresh` is how the same entries
+// would be packed in `box` with nothing to keep.
+function keepArrangement(kept, fresh, box, spoiled) {
+  const stretched = stretchTo(kept, {x: 0, y: 0, w: 1, h: 1}, box);
+  const codes = stretched.filter(cell => !isDirect(cell));
+  const direct = stretched.filter(isDirect);
+  const mended = mendCells(codes, spoiled);
+  if (!direct.length || !mended.some(spoiled)) return [...mended, ...direct];
+  // The codes as a whole may have become a thin strip beside the direct
+  // passages: keep their places within the room they would get afresh.
+  const freshCodes = fresh.filter(cell => !isDirect(cell));
+  const moved = mendCells(stretchTo(codes, boundsOf(codes), boundsOf(freshCodes)), spoiled);
+  return moved.filter(spoiled).length < mended.filter(spoiled).length
+    ? [...moved, ...fresh.filter(isDirect)] : [...mended, ...direct];
+}
+
 function weightOf(id, model, byCodes) {
   if (byCodes) return 1 + model.size.get(id);
   return Math.max(model.total.get(id), UNUSED_WEIGHT);
@@ -732,8 +798,44 @@ function colorGroups(entries) {
 
 // Tiles are laid out flat, parents before their children, so a child is drawn
 // above its parent and each tile takes its own pointer events.
-function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
+//
+// A zoomed branch is laid out by way of every view above it, each keeping the
+// arrangements of the one before. So the same zoom always looks the same,
+// however the reader got there and whatever the pane's size was then.
+function layoutTreemap(model, width, height, options) {
+  const trail = [];
+  for (let id = zoomId; id && !trail.includes(id); id = state.overviewById.get(id)?.parentId || ALL) trail.unshift(id);
+  const seen = {arranged: new Map(), open: new Set()};
+  let tiles = [];
+  for (const id of [ALL, ...trail]) tiles = layoutBranch(id, model, width, height, options, seen);
+  return tiles;
+}
+
+function layoutBranch(rootId, model, width, height, {byCodes, byColor, nameWidth}, {arranged, open}) {
   const tiles = [];
+  const fitsChildren = (count, w, h) => w >= 40 && h >= MIN_CHILD_HEIGHT && w * h / count >= MIN_CHILD_AREA;
+  const spoiled = ({entry, w, h}) => {
+    const short = Math.min(w, h);
+    if (short < Math.min(KEPT_SIDE, Math.sqrt(w * h) / 1.5) || Math.max(w, h) > short * KEPT_ASPECT) return true;
+    // A branch whose codes were in view has to keep room for them.
+    return Boolean(entry.node) && open.has(entry.node.id)
+      && !fitsChildren(model.kids.get(entry.node.id).length, w - 2 * TILE_PAD, h - TILE_HEADER - TILE_PAD);
+  };
+  const arrange = (key, entries, x, y, w, h, direct = null) => {
+    let cells = direct ? packWithDirect(entries, x, y, w, h, direct) : packTiles(entries, x, y, w, h);
+    if (w <= 0 || h <= 0) return cells;
+    const kept = arranged.get(key);
+    if (kept) {
+      // The same entries, but these are this view's own objects.
+      const idOf = entry => entry.node?.id ?? entry.color ?? null;
+      const current = new Map([...entries, direct].filter(Boolean).map(entry => [idOf(entry), entry]));
+      cells = keepArrangement(kept.map(cell => ({...cell, entry: current.get(idOf(cell.entry))})), cells, {x, y, w, h}, spoiled);
+      const label = cells.find(cell => isDirect(cell) && cell.w >= DIRECT_LABEL_WIDTH && cell.h >= DIRECT_LABEL_HEIGHT);
+      for (const cell of cells) if (isDirect(cell)) cell.showDirectLabel = cell === label;
+    }
+    arranged.set(key, stretchTo(cells, {x, y, w, h}, {x: 0, y: 0, w: 1, h: 1}));
+    return cells;
+  };
   const lay = (parentId, x, y, w, h, level) => {
     const children = model.kids.get(parentId);
     const entries = children.map(node => ({node, weight: weightOf(node.id, model, byCodes)}));
@@ -743,14 +845,14 @@ function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
     entries.sort((a, b) => b.weight - a.weight);
     const groups = byColor ? colorGroups(entries) : [];
     const ordered = groups.length > 1 ? groups : entries;
-    const cells = directEntry ? packWithDirect(ordered, x, y, w, h, directEntry) : packTiles(ordered, x, y, w, h);
+    const cells = arrange(parentId, ordered, x, y, w, h, directEntry);
     for (const cell of cells) {
       if (cell.entry.members) {
         const {color, members} = cell.entry;
         tiles.push({group: color, ids: members.map(entry => entry.node.id),
           x: cell.x, y: cell.y, w: cell.w, h: cell.h});
         // The members keep their share of the area inside the frame.
-        for (const inner of packTiles(members, cell.x + GROUP_PAD, cell.y + GROUP_PAD,
+        for (const inner of arrange(`${parentId} ${color}`, members, cell.x + GROUP_PAD, cell.y + GROUP_PAD,
           cell.w - 2 * GROUP_PAD, cell.h - 2 * GROUP_PAD)) {
           placeCode(inner, level);
         }
@@ -770,10 +872,9 @@ function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
     tiles.push(tile);
     const count = model.kids.get(node.id).length;
     if (!count) return;
-    const fitsChildren = (w, h) => w >= 40 && h >= MIN_CHILD_HEIGHT && w * h / count >= MIN_CHILD_AREA;
     const bodyWidth = cell.w - 2 * TILE_PAD;
     const bodyHeight = cell.h - TILE_HEADER - TILE_PAD;
-    if (!fitsChildren(bodyWidth, bodyHeight)) return;
+    if (!fitsChildren(count, bodyWidth, bodyHeight)) return;
 
     let left = TILE_PAD;
     let top = TILE_HEADER;
@@ -783,7 +884,7 @@ function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
     if (renaming?.id !== node.id && textWidth > width - borders - 2 * LABEL_INSET) {
       // A rail can fit a full name while leaving the children their own space.
       if (height > width && textWidth <= height - borders - 2 * LABEL_BLOCK_INSET
-          && fitsChildren(cell.w - TILE_HEADER - TILE_PAD, cell.h - 2 * TILE_PAD)) {
+          && fitsChildren(count, cell.w - TILE_HEADER - TILE_PAD, cell.h - 2 * TILE_PAD)) {
         left = TILE_HEADER;
         top = TILE_PAD;
         tile.labelRail = true;
@@ -793,11 +894,12 @@ function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
       }
     }
     tile.open = true;
+    open.add(node.id);
     tile.labelHeight = top;
     lay(node.id, cell.x + left, cell.y + top, cell.w - left - TILE_PAD,
       cell.h - top - TILE_PAD, level + 1);
   };
-  lay(zoomId, 0, 0, width, height, 1);
+  lay(rootId, 0, 0, width, height, 1);
   return tiles;
 }
 
@@ -823,10 +925,13 @@ function drawTreemap(container, model, options) {
   const byColor = prefs.arrange === 'color';
   const {fontSize, fontFamily} = getComputedStyle(canvas);
   const measurement = document.createElement('canvas').getContext('2d');
+  const widths = new Map();
   const nameWidth = node => {
     if (!measurement) return 0;
+    if (widths.has(node.id)) return widths.get(node.id);
     measurement.font = `${node.parentId ? 400 : 600} ${fontSize} ${fontFamily}`;
-    return measurement.measureText(node.name.replace(/\s+/g, ' ')).width;
+    widths.set(node.id, measurement.measureText(node.name.replace(/\s+/g, ' ')).width);
+    return widths.get(node.id);
   };
   for (const tile of layoutTreemap(model, width, height, {byCodes, byColor, nameWidth})) {
     canvas.append(tile.node ? makeTile(tile, model, options)

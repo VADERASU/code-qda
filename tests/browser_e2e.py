@@ -2605,6 +2605,70 @@ class E2E(unittest.TestCase):
                                 self.assertIn(side(opened[one], opened["own"]), ("left", "above"))
         self.assertGreater(compared, 20)
 
+    def test_treemap_keeps_its_arrangement_when_zoomed(self):
+        """Opening a branch stretches what was in it: the codes keep their sides
+        of each other and their share of the area, by whatever way it is reached."""
+        b = self.browser
+        b.call("Emulation.setDeviceMetricsOverride", width=1280, height=800, deviceScaleFactor=1, mobile=False)
+        self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
+        project = support.fixture_project(support.temp_dir(self))
+        md = project.md_dir
+        template = json.loads((md / "alpha.annot.json").read_text())[0]
+        # Three tall columns, whose shape is far from the canvas's.
+        specs = [(f"c{i}", f"Column {i}", None, 6) for i in range(3)]
+        specs += [(f"c{i}-{j}", f"code {j}", f"c{i}", weight) for i in range(3) for j, weight in enumerate((14, 12, 9, 7, 5))]
+        specs += [(f"c0-0-{j}", f"part {j}", "c0-0", weight) for j, weight in enumerate((9, 7, 6))]
+        colors = ["#a6cee3", "#b2df8a", "#fb9a99", "#a6cee3", "#b2df8a"]
+        (md / "codes.json").write_text(json.dumps(
+            [{"id": code, "name": name, "parentId": parent, "order": i, "color": colors[int(code[-1])]}
+             for i, (code, name, parent, _) in enumerate(specs)]), encoding="utf-8")
+        (md / "alpha.annot.json").write_text(json.dumps(
+            [dict(template, id=f"{code}-{n}", codeId=code) for code, _, _, count in specs for n in range(count)]),
+            encoding="utf-8")
+        server = support.local_server(self, project)
+        b.go(f"http://localhost:{server.port}/")
+        b.wait_for("document.querySelectorAll('.map-tile').length > 15")
+        boxes = """Object.fromEntries([...document.querySelectorAll('.map-tile')].map(e => {
+            const r = e.getBoundingClientRect(); return [e.dataset.codeId, [r.left, r.top, r.right, r.bottom]]; }))"""
+
+        def side(a, c):
+            return ("left" if a[2] <= c[0] + 1 else "right" if a[0] >= c[2] - 1 else
+                    "above" if a[3] <= c[1] + 1 else "below")
+
+        def zoom(code):
+            b.js(f"""document.querySelector('.map-tile[data-code-id="{code}"]').click()""")
+
+        for order in ("size", "color"):
+            b.js(f"""(() => {{ const select = document.querySelector('select[name="arrange"]');
+                select.value = {json.dumps(order)};
+                select.dispatchEvent(new Event('change', {{bubbles: true}})); }})()""")
+            closed = b.js(boxes)
+            for branch in ("c0", "c1", "c2"):
+                with self.subTest(order=order, branch=branch):
+                    zoom(branch)
+                    opened = b.js(boxes)
+                    children = [f"{branch}-{j}" for j in range(5)]
+                    for i, one in enumerate(children):
+                        for two in children[i + 1:]:
+                            self.assertEqual(side(opened[one], opened[two]), side(closed[one], closed[two]), (one, two))
+                    if order == "size":
+                        weights = {code: weight for code, _, _, weight in specs}
+                        weights["c0-0"] += 22
+                        area = {c: (opened[c][2] - opened[c][0]) * (opened[c][3] - opened[c][1]) for c in children}
+                        for c in children:
+                            self.assertAlmostEqual(area[c] / sum(area.values()),
+                                                   weights[c] / sum(weights[x] for x in children), delta=0.01)
+                    b.js("document.querySelector('.map-crumb').click()")
+                    self.assertEqual(b.js(boxes), closed)
+            # Straight there, or by way of its parent.
+            zoom("c0-0")
+            straight = b.js(boxes)
+            b.js("document.querySelector('.map-crumb').click()")
+            zoom("c0")
+            zoom("c0-0")
+            self.assertEqual(b.js(boxes), straight)
+            b.js("document.querySelector('.map-crumb').click()")
+
     def test_treemap_packs_children_before_direct_passages(self):
         b = self.browser
         b.call("Emulation.setDeviceMetricsOverride", width=1920, height=960, deviceScaleFactor=1, mobile=False)
@@ -2652,7 +2716,8 @@ class E2E(unittest.TestCase):
                     self.assertEqual(result["count"], child_count)
                     self.assertAlmostEqual(result["directShare"], direct_share, delta=0.002)
                     self.assertFalse(result["gap"], "direct space belongs after the children")
-                    self.assertLess(result["worstAspect"], 3.1, "children should be compact")
+                    # Stretched from the closed tile, so a little longer than packed afresh.
+                    self.assertLess(result["worstAspect"], 3.2, "children should be compact")
 
     def test_treemap_keeps_small_codes_hoverable_beside_direct_passages(self):
         b = self.browser
