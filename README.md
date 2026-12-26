@@ -280,7 +280,8 @@ batch. Other file types work without the PDF tools.
     read and tap: a tile marked **+N ›** opens the codes inside it, **Coded
     directly** holds the passages on the parent itself, and the codes too
     small to draw are together under **Other**. **Tile size** and **Order**
-    are behind **Options**.
+    are behind **Options**. Turned sideways it works the same way; a tablet
+    gets the full treemap.
   - **Grid** gives each top-level code a card, flowing down and across the
     pane, with its codes indented beneath it over bars for their passage
     counts. **+N** shows the N codes folded under a code, and **−** folds

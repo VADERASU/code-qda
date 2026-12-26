@@ -2436,8 +2436,8 @@ class E2E(unittest.TestCase):
                 b.call("Emulation.setDeviceMetricsOverride", width=width, height=740, deviceScaleFactor=1, mobile=True)
                 b.go(f"http://localhost:{server.port}/")
                 b.wait_for("document.querySelectorAll('.map-tile').length > 3")
-                # The sidebar's button, title and New code share a line.
-                middles = b.js("""['#sidebar-toggle', '.map-header h2', '.map-new-code'].map(s => {
+                # The sidebar's button, title and help share a line.
+                middles = b.js("""['#sidebar-toggle', '.map-header h2', '.map-help-button'].map(s => {
                     const r = document.querySelector(s).getBoundingClientRect(); return (r.top + r.bottom) / 2; })""")
                 self.assertLess(max(middles) - min(middles), 2)
                 self.assertLess(b.js("document.querySelector('.map-treemap').getBoundingClientRect().top"), 140)
@@ -2485,9 +2485,30 @@ class E2E(unittest.TestCase):
         click(".map-options-button")
         self.assertEqual(b.js("document.querySelectorAll('#codebook-map-options select').length"), 2)
         self.assertEqual(b.js("document.querySelector('.map-treemap').offsetHeight"), height)
-        # Turned sideways, it is the full treemap again.
-        b.call("Emulation.setDeviceMetricsOverride", width=844, height=390, deviceScaleFactor=1, mobile=True)
-        b.wait_for("!document.querySelector('.map-tile.phone') && Boolean(document.querySelector('.map-tile'))")
+        # Sideways, the controls join the title's row; a tablet keeps the row
+        # and gets the full treemap.
+        b.call("Emulation.setTouchEmulationEnabled", enabled=True)
+        self.addCleanup(b.call, "Emulation.setTouchEmulationEnabled", enabled=False)
+        for width, height, phone in ((844, 390, True), (1024, 768, False)):
+            with self.subTest(width=width):
+                b.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=True)
+                b.js("document.getElementById('sidebar-toggle').click()") if phone else None
+                b.wait_for(f"Boolean(document.querySelector('.map-bar.wide')) && Boolean(document.querySelector('.map-tile'))"
+                           f" && Boolean(document.querySelector('.map-tile.phone')) === {json.dumps(phone)}")
+                boxes = b.js("""['#sidebar-toggle', '.map-header h2', '.map-segmented', '.map-options-button', '.map-treemap'].map(s => { const r = document.querySelector(s).getBoundingClientRect();
+                    return {left: r.left, right: r.right, middle: (r.top + r.bottom) / 2}; })""")
+                middles = [box["middle"] for box in boxes[:-1]]
+                self.assertLess(max(middles) - min(middles), 2)
+                self.assertAlmostEqual(boxes[0]["left"], boxes[-1]["left"], delta=1)
+                self.assertAlmostEqual(boxes[3]["right"], boxes[-1]["right"], delta=1)
+        # New codes come from the sidebar, whose + cannot wait for a hover here.
+        self.assertNotEqual(b.js("getComputedStyle(document.getElementById('add-code-btn')).color"), "rgba(0, 0, 0, 0)")
+        b.js("localStorage.removeItem('code-qda.sidebar-hidden')")
+        # Safari takes its toolbar's color from fixed elements: none may be dark.
+        self.assertEqual(b.js("getComputedStyle(document.body, '::before').backgroundColor"),
+                         b.js("getComputedStyle(document.body).backgroundColor"))
+        self.assertEqual(b.js("getComputedStyle(document.getElementById('sidebar-backdrop')).backgroundColor"),
+                         "rgba(0, 0, 0, 0)")
 
     def test_treemap_packs_children_before_direct_passages(self):
         b = self.browser

@@ -44,7 +44,10 @@ const GROUP_PAD = 4;      // between a color group's frame and its tiles
 const ACTION_HOVER_DELAY = 350;
 
 // The phone's treemap, in px. The label sizes match the stylesheet.
-const PHONE = matchMedia('(max-width: 600px)');   // in step with styles.css
+// Either way up. Keep both queries in step with styles.css.
+const PHONE = matchMedia('(max-width: 600px), (max-height: 500px) and (pointer: coarse)');
+const COMPACT = matchMedia('(max-width: 600px), (any-pointer: coarse)');   // has the sidebar's button
+const ONE_ROW = 600;             // a pane this wide has room for the controls beside the title
 const PHONE_TILE_MIN = 44;       // a finger's width
 const PHONE_LINE = 17;
 const PHONE_INSET = 8;           // a tile's border and padding, on each side
@@ -122,14 +125,19 @@ const resizeObserver = typeof ResizeObserver === 'function' && new ResizeObserve
   });
 });
 
-// The phone has its own header and treemap.
-PHONE.addEventListener('change', () => {
-  if (last && !last.container.hidden) redraw();
-});
+// Phones have their own treemap, and share a header with tablets.
+for (const query of [PHONE, COMPACT]) {
+  query.addEventListener('change', () => {
+    if (last && !last.container.hidden) redraw();
+  });
+}
 
-// The grid reflows by itself; the treemap is laid out for one size.
+const oneRow = container => (container.parentElement?.clientWidth ?? 0) >= ONE_ROW;
+
+// The grid reflows by itself, but for the header; the treemap is laid out for
+// one size.
 function paneSize(container) {
-  return prefs.view === 'treemap' ? `${container.clientWidth}x${container.parentElement?.clientHeight}` : '';
+  return prefs.view === 'treemap' ? `${container.clientWidth}x${container.parentElement?.clientHeight}` : String(oneRow(container));
 }
 
 export function renderCodebookMap(container, options) {
@@ -175,7 +183,7 @@ export function renderCodebookMap(container, options) {
   }
   if (renaming && !state.overviewById.has(renaming.id)) renaming = null;
 
-  container.append(PHONE.matches ? phoneHeader(model, options.handlers) : header(model, options.handlers));
+  container.append(COMPACT.matches ? compactHeader(model, oneRow(container)) : header(model));
   drawnSize = paneSize(container);
   if (prefs.view === 'treemap' && PHONE.matches) drawPhoneTreemap(container, model, options, scrolled);
   else if (prefs.view === 'treemap') drawTreemap(container, model, options);
@@ -294,11 +302,6 @@ function viewOptions(model) {
   ];
 }
 
-function newCodeButton(handlers) {
-  return h('button', {type: 'button', class: 'map-new-code', 'data-focus': 'tool:add',
-    onclick: () => handlers.onAddChildCode(null)}, '+ New code');
-}
-
 function helpButton(label) {
   return h('button', {type: 'button', class: 'map-help-button', 'data-focus': 'tool:help',
     'aria-label': label ? null : 'How to use',
@@ -307,27 +310,30 @@ function helpButton(label) {
   h('span', {class: 'map-help-icon', 'aria-hidden': 'true'}, '?'), label);
 }
 
-function header(model, handlers) {
+function header(model) {
   return h('header', {class: 'map-header'},
     h('div', {class: 'map-heading'},
       h('div', {}, h('h2', {}, 'Codebook'), summaryLine(model)),
       helpButton('How to use')),
-    h('div', {class: 'map-tools'}, viewSwitch(), viewOptions(model), newCodeButton(handlers)),
+    h('div', {class: 'map-tools'}, viewSwitch(), viewOptions(model)),
     mapHelp(model));
 }
 
-// On a phone the title shares a pinned row with the sidebar's button, and the
-// options wait behind one of their own.
-function phoneHeader(model, handlers) {
+// On touch screens the title shares a pinned row with the sidebar's button, and
+// the options wait behind one of their own.
+function compactHeader(model, wide) {
+  const tools = h('div', {class: 'map-tools'}, viewSwitch(),
+    h('button', {type: 'button', class: 'map-options-button', 'data-focus': 'tool:options',
+      'aria-expanded': String(optionsOpen), 'aria-controls': 'codebook-map-options',
+      onclick: () => { optionsOpen = !optionsOpen; redraw(); }}, 'Options'));
+  const choices = h('div', {id: 'codebook-map-options', class: 'map-options', hidden: !optionsOpen}, viewOptions(model));
   return h('header', {class: 'map-header'},
-    h('div', {class: 'map-bar'}, h('h2', {}, 'Codebook'), helpButton(null), newCodeButton(handlers)),
+    h('div', {class: `map-bar${wide ? ' wide' : ''}`}, h('h2', {}, 'Codebook'), helpButton(null),
+      wide ? tools : null),
+    wide ? choices : null,
     mapHelp(model),
     summaryLine(model),
-    h('div', {class: 'map-tools'}, viewSwitch(),
-      h('button', {type: 'button', class: 'map-options-button', 'data-focus': 'tool:options',
-        'aria-expanded': String(optionsOpen), 'aria-controls': 'codebook-map-options',
-        onclick: () => { optionsOpen = !optionsOpen; redraw(); }}, 'Options')),
-    h('div', {id: 'codebook-map-options', class: 'map-options', hidden: !optionsOpen}, viewOptions(model)));
+    ...(wide ? [] : [tools, choices]));
 }
 
 function setting(label, key, choices) {
@@ -787,7 +793,10 @@ function layoutTreemap(model, width, height, {byCodes, byColor, nameWidth}) {
 
 function drawTreemap(container, model, options) {
   const {handlers, visibleIds} = options;
-  container.append(breadcrumb(model, handlers));
+  const crumbs = breadcrumb(model, handlers);
+  container.append(crumbs);
+  // Beside the trail, the summary needs no line of its own.
+  if (container.querySelector('.map-bar.wide')) crumbs.append(container.querySelector('.map-summary'));
   const canvas = h('div', {class: 'map-treemap', role: 'group', 'aria-label': 'Codebook treemap'});
   container.append(canvas);
 
@@ -1183,6 +1192,8 @@ function drawPhoneTreemap(container, model, options, scrolled) {
       }
       canvas.before(crumbs);
     }
+    // A short screen has no room for both lines.
+    container.querySelector('.map-summary').hidden = Boolean(crumbs && container.querySelector('.map-bar.wide'));
     // Open help or options push the map down rather than laying it out anew.
     const panels = [...container.querySelectorAll('.map-help, .map-options')]
       .reduce((sum, panel) => sum + panel.offsetHeight, 0);
