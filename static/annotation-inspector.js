@@ -1,6 +1,5 @@
 import {state, getCodeById, getCodePathLabel, getEffectiveColor, timeAgo} from './state.js';
 import {lineRects} from './text-geometry.js';
-import {appendRelatedCodes} from './notes.js';
 import {isTouch, layoutViewport, onPress} from './touch.js';
 
 // The undo notice sits over the selection bar's Code button on a narrow
@@ -284,11 +283,6 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
           hide();
           onMove(annotation.id, r);
         }),
-        ...(canAddNotes() ? [button('Comment on this coding', 'annotation-comment', () => {
-          const r = card.getBoundingClientRect();
-          hide();
-          onOpenNotes(annotation, r, {compose: true, codeIds: [annotation.codeId]});
-        })] : []),
         button('Remove coding', 'annotation-remove', () => remove(annotation))
       );
       tools.append(add, resize, more);
@@ -354,7 +348,6 @@ export function createAnnotationInspector({textDisplay, transcriptText, main, fi
       meta.className = 'annotation-note-meta';
       meta.textContent = [first.by, timeAgo(first.ts),
         replies > 0 && `${replies} ${replies === 1 ? 'reply' : 'replies'}`].filter(Boolean).join(' · ');
-      appendRelatedCodes(item, note);
       item.append(body, meta);
       if (spans.size > 1) {
         item.addEventListener('mouseenter', () => drawScope(passage.id));

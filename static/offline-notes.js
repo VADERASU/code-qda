@@ -8,12 +8,12 @@ const path = name => `/api/notes?name=${encodeURIComponent(name)}`;
 export function visibleNotes(record) {
   const notes = structuredClone(record.snapshot.notes || []);
   for (const {data, stamp} of record.noteQueue || []) {
-    const {action, id, body, clientId, entryId, start, end, text, codeIds} = data;
+    const {action, id, body, clientId, entryId, start, end, text} = data;
     const entry = {id: clientId, body, ...stamp, mine: true};
     if (action === 'add') {
       if (!notes.some(note => note.id === clientId)) {
         notes.push({id: clientId, start: start ?? null, end: end ?? null,
-          text: text || '', codeIds: codeIds || [], entries: [entry]});
+          text: text || '', entries: [entry]});
       }
       continue;
     }

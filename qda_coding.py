@@ -546,7 +546,7 @@ def save_codes(request: Handler, params, *, data=None):
     stamp_annotations(annotations, previous, author, now_stamp())
     text = json.dumps(annotations, indent=2, ensure_ascii=False)
     txfmt.write_text_atomic(af, text)
-    # Notes about a coding that was resized or recoded go with it.
+    # Notes go with their passage when its codings are resized together.
     notes_file = qda_notes.notes_path(fp)
     notes = qda_notes.read_notes(notes_file)
     if qda_notes.follow_codings(notes, previous, annotations):
@@ -724,18 +724,9 @@ def _load_shared_tree(project: Project):
     return data
 
 
-def _note_references(project: Project):
-    import qda_notes
-    for path in project.documents(".notes.json"):
-        for note in qda_notes.read_notes(path):
-            for code_id in note["codeIds"]:
-                yield path, code_id
-
-
 def _used_code_ids(project: Project, nodes):
-    """Codings, notes and code memos all keep their branch of the tree."""
+    """Codings and code memos keep their branch of the tree."""
     used = {ann["codeId"] for _, ann in _annotations(project, nodes)}
-    used.update(code_id for _, code_id in _note_references(project) if code_id in nodes)
     used.update(key for key, node in nodes.items() if node.get("memo"))
     for code_id in list(used):
         parent = nodes[code_id]["parentId"]
@@ -775,11 +766,6 @@ def delete_code_node(request: Handler, params):
     if any(nodes[key].get("memo") for key in to_delete):
         request._json({"ok": False, "error": "Clear the codebook memo before deleting this branch."})
         return
-    for path, key in _note_references(request.project):
-        if key in to_delete:
-            stem = path.relative_to(request.project.md_dir).as_posix().removesuffix(".notes.json")
-            request._json({"ok": False, "error": f"Used by a note in {stem}.md"})
-            return
     for af, _ in _annotations(request.project, to_delete):
         stem = af.relative_to(request.project.md_dir).as_posix().removesuffix(".annot.json")
         request._json({"ok": False, "error": f"still used in {stem}.md"})
@@ -931,26 +917,16 @@ def merge_code(request: Handler, params):
                 return
             nodes[target]["memo"] = combined
 
-    import qda_notes  # here, not at the top: qda_notes builds on this module
     rewrites = []
     for af in sorted(project.documents(".annot.json")):
         annotations, moved, dropped = redirect_codings(_read_annotations(af), {source: target})
         if moved or dropped:
             rewrites.append((af, annotations, moved, dropped))
-    # Notes about `from` become notes about `into`. A note is never dropped,
-    # even where its coding was: the passage it describes is still there.
-    note_rewrites = []
-    for path in sorted(project.documents(".notes.json")):
-        notes = qda_notes.read_notes(path)
-        if qda_notes.redirect_notes(notes, {source: target}):
-            note_rewrites.append((path, notes))
     backup = _backup(project, [project.codes_file, project.code_merges_file,
-                               *(af for af, *_ in rewrites), *(p for p, _ in note_rewrites)],
+                               *(af for af, *_ in rewrites)],
                      f"merge-{source}-into-{target}")
     for af, annotations, _, _ in rewrites:
         txfmt.write_text_atomic(af, json.dumps(annotations, indent=2, ensure_ascii=False))
-    for path, notes in note_rewrites:
-        qda_notes.write_notes(path, notes)
 
     children = sorted((n for n in nodes.values() if n["parentId"] == source), key=lambda n: n["order"])
     first = max((n["order"] for n in nodes.values() if n["parentId"] == target), default=-1) + 1

@@ -70,9 +70,9 @@ class LetterSpeakers(unittest.TestCase):
     def test_moves_notes_with_their_passages(self):
         text, spans = txfmt.render_md(txfmt.load(self.path))
         start, end = spans["s0003"]
-        notes = [{"id": "n1", "start": start, "end": end, "text": text[start:end], "codeIds": [],
+        notes = [{"id": "n1", "start": start, "end": end, "text": text[start:end],
                   "entries": [{"id": "e1", "body": "Memo", "ts": "2026-01-01T00:00:00+00:00"}]},
-                 {"id": "n2", "start": None, "end": None, "text": "", "codeIds": [],
+                 {"id": "n2", "start": None, "end": None, "text": "",
                   "entries": [{"id": "e2", "body": "About it all", "ts": "2026-01-01T00:00:00+00:00"}]}]
         (self.md / "alpha.notes.json").write_text(json.dumps(notes), encoding="utf-8")
         letter_speakers.letter(self.path)

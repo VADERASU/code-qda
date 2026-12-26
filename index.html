@@ -57,7 +57,7 @@
       <div style="display:flex;gap:4px">
         <button id="used-codes-btn" type="button" aria-pressed="false" aria-label="Only codes used here" title="Show only the codes used in this document" hidden>Used here</button>
         <button id="add-code-btn" title="Add an empty code">+</button>
-        <button id="prune-btn" title="Remove unused codes with no memos or related notes">Prune</button>
+        <button id="prune-btn" title="Remove unused codes with no memos">Prune</button>
       </div>
     </div>
     <div id="code-list"></div>
@@ -101,20 +101,12 @@
       </div>
       <form method="dialog"><button aria-label="Close related notes">&times;</button></form>
     </header>
-    <div class="related-filters">
-      <label>Show
-        <select id="related-mode">
-          <option value="linked">Notes about this code</option>
-          <option value="coded">All notes on coded passages</option>
-        </select>
-      </label>
-      <label>Scope
-        <select id="related-scope">
-          <option value="project">Entire project</option>
-          <option value="current">Current document</option>
-        </select>
-      </label>
-    </div>
+    <label class="related-filter">Scope
+      <select id="related-scope">
+        <option value="project">Entire project</option>
+        <option value="current">Current document</option>
+      </select>
+    </label>
     <input id="related-search" type="search" placeholder="Search notes and passages…"
       aria-label="Search notes, replies, passages, authors or files" autocomplete="off">
     <div id="related-summary" role="status"></div>

@@ -1,9 +1,8 @@
 // Search a single code's passage notes. For the open file use the same
 // snapshot as the reader, including changes still queued on this device.
 import {apiRead} from './api.js';
-import {appendRelatedCodes, codeChip} from './notes.js';
 import {closeSidebarDrawer} from './sidebar-drawer.js';
-import {state} from './state.js';
+import {state, getCodePathLabel, getEffectiveColor, getOverviewEffectiveColor} from './state.js';
 
 const PAGE_SIZE = 50;
 
@@ -13,9 +12,7 @@ function currentResults(codeId) {
     .map(a => `${a.start}:${a.end}`));
   const results = [];
   for (const note of state.notes) {
-    if (note.start == null) continue;
-    const coded = !note.stale && spans.has(`${note.start}:${note.end}`);
-    if (coded || note.codeIds.includes(codeId)) results.push({file: state.currentFile, note, coded});
+    if (!note.stale && spans.has(`${note.start}:${note.end}`)) results.push({file: state.currentFile, note});
   }
   return results;
 }
@@ -25,6 +22,15 @@ function line(className, text) {
   span.className = className;
   span.textContent = text;
   return span;
+}
+
+function codeChip(codeId) {
+  const chip = line('note-code', '');
+  const swatch = line('note-code-swatch', '');
+  swatch.setAttribute('aria-hidden', 'true');
+  swatch.style.background = state.currentFile === null ? getOverviewEffectiveColor(codeId) : getEffectiveColor(codeId);
+  chip.append(swatch, getCodePathLabel(codeId) || 'a code since removed');
+  return chip;
 }
 
 function excerpt(text, query, length) {
@@ -39,9 +45,8 @@ function resultButton({file, note}, entry, query) {
   item.className = 'notes-item';
   const date = new Date(entry.ts);
   const meta = [entry !== note.entries[0] && 'Reply', entry.by,
-    Number.isFinite(date.getTime()) && date.toLocaleDateString(), note.stale && 'Text changed'];
+    Number.isFinite(date.getTime()) && date.toLocaleDateString()];
   item.append(line('related-file', file), line('notes-item-quote', excerpt(note.text, query, 140)));
-  appendRelatedCodes(item, note);
   item.append(line('notes-item-body', excerpt(entry.body, query, 240)),
     line('notes-item-meta', meta.filter(Boolean).join(' · ')));
   return item;
@@ -51,7 +56,6 @@ export function createRelatedNotes({notes, openFile, offline}) {
   const dialog = document.getElementById('related-notes');
   const code = document.getElementById('related-code');
   const scope = document.getElementById('related-scope');
-  const mode = document.getElementById('related-mode');
   const search = document.getElementById('related-search');
   const summary = document.getElementById('related-summary');
   const list = document.getElementById('related-list');
@@ -82,8 +86,7 @@ export function createRelatedNotes({notes, openFile, offline}) {
     const items = [];
     let count = 0;
     for (const row of rows) {
-      const {file, note, coded} = row;
-      if (mode.value === 'linked' ? !note.codeIds.includes(codeId) : !coded) continue;
+      const {file, note} = row;
       const hit = note.entries.find(e => matches(e.body) || matches(e.by));
       if (!hit && !matches(file) && !matches(note.text)) continue;
       if (++count > limit) continue;
@@ -91,12 +94,9 @@ export function createRelatedNotes({notes, openFile, offline}) {
       item.onclick = () => visit(row);
       items.push(item);
     }
-    const total = count === 1 ? '1 note' : `${count} notes`;
-    summary.textContent = total + (mode.value === 'linked'
-      ? ' · Linked to this code' : ' · Includes general notes on these passages');
+    summary.textContent = count === 1 ? '1 note' : `${count} notes`;
     if (!items.length) {
       summary.textContent = query ? 'No notes match this search.'
-        : mode.value === 'linked' ? 'No notes link to this code. Try “All notes on coded passages”.'
         : 'No notes on passages currently marked with this code.';
     }
     list.append(...items);
@@ -179,7 +179,7 @@ export function createRelatedNotes({notes, openFile, offline}) {
     if (scope.value === 'project' && !project && !loading) loadProject();
     else render();
   }
-  scope.onchange = mode.onchange = search.oninput = filter;
+  scope.onchange = search.oninput = filter;
   dialog.onclose = () => {
     if (dialog.open) return;
     ++generation;
@@ -191,7 +191,6 @@ export function createRelatedNotes({notes, openFile, offline}) {
     limit = PAGE_SIZE;
     codeId = id;
     scope.value = state.currentFile && offline() ? 'current' : 'project';
-    mode.value = 'linked';
     search.value = '';
     show();
   };

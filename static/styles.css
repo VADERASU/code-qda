@@ -2643,16 +2643,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 .note-thread { padding: 6px; border-radius: 6px; background: #fdf8ec; }
 .note-thread + .note-thread, .note-thread + .note-compose, .note-thread + .note-add { margin-top: 8px; }
 .note-thread.is-selected { outline: 2px solid var(--note-color); outline-offset: 1px; }
-.note-about { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 4px; color: #687380; font-size: 11px; }
-.note-code { overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; color: #25303c; }
-.note-about .note-code {
-  border-radius: 4px;
-  padding: 1px 5px;
-  background: color-mix(in srgb, currentColor 7%, transparent);
-}
-.notes-item .note-about { margin: 4px 0; color: var(--reading-muted); }
-.notes-item .note-code, #related-code .note-code { color: var(--reading-fg); }
-.note-code.is-removed { color: #737d87; font-style: italic; }
+.note-code { overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; color: var(--reading-fg); }
 .note-code-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; background: #c9ced4; }
 .note-entry + .note-entry { margin-top: 6px; padding-top: 6px; border-top: 1px solid #efe5cc; }
 .note-meta { display: flex; flex-wrap: wrap; gap: 6px; color: #737d87; font-size: 11px; }
@@ -2680,11 +2671,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
   box-sizing: border-box;
 }
 .note-compose .note-field { margin-top: 0; }
-.note-about-choice { min-width: 0; margin: 10px 0 4px; padding: 0; border: 0; }
-.note-about-choice legend { padding: 0; color: #344150; font-size: 12px; font-weight: 600; }
-.note-code-help { margin: 2px 0; color: #556270; }
-.note-about-choice input { width: 16px; height: 16px; flex: none; accent-color: #1a73e8; }
-.note-about-choice label { min-height: 28px; display: flex; align-items: center; gap: 6px; margin-top: 3px; cursor: pointer; }
+.note-compose .note-actions { margin-top: 10px; }
 #note-card .note-add { min-height: 28px; padding: 4px 7px; color: #8a5a00; }
 #note-card .note-add:hover { background: #fbf1da; }
 .note-message:empty, .note-empty:empty { display: none; }
@@ -2884,8 +2871,7 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 #related-notes button { font: inherit; color: inherit; cursor: pointer; }
 #related-notes header button { font-size: 22px; width: 44px; height: 36px; background: none; border: none; }
 #related-notes header button:hover { background: var(--reading-control); border-radius: 8px; }
-.related-filters { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; }
-.related-filters label { min-width: 0; color: var(--reading-muted); font-size: 12px; }
+.related-filter { color: var(--reading-muted); font-size: 12px; }
 #related-notes :is(input, select), #related-summary button, #related-list .related-more {
   padding: 6px 8px;
   background: var(--reading-control);
@@ -2916,7 +2902,6 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
 #related-list .notes-item-quote { white-space: normal; margin: 3px 0; }
 #related-list .notes-item-meta { font-size: 12px; margin-top: 4px; }
 @media (max-width: 600px), (pointer: coarse) {
-  .note-about-choice label, #related-notes :is(input, select, button) { min-height: 44px; }
+  #related-notes :is(input, select, button) { min-height: 44px; }
   #related-notes :is(input, select) { font-size: 16px; }
-  .related-filters { grid-template-columns: 1fr; }
 }

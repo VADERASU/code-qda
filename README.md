@@ -217,28 +217,22 @@ batch. Other file types work without the PDF tools.
   **Cancel** or **Esc** discards the preview. Focus a handle and use Left/Right
   arrow keys for precise adjustments.
 - **Add a passage note** by choosing **Add passage note** in a coded passage's
-  card. Leave **Related codes** unchecked for a general observation. Select
-  one or more codes to discuss how they apply here. **More → Comment on this
-  coding** preselects that code. These choices only link the note to codes
-  already on the passage. A yellow marker in the margin shows each passage
+  card. A note belongs to the passage, whichever codes are on it. A yellow marker in the margin shows each passage
   with notes. Click it to read the notes, reply, or edit or delete your own
   comments. A note stays until all of its comments are deleted. **Notes** in
   the file bar lists every note in the document. Choose **+ Add document
   note** there to comment on the whole document. Everyone in the project sees
   every note.
 
-  Notes move with their passage when the text is corrected. A note about a
-  coding moves with it when you resize the coding or move it to another code.
-  A note about the passage moves when all of its codings move together.
+  Notes move with their passage when the text is corrected. When you resize a
+  coding, notes on the passage move with it unless another coding stays behind.
   Removing a coding never removes a note. If a correction changes the noted
   words themselves, the note keeps its original quote and appears under
   **Text changed since** in the Notes list.
 - **Find notes for a code** from the Codes sidebar in a document or the
   overview. Hover over a code and click **notes**, or tap **⋯ → View related
-  notes** on a phone. **Notes about this code** shows notes explicitly linked
-  to that code, even if its coding was removed. **All notes on coded passages**
-  shows every note on the exact passages currently marked with that code,
-  including general observations. Each search covers the selected code only.
+  notes** on a phone. This shows every note on the exact passages currently
+  marked with that code. Each search covers the selected code only.
   Search text, replies, authors or filenames. The search
   starts across the entire project when online. **Current document** works
   offline and includes changes waiting to sync. Select a result to read the

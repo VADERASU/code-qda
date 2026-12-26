@@ -2,7 +2,7 @@
 //
 // A note marks its passage with its own offsets, not with a coding, so every
 // code applied to a passage shares that passage's notes, and a note outlives
-// any coding it was about (see qda_notes.py). Here notes get:
+// the codings there (see qda_notes.py). Here notes get:
 //   - a marker in the margin beside the first line of each noted passage,
 //   - the note card, where threads are read, written and replied to,
 //   - the Notes menu in the file bar, listing every note in the document,
@@ -11,7 +11,7 @@
 
 import {visibleNotes} from './offline-notes.js';
 import {apiFetch, apiPost} from './api.js';
-import {state, getCodeById, getCodePathLabel, getEffectiveColor, getOverviewEffectiveColor, timeAgo} from './state.js';
+import {state, timeAgo} from './state.js';
 import {lineRects} from './text-geometry.js';
 import {layoutViewport, onPress} from './touch.js';
 
@@ -40,28 +40,6 @@ function button(text, className, action, label) {
   return node;
 }
 
-export function codeChip(codeId) {
-  const chip = element('span', 'note-code');
-  const swatch = element('span', 'note-code-swatch');
-  swatch.setAttribute('aria-hidden', 'true');
-  const path = getCodePathLabel(codeId);
-  if (path) {
-    swatch.style.background = state.currentFile === null ? getOverviewEffectiveColor(codeId) : getEffectiveColor(codeId);
-    chip.append(swatch, path);
-  } else {
-    chip.classList.add('is-removed');
-    chip.append(swatch, 'a code since removed');
-  }
-  return chip;
-}
-
-export function appendRelatedCodes(parent, note) {
-  if (!note.codeIds.length) return;
-  const about = element('span', 'note-about', note.codeIds.length === 1 ? 'Related code' : 'Related codes');
-  note.codeIds.forEach(id => about.append(codeChip(id)));
-  parent.append(about);
-}
-
 export function createNotes({textDisplay, transcriptText, main, fileBar, menu, scrollTo}) {
   const layer = element('div');
   layer.id = 'note-layer';
@@ -87,7 +65,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   let target = null;        // {kind: 'span', start, end, text} | {kind: 'note', id} | {kind: 'document'}
   let anchorRect = null;
   let returnFocus = null;
-  let composing = null;     // {codeIds: Set} while the new-note form is open
+  let composing = false;    // whether the new-note form is open
   let replying = null;      // the note being replied to
   let editing = null;       // the entry being edited
   let confirming = null;    // the entry whose Delete is waiting for a second press
@@ -300,15 +278,6 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     return state.notes.filter(note => note.start == null);
   }
 
-  // Codes applied to exactly this passage: what a new note can be about.
-  function codesHere() {
-    if (target?.kind !== 'span') return [];
-    const ids = state.annotations
-      .filter(a => !a.stale && a.start === target.start && a.end === target.end && getCodeById(a.codeId))
-      .map(a => a.codeId);
-    return [...new Set(ids)];
-  }
-
   function targetKey() {
     return target.kind === 'span' ? spanKey(target.start, target.end)
       : target.kind === 'note' ? `note:${target.id}` : 'document';
@@ -418,7 +387,6 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   function renderThread(note) {
     const thread = element('section', 'note-thread');
     thread.dataset.id = note.id;
-    appendRelatedCodes(thread, note);
     note.entries.forEach(entry => thread.append(renderEntry(note, entry)));
     const actions = element('div', 'note-actions note-thread-actions');
     if (replying === note.id) {
@@ -451,39 +419,16 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
       const data = {action: 'add', body};
       if (target.kind === 'span') {
         Object.assign(data, {start: target.start, end: target.end,
-          text: state.rawText.slice(target.start, target.end), codeIds: [...composing.codeIds]});
+          text: state.rawText.slice(target.start, target.end)});
       }
-      act(data, key, () => { composing = null; });
+      act(data, key, () => { composing = false; });
     };
     const field = textField(key, target.kind === 'document' ? 'Note about this document' : 'New note',
       target.kind === 'document' ? 'A note about the whole document…' : 'A note on this passage…', save);
     form.append(field);
-    const codes = codesHere();
-    if (codes.length) {
-      const about = element('fieldset', 'note-about-choice');
-      about.append(element('legend', '', 'Related codes (optional)'));
-      const help = element('p', 'note-code-help', 'Select a code if your note is about how it was applied here.');
-      help.id = 'note-code-help';
-      about.setAttribute('aria-describedby', help.id);
-      about.append(help);
-      for (const codeId of codes) {
-        const label = element('label');
-        const box = element('input');
-        box.type = 'checkbox';
-        box.checked = composing.codeIds.has(codeId);
-        box.disabled = busy;
-        box.addEventListener('change', () => {
-          if (box.checked) composing.codeIds.add(codeId);
-          else composing.codeIds.delete(codeId);
-        });
-        label.append(box, codeChip(codeId));
-        about.append(label);
-      }
-      form.append(about);
-    }
     const actions = element('div', 'note-actions');
     actions.append(button('Add note', 'note-primary', save));
-    if (threads().length) actions.append(button('Cancel', '', () => { composing = null; render(); }));
+    if (threads().length) actions.append(button('Cancel', '', () => { composing = false; render(); }));
     form.append(actions);
     return form;
   }
@@ -515,10 +460,10 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
       card.append(thread);
     });
     if (target.kind !== 'note') {
-      if (!list.length && !composing) composing = {codeIds: new Set()};
+      if (!list.length && !composing) composing = true;
       if (composing) card.append(renderComposer());
       else card.append(button('+ Add note', 'note-add', () => {
-        composing = {codeIds: new Set()};
+        composing = true;
         render();
         card.querySelector('.note-compose .note-field')?.focus();
       }));
@@ -578,7 +523,7 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     card.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
   }
 
-  function openCard(next, rect, {compose = false, codeIds = [], noteId, back} = {}) {
+  function openCard(next, rect, {compose = false, noteId, back} = {}) {
     if (!available()) return;
     const same = !card.hidden && target && next.kind === target.kind
       && (next.kind !== 'span' || (next.start === target.start && next.end === target.end))
@@ -590,8 +535,8 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     }
     target = {...next, back, noteId};
     anchorRect = rect;
-    if (compose) composing = {codeIds: new Set(codeIds)};
-    else if (!same) composing = null;
+    if (compose) composing = true;
+    else if (!same) composing = false;
     card.hidden = false;
     render();
     position();
@@ -609,7 +554,8 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
     const focusBack = restoreFocus && card.contains(document.activeElement) ? returnFocus : null;
     card.hidden = true;
     target = null;
-    composing = replying = editing = confirming = null;
+    composing = false;
+    replying = editing = confirming = null;
     clearScope();
     if (focusBack?.isConnected) focusBack.focus({preventScroll: true});
   }
@@ -638,7 +584,6 @@ export function createNotes({textDisplay, transcriptText, main, fileBar, menu, s
   function panelItem(note) {
     const item = button('', 'notes-item', () => go(note));
     if (note.start != null) item.append(element('span', 'notes-item-quote', short(note.text, 80)));
-    appendRelatedCodes(item, note);
     const [first] = note.entries;
     const last = note.entries[note.entries.length - 1];
     item.append(element('span', 'notes-item-body', first.body));

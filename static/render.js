@@ -277,8 +277,7 @@ function canDeleteCode(node, localCount) {
   const pending = [node.id];
   while (pending.length > 0) {
     const id = pending.pop();
-    if ((state.overviewCountsById.get(id) || 0) > 0 || tree.find(entry => entry.id === id)?.memo
-        || state.notes.some(note => note.codeIds.includes(id))) return false;
+    if ((state.overviewCountsById.get(id) || 0) > 0 || tree.find(entry => entry.id === id)?.memo) return false;
     tree.filter(entry => entry.parentId === id).forEach(child => pending.push(child.id));
   }
   return true;

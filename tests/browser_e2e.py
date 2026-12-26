@@ -1475,25 +1475,23 @@ class E2E(unittest.TestCase):
         self.press(".note-compose .note-primary")
         b.wait_for("document.getElementById('notes-count').textContent === '1'")
         [first] = json.loads(stored.read_text())
-        self.assertEqual((first["start"], first["codeIds"]), (None, []))
+        self.assertIsNone(first["start"])
         self.assertEqual(b.js(markers), 0)
         self.send_key("Escape", "Escape", 27)
         b.wait_for(f"{card}.hidden")
 
-        # A note about the code on a coded passage, from its annotation card.
+        # A note on a coded passage, from its annotation card.
         self.press("#text-display .coded")
         b.wait_for("!document.getElementById('annotation-card').hidden")
         self.press("#annotation-card .annotation-add-note")
         b.wait_for(f"!{card}.hidden && document.activeElement.matches('.note-compose .note-field')")
-        self.assertEqual(b.js(f"{card}.querySelectorAll('.note-about-choice input').length"), 1)
-        self.assertFalse(b.js("document.querySelector('.note-about-choice input').checked"))
-        self.assertEqual(b.js("document.querySelector('.note-about-choice legend').textContent"), "Related codes (optional)")
+        self.assertEqual(b.js(f"{card}.querySelectorAll('input, fieldset').length"), 0)
         b.call("Input.insertText", text="Simulation comes first.")
-        self.press(".note-about-choice input")
         self.press(".note-compose .note-primary")
         b.wait_for(f"{markers} === 1")
         second = json.loads(stored.read_text())[1]
-        self.assertEqual((second["start"], second["codeIds"]), (90, ["code-root1"]))
+        self.assertEqual(second["start"], 90)
+        self.assertNotIn("codeIds", second)
         self.assertTrue(b.js("""(() => {
             const marker = document.querySelector('#note-layer .note-marker').getBoundingClientRect();
             return marker.left >= document.getElementById('text-display').getBoundingClientRect().right;
@@ -1502,14 +1500,12 @@ class E2E(unittest.TestCase):
         self.press("#text-display .coded")
         b.wait_for("document.querySelectorAll('#annotation-card .annotation-note').length === 1")
         self.assertIn("Simulation comes first.", b.js("document.querySelector('#annotation-card .annotation-note').textContent"))
-        self.assertEqual(b.js("document.querySelector('.annotation-note .note-code').textContent"), "Tools")
         self.send_key("Escape", "Escape", 27)
 
         # The Notes menu lists both, in text order, and opens one.
         b.wait_for("document.getElementById('notes-count').textContent === '2'")
         self.press("#notes-menu summary")
         self.assertEqual(b.js("document.querySelectorAll('.notes-panel .notes-item').length"), 2)
-        self.assertEqual(b.js("document.querySelector('.notes-panel .note-code').textContent"), "Tools")
         self.press(".notes-panel .notes-item:last-of-type")
         b.wait_for(f"!{card}.hidden && {card}.textContent.includes('Simulation comes first.')")
         self.assertFalse(b.js("document.getElementById('notes-menu').open"))
@@ -2163,7 +2159,7 @@ class E2E(unittest.TestCase):
                 items.append(ann("overlap", "other", "introduced quotas"))
             (md / f"{stem}.annot.json").write_text(json.dumps(items))
         (md / "Ch1_Admin.notes.json").write_text(json.dumps([
-            dict(hit, id="thread", codeIds=["root"], entries=[
+            dict(hit, id="thread", entries=[
                 dict(id="first", by="Alice", ts="2026-08-01", body="Check this against the definition.")])
         ]))
         server = support.local_server(self, project)
@@ -2219,7 +2215,6 @@ class E2E(unittest.TestCase):
             target.value = 'more'; target.dispatchEvent(new Event('change'));
             find('.passage-recode button').click()""")
         b.wait_for("find('.passage-stats')?.innerText.includes('3 passages · 2 documents · 1 note')")
-        self.assertEqual(json.loads((md / "Ch1_Admin.notes.json").read_text())[0]["codeIds"], ["more"])
         b.js("find('.passage-filters input').click()")
         self.assertIsNone(b.js("find('.instance-card')"))
 
@@ -3058,13 +3053,13 @@ class E2E(unittest.TestCase):
             ann = json.loads((project.md_dir / f"{stem}.annot.json").read_text())[0]
             url = f"/api/notes?name={stem}.md"
             client.post(url, dict(ann, action="add", body="General observation"))
-            linked = client.post(url, dict(ann, action="add", body="Check the coding", codeIds=[ann["codeId"]])).json()
-        client.post(url, dict(action="reply", id=linked["id"], body="Follow-up on training"))
+            second = client.post(url, dict(ann, action="add", body="Check the coding")).json()
+        client.post(url, dict(action="reply", id=second["id"], body="Follow-up on training"))
         b.go(f"http://localhost:{server.port}/")
         b.wait_for("!!document.querySelector('.code-related')")
         b.js("document.querySelector('.code-related').click()")
         count = "document.querySelectorAll('#related-list .notes-item').length"
-        b.wait_for(f"{count} === 2")
+        b.wait_for(f"{count} === 4")
         self.assertEqual(b.js("document.querySelector('#related-code .note-code').textContent"), "Tools")
         self.assertTrue(b.js("document.querySelector('#related-scope option[value=current]').disabled"))
 
@@ -3075,8 +3070,6 @@ class E2E(unittest.TestCase):
                 input.dispatchEvent(new Event('{event}'));
             }})()""")
 
-        choose("mode", "coded")
-        self.assertEqual(b.js(count), 4)
         self.assertFalse(b.js("!!document.getElementById('related-status')"))
         choose("search", "TRAINING", "input")
         self.assertEqual(b.js(count), 1)
@@ -3090,13 +3083,11 @@ class E2E(unittest.TestCase):
         choose("scope", "current")
         choose("search", "", "input")
         self.assertEqual(b.js(count), 2)
-        choose("mode", "linked")
-        self.assertEqual(b.js(count), 1)
         self.press("#related-notes header button")
         self.press("#text-display .coded")
         self.press("#annotation-card .annotation-more")
-        self.press("#annotation-card .annotation-comment")
-        b.wait_for("document.querySelector('.note-about-choice input')?.checked")
+        self.assertEqual(b.js("[...document.querySelectorAll('#annotation-card .annotation-actions button')]"
+                              ".map(x => x.textContent)"), ["Move to another code", "Remove coding"])
 
     def test_code_note_on_phone(self):
         b = self.browser
@@ -3167,7 +3158,7 @@ class E2E(unittest.TestCase):
         api = "/p/alpha/api/notes?name=one.md"
         alice = support.signed_in(env, "alice@example.edu")
         ann = json.loads((root / "one.annot.json").read_text())[0]
-        first = alice.post(api, dict(ann, action="add", body="Existing passage", codeIds=[ann["codeId"]]))
+        first = alice.post(api, dict(ann, action="add", body="Existing passage"))
         self.assertEqual(first.status, 200)
         env["app"].public_origin = origin
         env["app"].allowed_hosts = frozenset({f"localhost:{port}"})

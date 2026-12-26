@@ -3,13 +3,12 @@
 A note marks its passage with its own offsets, never with a coding's id.
 Passages often carry several codes, and codings come and go: a merge drops
 one that repeats another, a code gets removed. A note attached to a coding
-would have to pick one of them and would disappear with it. `codeIds` says
-which codes, if any, the note is about. The note's span plus a code id names
-exactly one coding, because no two codings share both.
+would have to pick one of them and would disappear with it. A note is about
+its passage; the codes applied to that passage are its context.
 
 On disk, <stem>.notes.json beside the .md is a list of
 
-    {"id", "start", "end", "text", "codeIds": [...],
+    {"id", "start", "end", "text",
      "entries": [{"id", "body", "ts", "by"?, "edited"?}], "stale"?: true}
 
 A note whose start and end are null is about the whole document. A memo is a
@@ -25,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import txfmt
-from qda_coding import code_redirects, codebook_ids, coded_spans, file_rev, now_stamp
+from qda_coding import coded_spans, file_rev, now_stamp
 from qda_projects import ID_RE
 
 if TYPE_CHECKING:
@@ -34,7 +33,6 @@ if TYPE_CHECKING:
 MAX_BODY_LENGTH = 20_000        # characters in one entry
 MAX_ENTRIES = 500               # in one note
 MAX_NOTES = 5_000               # in one document
-MAX_CODE_IDS = 50
 
 
 def notes_path(md_path):
@@ -93,13 +91,7 @@ def _clean_note(raw):
     entries = [e for e in map(_clean_entry, raw["entries"]) if e]
     if not entries:
         return None
-    codes = raw.get("codeIds")
-    code_ids = []
-    for code_id in codes if isinstance(codes, list) else []:
-        if isinstance(code_id, str) and ID_RE.fullmatch(code_id) and code_id not in code_ids:
-            code_ids.append(code_id)
-    note = {"id": raw["id"], "start": start, "end": end, "text": text,
-            "codeIds": code_ids, "entries": entries}
+    note = {"id": raw["id"], "start": start, "end": end, "text": text, "entries": entries}
     if raw.get("stale") is True:
         note["stale"] = True
     return note
@@ -128,59 +120,32 @@ def _span(item):
 
 
 def follow_codings(notes, before, after):
-    """Move notes with the codings they are about. -> whether any changed.
+    """Move notes with the codings on their passage. -> whether any changed.
 
     `before` and `after` are a document's codings either side of one save.
-    A note moves only when every coding at its span that it is about (any
-    coding, for a note about the passage) moved to the same new span or code,
-    and none stayed behind. A note about several codes stays put while any of
-    them is still applied there. Removing a coding never moves or deletes a
-    note.
+    A note moves only when every coding at its span that is still applied
+    moved to the same new span. Removing or recoding a coding never moves or
+    deletes a note.
     """
     previous = {a["id"]: a for a in before
                 if isinstance(a, dict) and isinstance(a.get("id"), str)}
-    moves = {}
+    moves = {}      # old span -> the codings that left it
     for ann in after:
         old = previous.get(ann["id"])
-        if old is not None and (_span(old), old.get("codeId")) != (_span(ann), ann["codeId"]):
-            moves[ann["id"]] = (old, ann)
+        if old is not None and _span(old) != _span(ann):
+            moves.setdefault(_span(old), []).append(ann)
     if not moves:
         return False
+    occupied = {_span(a) for a in after}
     changed = False
     for note in notes:
         span = _span(note)
-        if note.get("stale") or span[0] is None:
+        moved = moves.get(span)
+        if not moved or note.get("stale") or span in occupied or len({_span(a) for a in moved}) != 1:
             continue
-        about = note["codeIds"]
-        moved = [(old, new) for old, new in moves.values()
-                 if _span(old) == span and (not about or old.get("codeId") in about)]
-        targets = {_span(new) for _, new in moved}
-        if len(targets) != 1:
-            continue
-        target = targets.pop()
-        if not about and target == span:
-            continue  # recoded in place: a note about the passage stays as it is
-        moved_ids = {new["id"] for _, new in moved}
-        if any(_span(a) == span and a["id"] not in moved_ids
-               and (not about or a["codeId"] in about) for a in after):
-            continue
-        recoded = {old.get("codeId"): new["codeId"] for old, new in moved}
-        note["start"], note["end"] = target
-        note["text"] = moved[0][1].get("text", note["text"])
-        note["codeIds"] = list(dict.fromkeys(recoded.get(c, c) for c in about))
+        note["start"], note["end"] = _span(moved[0])
+        note["text"] = moved[0].get("text", note["text"])
         changed = True
-    return changed
-
-
-def redirect_notes(notes, redirects):
-    """Point notes about merged-away codes at the codes that took them over.
-    -> how many notes changed."""
-    changed = 0
-    for note in notes:
-        codes = list(dict.fromkeys(redirects.get(c, c) for c in note["codeIds"]))
-        if codes != note["codeIds"]:
-            note["codeIds"] = codes
-            changed += 1
     return changed
 
 
@@ -240,10 +205,9 @@ def _reply(request: Handler, md_path, notes, **extra):
 
 
 def get_related_notes(request: Handler, params):
-    """A thread can reference a code even after its coding is removed.
+    """Every note on a passage currently marked with one code.
 
-    Return both sets in one pass so switching between them is local. Only
-    read annotation files for documents that actually have passage notes.
+    Only read annotation files for documents that actually have passage notes.
     """
     code_id = params.get("codeId", [""])[0]
     if not ID_RE.fullmatch(code_id):
@@ -262,9 +226,8 @@ def get_related_notes(request: Handler, params):
                 continue
             spans = set(coded_spans(md_path, code_id))
         for note in notes:
-            coded = not note.get("stale") and _span(note) in spans
-            if coded or code_id in note["codeIds"]:
-                results.append({"file": name, "coded": coded, "note": note})
+            if not note.get("stale") and _span(note) in spans:
+                results.append({"file": name, "note": note})
     request._json(results)
 
 
@@ -299,27 +262,6 @@ def _entry(request: Handler, body, client_id):
     return entry
 
 
-def _code_ids(request: Handler, raw):
-    """The codes a new note is about: valid ids in the codebook, any merged
-    away since the tab loaded redirected to the codes that took them over."""
-    if raw is None:
-        return []
-    if not isinstance(raw, list) or len(raw) > MAX_CODE_IDS:
-        return None
-    present = codebook_ids(request.project)
-    redirects = code_redirects(request.project, present)
-    out = []
-    for code_id in raw:
-        if not isinstance(code_id, str) or not ID_RE.fullmatch(code_id):
-            return None
-        code_id = redirects.get(code_id, code_id)
-        if "owner" in request.body and code_id not in present:
-            raise _Refused(409, "A code this note refers to no longer exists.")
-        if code_id in present and code_id not in out:
-            out.append(code_id)
-    return out
-
-
 class _Refused(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -347,15 +289,12 @@ def _find_entry(request: Handler, note, data):
 
 def _add(request: Handler, md_path, notes, data):
     body = _body(data)
-    code_ids = _code_ids(request, data.get("codeIds"))
     start, end, text = data.get("start"), data.get("end"), data.get("text")
-    if body is None or code_ids is None:
+    if body is None:
         raise _Refused(400, "Write a note of up to 20,000 characters.")
     if len(notes) >= MAX_NOTES:
         raise _Refused(400, "This document has too many notes.")
     if start is None and end is None:
-        if code_ids:
-            raise _Refused(400, "A note about the whole document cannot be about codes.")
         text = ""
     else:
         if not (_int(start) and _int(end) and 0 <= start < end and isinstance(text, str)):
@@ -365,7 +304,7 @@ def _add(request: Handler, md_path, notes, data):
             raise _Refused(409, "The document text changed. Reload it and add the note again.")
     client_id = data.get("clientId")
     note = {"id": client_id or _new_id(), "start": start, "end": end, "text": text,
-            "codeIds": code_ids, "entries": [_entry(request, body, client_id)]}
+            "entries": [_entry(request, body, client_id)]}
     notes.append(note)
     return note["id"]
 

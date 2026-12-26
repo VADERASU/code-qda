@@ -224,7 +224,7 @@ class Saves(unittest.TestCase):
             dict(ann, id="bad", start=5000, end=5100, text="Missing"),
         ]
         (self.md / "alpha.annot.json").write_text(json.dumps(annotations))
-        note = dict(ann, codeIds=[], entries=[dict(id="e1", body="Review", ts="2026-01-01")])
+        note = dict(ann, entries=[dict(id="e1", body="Review", ts="2026-01-01")])
         (self.md / "alpha.notes.json").write_text(json.dumps([
             note, dict(note, id="old", stale=True), dict(note, id="nearby", start=start + 1)
         ]))

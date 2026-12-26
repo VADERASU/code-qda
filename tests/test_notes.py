@@ -14,8 +14,8 @@ def coding(ann_id, code_id, start, end, text="x"):
     return {"id": ann_id, "codeId": code_id, "start": start, "end": end, "text": text}
 
 
-def note(note_id, start, end, code_ids=()):
-    return {"id": note_id, "start": start, "end": end, "text": "x", "codeIds": list(code_ids),
+def note(note_id, start, end):
+    return {"id": note_id, "start": start, "end": end, "text": "x",
             "entries": [{"id": "e", "body": "b", "ts": "2026-01-01T00:00:00+00:00"}]}
 
 
@@ -24,53 +24,36 @@ class FollowCodings(unittest.TestCase):
 
     def follow(self, notes, before, after):
         changed = qda_notes.follow_codings(notes, before, after)
-        return changed, [(n["start"], n["end"], n["codeIds"]) for n in notes]
-
-    def test_note_about_a_code_follows_its_resize(self):
-        before = [coding("a", "A", 0, 10), coding("b", "B", 0, 10)]
-        after = [coding("a", "A", 2, 10), coding("b", "B", 0, 10)]
-        changed, notes = self.follow([note("n", 0, 10, ["A"]), note("m", 0, 10, ["B"])],
-                                     before, after)
-        self.assertTrue(changed)
-        self.assertEqual(notes, [(2, 10, ["A"]), (0, 10, ["B"])])
+        return changed, [(n["start"], n["end"]) for n in notes]
 
     def test_passage_note_stays_while_any_coding_does(self):
         before = [coding("a", "A", 0, 10), coding("b", "B", 0, 10)]
         after = [coding("a", "A", 2, 10), coding("b", "B", 0, 10)]
-        self.assertEqual(self.follow([note("n", 0, 10)], before, after), (False, [(0, 10, [])]))
+        self.assertEqual(self.follow([note("n", 0, 10)], before, after), (False, [(0, 10)]))
 
     def test_passage_note_follows_when_every_coding_moves_together(self):
         before = [coding("a", "A", 0, 10), coding("b", "B", 0, 10)]
         after = [coding("a", "A", 2, 10), coding("b", "B", 2, 10)]
-        self.assertEqual(self.follow([note("n", 0, 10)], before, after), (True, [(2, 10, [])]))
+        self.assertEqual(self.follow([note("n", 0, 10)], before, after), (True, [(2, 10)]))
 
     def test_passage_note_stays_when_codings_split_up(self):
         before = [coding("a", "A", 0, 10), coding("b", "B", 0, 10)]
         after = [coding("a", "A", 2, 10), coding("b", "B", 0, 8)]
-        self.assertEqual(self.follow([note("n", 0, 10)], before, after), (False, [(0, 10, [])]))
+        self.assertEqual(self.follow([note("n", 0, 10)], before, after), (False, [(0, 10)]))
 
-    def test_note_about_two_codes_stays_while_one_remains(self):
-        before = [coding("a", "A", 0, 10), coding("b", "B", 0, 10)]
-        after = [coding("a", "A", 2, 10), coding("b", "B", 0, 10)]
-        changed, notes = self.follow([note("n", 0, 10, ["A", "B"])], before, after)
-        self.assertEqual(notes, [(0, 10, ["A", "B"])])
-
-    def test_recoding_rewrites_the_code_a_note_is_about(self):
-        before = [coding("a", "A", 0, 10)]
-        after = [coding("a", "C", 0, 10)]
-        changed, notes = self.follow([note("n", 0, 10, ["A"]), note("m", 0, 10)], before, after)
-        self.assertEqual(notes, [(0, 10, ["C"]), (0, 10, [])])
+    def test_recoding_in_place_leaves_the_note(self):
+        before, after = [coding("a", "A", 0, 10)], [coding("a", "C", 0, 10)]
+        self.assertEqual(self.follow([note("n", 0, 10)], before, after), (False, [(0, 10)]))
 
     def test_removing_a_coding_leaves_its_note(self):
-        before = [coding("a", "A", 0, 10)]
-        self.assertEqual(self.follow([note("n", 0, 10, ["A"])], before, []),
-                         (False, [(0, 10, ["A"])]))
+        self.assertEqual(self.follow([note("n", 0, 10)], [coding("a", "A", 0, 10)], []),
+                         (False, [(0, 10)]))
 
     def test_stale_and_document_notes_never_move(self):
-        stale = dict(note("n", 0, 10, ["A"]), stale=True)
+        stale = dict(note("n", 0, 10), stale=True)
         before, after = [coding("a", "A", 0, 10)], [coding("a", "A", 2, 10)]
-        changed, notes = self.follow([stale, note("d", None, None)], before, after)
-        self.assertEqual(notes, [(0, 10, ["A"]), (None, None, [])])
+        self.assertEqual(self.follow([stale, note("d", None, None)], before, after),
+                         (False, [(0, 10), (None, None)]))
 
 
 class LocalNotes(unittest.TestCase):
@@ -99,11 +82,10 @@ class LocalNotes(unittest.TestCase):
 
     def test_add_and_read_back(self):
         self.assertEqual(self.client.get("/api/notes?name=alpha.md").json()["notes"], [])
-        data = self.add(codeIds=["code-root1"])
+        data = self.add()
         [served] = data["notes"]
         self.assertEqual(served["id"], data["id"])
         self.assertEqual((served["start"], served["end"], served["text"]), (START, END, PASSAGE))
-        self.assertEqual(served["codeIds"], ["code-root1"])
         self.assertEqual(served["entries"][0]["body"], "Why first?")
         self.assertTrue(served["entries"][0]["mine"])  # no accounts locally
         [stored] = self.stored()
@@ -116,48 +98,43 @@ class LocalNotes(unittest.TestCase):
                      "body": "x"}, 409)
         self.change({"action": "add", "start": END, "end": START, "text": PASSAGE, "body": "x"}, 400)
         self.change({"action": "add", "start": START, "end": END, "text": PASSAGE, "body": "  "}, 400)
-        self.change({"action": "add", "start": START, "end": END, "text": PASSAGE, "body": "x",
-                     "codeIds": "code-root1"}, 400)
-        self.change({"action": "add", "body": "x", "codeIds": ["code-root1"]}, 400)
         self.change({"action": "shout"}, 400)
         self.assertEqual(self.client.post("/api/notes?name=missing.md", {}).status, 404)
         self.assertEqual(self.stored(), [])
 
-    def test_unknown_codes_are_dropped_and_merged_ones_redirected(self):
-        tree = json.loads((self.md / "codes.json").read_text())
-        tree.append({"id": "code-two", "name": "Two", "parentId": None, "order": 1})
-        (self.md / "codes.json").write_text(json.dumps(tree))
-        self.assertTrue(self.client.post("/api/merge-code?from=code-two&into=code-root1").json()["ok"])
-        data = self.add(codeIds=["code-two", "nope", "code-root1"])
-        self.assertEqual(data["notes"][0]["codeIds"], ["code-root1"])
+    def test_code_links_from_an_earlier_version_are_dropped(self):
+        # A tab or an offline queue from before the change may still send them.
+        [served] = self.add(codeIds=["code-root1"])["notes"]
+        self.assertNotIn("codeIds", served)
+        qda_notes.write_notes(self.md / "alpha.notes.json",
+                              [dict(self.stored()[0], codeIds=["code-root1"])])
+        [served] = self.client.get("/api/notes?name=alpha.md").json()["notes"]
+        self.assertNotIn("codeIds", served)
 
     def test_document_note(self):
         data = self.change({"action": "add", "body": "Interview ran short."})
         self.assertEqual((data["notes"][0]["start"], data["notes"][0]["end"]), (None, None))
 
-    def test_related_notes_distinguish_links_from_current_codings(self):
+    def test_related_notes_are_those_on_passages_with_the_code(self):
         url = "/api/related-notes?codeId=code-root1"
-        linked = self.add(codeIds=["code-root1"])["id"]
-        general = self.add()["id"]
+        first, second = self.add()["id"], self.add()["id"]
         self.change({"action": "add", "body": "Overlapping", "start": START + 1, "end": END, "text": PASSAGE[1:]})
         self.change({"action": "add", "body": "Document note"})
         folder = self.md / "Part 1"
         folder.mkdir()
-        (folder / "two.md").write_text("x")
-        other = [note("link", 0, 1, ["code-root1"]), note("general", 0, 1),
-                 dict(note("old", 0, 1, ["code-root1"]), stale=True)]
+        (folder / "two.md").write_text("xyz")
+        other = [note("coded", 0, 1), note("other-code", 1, 2), note("stale-coding", 2, 3),
+                 dict(note("old", 0, 1), stale=True)]
         qda_notes.write_notes(folder / "two.notes.json", other)
         qda_notes.write_notes(folder / "missing.notes.json", other)
         (folder / "two.annot.json").write_text(json.dumps([
-            dict(coding("a", "code-root1", 0, 1), stale=True), coding("b", "other", 0, 1)]))
+            coding("a", "code-root1", 0, 1), coding("b", "other", 1, 2),
+            dict(coding("c", "code-root1", 2, 3), stale=True)]))
         rows = self.client.get(url).json()
-        self.assertCountEqual([(r["file"], r["note"]["id"], r["coded"]) for r in rows],
-                              [("alpha.md", linked, True), ("alpha.md", general, True),
-                               ("Part 1/two.md", "link", False), ("Part 1/two.md", "old", False)])
+        self.assertCountEqual([(r["file"], r["note"]["id"]) for r in rows],
+                              [("alpha.md", first), ("alpha.md", second), ("Part 1/two.md", "coded")])
         self.save_codings([])
-        [remaining] = [r for r in self.client.get(url).json() if r["file"] == "alpha.md"]
-        self.assertEqual(remaining["note"]["id"], linked)
-        self.assertFalse(remaining["coded"])
+        self.assertEqual([r["file"] for r in self.client.get(url).json()], ["Part 1/two.md"])
         self.assertEqual(self.client.get("/api/related-notes").status, 400)
         self.assertEqual(self.client.get("/api/related-notes?codeId=bad%20id").status, 400)
 
@@ -188,41 +165,24 @@ class LocalNotes(unittest.TestCase):
         self.change({"action": "reply", "id": note_id, "body": "x"}, 404)
 
     def test_notes_follow_a_resized_coding(self):
-        about = self.add(codeIds=["code-root1"])["id"]
-        passage = self.add()["id"]
+        self.add()
         annotations = self.client.get("/api/codes?name=alpha.md").json()["annotations"]
         annotations[0].update(start=START + 7, text=PASSAGE[7:])
         self.save_codings(annotations)
-        notes = {n["id"]: n for n in self.stored()}
-        for note_id in (about, passage):
-            self.assertEqual((notes[note_id]["start"], notes[note_id]["end"]), (START + 7, END))
-            self.assertEqual(notes[note_id]["text"], PASSAGE[7:])
+        [moved] = self.stored()
+        self.assertEqual((moved["start"], moved["end"], moved["text"]), (START + 7, END, PASSAGE[7:]))
 
     def test_removing_the_coding_keeps_the_note(self):
-        self.add(codeIds=["code-root1"])
+        self.add()
         self.save_codings([])
         [kept] = self.stored()
-        self.assertEqual((kept["start"], kept["end"], kept["codeIds"]), (START, END, ["code-root1"]))
+        self.assertEqual((kept["start"], kept["end"]), (START, END))
 
-    def test_prune_and_delete_keep_note_only_branches(self):
+    def test_a_note_does_not_keep_an_unused_code(self):
+        self.add()
         self.save_codings([])
-        for key, parent in [("child", "code-root1"), ("empty", None)]:
-            self.client.post("/api/add-code", {"id": key, "name": key, "parentId": parent})
-        folder = self.md / "nested"
-        folder.mkdir()
-        (folder / "other.md").write_text(PASSAGE)
-        data = self.change({"action": "add", "body": "Keep this", "codeIds": ["child"],
-                            "text": PASSAGE, "start": 0, "end": len(PASSAGE)}, name="nested/other.md")
-        result = self.client.post("/api/prune-codes").json()
-        self.assertEqual(result["pruned"], 1)
-        self.assertEqual({n["id"] for n in result["codeTree"]}, {"code-root1", "child"})
-        for key in ("child", "code-root1"):
-            result = self.client.post(f"/api/delete-code?id={key}").json()
-            self.assertFalse(result["ok"])
-            self.assertIn("nested/other.md", result["error"])
-        self.change({"action": "delete", "id": data["id"], "entryId": data["notes"][0]["entries"][0]["id"]},
-                    name="nested/other.md")
-        self.assertEqual(self.client.post("/api/prune-codes").json()["pruned"], 2)
+        self.assertEqual(self.client.post("/api/prune-codes").json()["pruned"], 1)
+        self.assertEqual(len(self.stored()), 1)
 
     def test_code_memos_survive_renames_and_merge_and_can_be_cleared(self):
         self.save_codings([])
@@ -246,17 +206,14 @@ class LocalNotes(unittest.TestCase):
         self.assertNotIn("memo", save([dict(tree[0], memo="")], tree).json()["codeTree"][0])
         self.assertEqual(self.client.post("/api/prune-codes").json()["pruned"], 1)
 
-    def test_merge_rewrites_notes_and_backs_them_up(self):
+    def test_merge_leaves_notes_alone(self):
         tree = json.loads((self.md / "codes.json").read_text())
         tree.append({"id": "code-two", "name": "Two", "parentId": None, "order": 1})
         (self.md / "codes.json").write_text(json.dumps(tree))
-        self.add(codeIds=["code-two", "code-root1"])
-        self.add(codeIds=["code-two"])
-        data = self.client.post("/api/merge-code?from=code-two&into=code-root1").json()
-        self.assertTrue(data["ok"])
-        self.assertEqual([n["codeIds"] for n in self.stored()], [["code-root1"], ["code-root1"]])
-        backup = self.md / data["backup"] / "alpha.notes.json"
-        self.assertEqual(json.loads(backup.read_text())[1]["codeIds"], ["code-two"])
+        self.add()
+        before = self.stored()
+        self.assertTrue(self.client.post("/api/merge-code?from=code-root1&into=code-two").json()["ok"])
+        self.assertEqual(self.stored(), before)
 
     def test_transcript_edit_moves_notes_or_marks_them_stale(self):
         self.add()
