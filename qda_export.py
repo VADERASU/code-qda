@@ -34,6 +34,10 @@ if TYPE_CHECKING:
 PALETTE = ("#a6cee3", "#1f78b4", "#b2df8a", "#33a02c", "#fb9a99", "#e31a1c",
            "#fdbf6f", "#ff7f00", "#cab2d6", "#6a3d9a", "#ffff99", "#b15928")
 
+COLOR_NAMES = dict(zip(PALETTE, (
+    "light blue", "dark blue", "light green", "dark green", "light red", "dark red",
+    "light orange", "dark orange", "light purple", "dark purple", "yellow", "brown"), strict=True))
+
 PASSAGE_COLUMNS = ("document", "page", "section", "speaker", "audio_start", "audio_end",
                    "code", "code_path", "quote", "context", "other_codes",
                    "coded_by", "coded_at", "notes", "status", "start", "end",
@@ -175,6 +179,16 @@ def passages_csv(project, nodes, people=True, **filters):
 # --- codebook -------------------------------------------------------------
 
 
+def root_color(node):
+    """The color the app shows: the saved one, else hashColor in static/state.js."""
+    if node["color"]:
+        return node["color"]
+    value = 5381
+    for unit in memoryview(node["name"].encode("utf-16-le")).cast("H"):
+        value = (value * 33 & 0xffffffff) ^ unit
+    return PALETTE[min(value, 2 ** 32 - value) % len(PALETTE)]
+
+
 def codebook_rows(project: Project, nodes):
     """Every code, parents before children, in the sidebar's order."""
     direct, documents = {}, {}
@@ -186,7 +200,8 @@ def codebook_rows(project: Project, nodes):
         children.setdefault(node["parentId"], []).append(node)
 
     def color_rank(node):
-        color = node["color"] or ""
+        # Siblings below the top level all share their root's color.
+        color = root_color(node) if node["parentId"] is None else ""
         return PALETTE.index(color) if color in PALETTE else len(PALETTE), color
 
     for siblings in children.values():
@@ -195,7 +210,7 @@ def codebook_rows(project: Project, nodes):
         else:
             siblings.sort(key=lambda n: (color_rank(n), n["order"], n["name"].casefold()))
 
-    pending = [(node, 1, node["color"]) for node in reversed(children.get(None, []))]
+    pending = [(node, 1, root_color(node)) for node in reversed(children.get(None, []))]
     while pending:
         node, level, color = pending.pop()
         branch = qda_coding._subtree_ids(nodes, node["id"])
@@ -221,10 +236,17 @@ def codebook_md(project, nodes):
         return f"{n} {noun}{'' if n == 1 else 's'}"
 
     lines = [f"# {_plain(project.name)} codebook", "",
-             f"{count(len(nodes), 'code')}. Counts are codings, including those of subcodes.", ""]
+             f"{count(len(nodes), 'code')}. Counts are codings, including those of subcodes. "
+             "Subcodes share their top-level code's color.", ""]
     for row in codebook_rows(project, nodes):
         indent = "  " * (row["level"] - 1)
-        lines.append(f"{indent}- **{_plain(row['code'])}** ({row['codings_with_subcodes']})")
+        color = row["color"]
+        # Viewers that drop inline styles still show the color's name and value.
+        label = ""
+        if row["level"] == 1:
+            label = " · " + " ".join(filter(None, (COLOR_NAMES.get(color.lower()), f"`{color}`")))
+        lines.append(f'{indent}- <span style="color:{color}">■</span> **{_plain(row["code"])}** '
+                     f"({row['codings_with_subcodes']}){label}")
         if row["memo"]:
             lines.append("")
             lines += [f"{indent}  {line}".rstrip() for line in row["memo"].splitlines()]

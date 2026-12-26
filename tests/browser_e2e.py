@@ -3299,6 +3299,41 @@ class E2E(unittest.TestCase):
         })()"""))
         self.tap("#related-notes header button")
 
+    def test_code_rows_use_the_whole_sidebar(self):
+        """Hidden row buttons leave their room to the name, on the map and in a
+        document; hovering or tabbing opens them without moving the count."""
+        b = self.browser
+        project = support.fixture_project(support.temp_dir(self))
+        codes = json.loads(project.codes_file.read_text())
+        codes[0]["name"] = "experimental design decisions and their many consequences"
+        project.codes_file.write_text(json.dumps(codes))
+        origin = f"http://localhost:{support.local_server(self, project).port}"
+        measure = """(() => {
+            const row = document.querySelector('.code-label');
+            const box = selector => row.querySelector(selector).getBoundingClientRect();
+            return {row: row.getBoundingClientRect().right, count: box('.code-count').right,
+                    countLeft: box('.code-count').left, name: box('.code-name').right,
+                    nameWidth: box('.code-name').width, edit: box('.code-merge').width,
+                    y: box('.code-name').top + 5, x: box('.code-name').left + 5};
+        })()"""
+        for path in ("/", "/?file=alpha.md"):
+            b.call("Input.dispatchMouseEvent", type="mouseMoved", x=700, y=5)
+            b.go(origin + path)
+            b.wait_for("!!document.querySelector('.code-label .code-count')")
+            rest = b.js(measure)
+            self.assertAlmostEqual(rest["count"], rest["row"], delta=1)
+            self.assertLess(rest["countLeft"] - rest["name"], 5)
+            self.assertEqual(rest["edit"], 0)
+            b.call("Input.dispatchMouseEvent", type="mouseMoved", x=rest["x"], y=rest["y"])
+            b.wait_for("document.querySelector('.code-merge').offsetWidth > 0")
+            hovered = b.js(measure)
+            self.assertAlmostEqual(hovered["count"], rest["count"], delta=1)
+            self.assertGreater(hovered["nameWidth"], 40)
+            b.call("Input.dispatchMouseEvent", type="mouseMoved", x=700, y=5)
+            b.wait_for("document.querySelector('.code-merge').offsetWidth === 0")
+            b.js("document.querySelector('.code-merge').focus()")
+            self.assertGreater(b.js(measure)["edit"], 0)
+
     def test_code_memo_in_overview_and_document(self):
         b = self.browser
         project = support.fixture_project(support.temp_dir(self))

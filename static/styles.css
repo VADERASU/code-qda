@@ -581,6 +581,19 @@ button.code-count:focus-visible { outline: 2px solid var(--side-accent, #1a73e8)
 .code-label:hover .code-delete { opacity: 1; }
 .code-label:focus-within .code-delete { opacity: 1; }
 .code-delete:hover { color: var(--side-error, #d33); }
+/* With a mouse, a row's hidden buttons take no room, so names and counts use
+   the whole pane. They stay focusable, and open between the name and the
+   count, which keeps its place at the right edge under the pointer. */
+@media (pointer: fine) and (min-width: 600.02px) {
+  .code-label .code-count { order: 2; min-width: 20px; text-align: right; font-variant-numeric: tabular-nums; }
+  .code-label .code-memo.has-memo { order: 1; }
+  .code-label:not(:hover, :focus-within, .editing) > :is(.code-action, .code-delete):not(.has-memo) {
+    width: 0;
+    margin-left: -3px;  /* cancels the row's gap */
+    padding: 0;
+    overflow: hidden;
+  }
+}
 #prune-btn, #add-code-btn {
   border: none;
   background: none;

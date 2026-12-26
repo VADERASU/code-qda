@@ -10,6 +10,15 @@ from urllib.parse import quote
 
 from support import Client, fixture_project, hosted_client, hosted_setup, local_server, signed_in, temp_dir
 from qda_projects import Project
+from qda_export import root_color
+
+COLORS = {
+    "Tools": "#ffff99",
+    "Trust": "#1f78b4",
+    "sim-to-real": "#6a3d9a",
+    "Día 😀": "#fb9a99",
+    "A much longer code name / with punctuation": "#33a02c"
+}
 
 
 def table(resp):
@@ -130,8 +139,16 @@ class Exports(unittest.TestCase):
                           ("Tools / Sim", "2", "0", "2", "2", "#1f78b4"),
                           ("Tools / Sim / Gazebo", "3", "2", "2", "2", "#1f78b4")])
         text = self.client.get("/api/export/codebook?format=md").body.decode()
-        self.assertIn("- **Trust\\*** (0)\n- **Tools** (3)\n\n  =Any tool\n  or aid\n\n  - **Sim** (2)", text)
+        blue = '<span style="color:#1f78b4">■</span>'
+        self.assertIn('- <span style="color:#a6cee3">■</span> **Trust\\*** (0) · light blue `#a6cee3`\n'
+                      f"- {blue} **Tools** (3) · dark blue `#1f78b4`\n\n  =Any tool\n  or aid\n\n"
+                      f"  - {blue} **Sim** (2)\n", text)
         self.assertEqual(self.client.get("/api/export/codebook?format=exe").status, 400)
+
+    def test_unsaved_color_matches_the_app(self):
+        # Expected values computed with hashColor in static/state.js.
+        for name, color in COLORS.items():
+            self.assertEqual(root_color({"name": name, "color": None}), color, name)
 
     def archive(self, query=""):
         resp = self.client.get("/api/export/archive" + query)

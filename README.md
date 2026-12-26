@@ -326,8 +326,9 @@ change it.
   recording. Limit it to one document, or leave out notes and coder names.
   To export one code, open it and choose **Export CSV**. That covers its
   subcodes unless **Include subcodes** is off.
-- **Codebook** lists every code with its memo and number of codings, as CSV or
-  Markdown.
+- **Codebook** lists every code with its color, memo and number of codings, as
+  CSV or Markdown. The Markdown marks each code with a square in its color and
+  names the color beside each top-level code.
 - **Project archive** is a zip of every document, coding and note, the
   codebook, both tables above, and checksums. Recordings are optional. To open
   it again, use its `documents/` folder as a project's data directory.
