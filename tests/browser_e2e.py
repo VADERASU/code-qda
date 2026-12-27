@@ -2587,7 +2587,7 @@ class E2E(unittest.TestCase):
 
     def test_codebook_map_on_phone(self):
         """A phone gets a compact header, and a treemap of one level at a time
-        whose names all fit whole, with the smallest codes under Other."""
+        whose names all fit whole, with the smallest codes further down."""
         b = self.browser
         b.call("Emulation.setDeviceMetricsOverride", width=390, height=740, deviceScaleFactor=1, mobile=True)
         self.addCleanup(b.call, "Emulation.clearDeviceMetricsOverride")
@@ -2629,33 +2629,41 @@ class E2E(unittest.TestCase):
                 self.assertLess(b.js("document.querySelector('.map-treemap').getBoundingClientRect().top"), 140)
                 self.assertEqual(b.js("""(() => { const m = document.getElementById('main');
                     return m.scrollWidth - m.clientWidth; })()"""), 0)
-                seen = []
-                for page in range(10):
-                    seen += tiles()
-                    self.assertEqual(b.js("""[...document.querySelectorAll('.map-tile')].filter(tile => {
-                        const label = tile.querySelector('.map-label'), r = tile.getBoundingClientRect();
-                        const text = tile.querySelector('.map-name-text');
-                        return label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight
-                            || text.scrollHeight > text.clientHeight || text.scrollWidth > text.clientWidth
-                            || r.width < 43 || r.height < 43 || !tile.querySelector('.map-count');
-                    }).map(tile => tile.textContent)"""), [])
-                    if not b.js("Boolean(document.querySelector('.map-other'))"):
-                        break
-                    click(".map-other")
-                self.assertGreater(page, 0)
-                self.assertEqual(sorted(seen), sorted(f"cat{i}" for i in range(len(names))))
-                self.assertEqual(b.js(crumbs), "All codes" + " > Other" * page)
+                self.assertEqual(b.js("""[...document.querySelectorAll('.map-tile')].filter(tile => {
+                    const label = tile.querySelector('.map-label'), r = tile.getBoundingClientRect();
+                    const text = tile.querySelector('.map-name-text');
+                    return label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight
+                        || text.scrollHeight > text.clientHeight || text.scrollWidth > text.clientWidth
+                        || r.width < 43 || r.height < 43 || !tile.querySelector('.map-count');
+                }).map(tile => tile.textContent)"""), [])
+                # Every code is on the one page, none over another, and the map scrolls to them.
+                self.assertEqual(sorted(tiles()), sorted(f"cat{i}" for i in range(len(names))))
+                self.assertEqual(b.js("""(() => {
+                    const map = document.querySelector('.map-treemap').getBoundingClientRect();
+                    const boxes = [...document.querySelectorAll('.map-tile')].map(t => t.getBoundingClientRect());
+                    return boxes.filter((a, i) => a.bottom > map.bottom + 1 || a.right > map.right + 1
+                        || boxes.some((c, j) => j > i && a.left < c.right - 1 && c.left < a.right - 1
+                            && a.top < c.bottom - 1 && c.top < a.bottom - 1)).length; })()"""), 0)
+                self.assertTrue(b.js("""(() => { const m = document.getElementById('main');
+                    return m.scrollHeight > m.clientHeight; })()"""))
+                # The small codes get room for their names, not a scale of their own.
+                self.assertTrue(b.js("""(() => { const areas = [...document.querySelectorAll('.map-tile')]
+                    .map(t => t.offsetWidth * t.offsetHeight);
+                    return areas.at(-1) < Math.max(...areas) / 2; })()"""))
 
-        # Coming back from a code under Other returns to it.
+        # Coming back from a code far down the map returns to it.
         last = tiles()[-1]
+        in_view = f"""(() => {{ const m = document.getElementById('main').getBoundingClientRect();
+            const r = document.querySelector('.map-tile[data-code-id="{last}"]').getBoundingClientRect();
+            return r.top >= m.top && r.bottom <= m.bottom + 1; }})()"""
+        self.assertFalse(b.js(in_view))
         click(f'.map-tile[data-code-id="{last}"]')
         b.wait_for("document.getElementById('codebook-map').hidden && Boolean(document.querySelector('.instance-list-back'))")
         click(".instance-list-back")
         b.wait_for(f"document.querySelector('.map-tile.flash')?.dataset.codeId === {json.dumps(last)}")
-        self.assertEqual(b.js(crumbs), "All codes" + " > Other" * page)
+        self.assertTrue(b.js(in_view))
 
         # A branch opens; its own passages are a tile beside its codes.
-        click(".map-crumb")
         click('.map-tile[data-code-id="cat0"]')
         self.assertEqual(b.js(crumbs), "All codes > experimental design")
         self.assertEqual(tiles(), ["factorial", "own"])

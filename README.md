@@ -277,8 +277,9 @@ batch. Other file types work without the PDF tools.
     On a phone the top-level tiles are large enough to read and tap, and the
     codes nested in them are drawn inside, with **+N** for those too small to
     name. A tile marked **›** opens as a whole; inside, **Coded directly**
-    holds the passages on the parent itself. The codes too small for a tile
-    are together under **Other**. **Tile size** and **Order**
+    holds the passages on the parent itself. Scroll down for the
+    smallest codes, drawn larger than their share so their names fit.
+    **Tile size** and **Order**
     are behind **Options**. Turned sideways it works the same way; a tablet
     gets the full treemap.
   - **Grid** gives each top-level code a card, flowing down and across the

@@ -9,7 +9,7 @@
 //            open show how many codes they hold; zoom in to see them, with the
 //            codes already in view keeping their places. Tiles go largest first, or grouped by color in the palette's order. A
 //            phone lays them in rows of tiles big enough to read and tap, with
-//            the smallest codes one tap away under Other; a tile still draws
+//            the smallest codes further down the scroll; a tile still draws
 //            the codes inside it, and opens as a whole, with those codes where
 //            they were.
 //
@@ -66,14 +66,13 @@ const NEST_GAP = 4;              // between a tile's edge and the codes inside i
 const NEST_MIN = 22;             // a named code is at least this big each way
 const NEST_SPECK = 5;            // anything smaller is not worth drawing
 const PHONE_ASPECT = 1.5;        // tiles a little wider than tall suit names
-const PHONE_OTHER_HEIGHT = 48;
+const PHONE_PEEK = 48;           // of the codes below the first screen, to show there are more
 const PHONE_STRETCH = 1.5;       // how far past its share a tile may widen to stay where it was
 const PHONE_HEIGHTS = [1, 1.25, 1.5];   // times the room on screen; past 1 it scrolls
 
 const prefs = readPrefs();
 const folded = new Set(); // grid: branches whose codes are hidden
 let zoomId = ALL;         // treemap: the branch filling the canvas
-let otherPage = 0;        // phone treemap: how many times Other has been opened at this zoom
 const drawnInside = new Map();   // phone treemap: how the codes inside a tile were last laid out
 let helpOpen = false;     // carry the disclosure through map redraws
 let optionsOpen = false;  // the same, for the phone's Options
@@ -116,10 +115,7 @@ export function revealInCodebookMap(codeId) {
   }
   // A phone reads a zoomed branch's own passages from inside it: go back there.
   if (PHONE.matches && codeId === zoomId) return;
-  if (zoomId !== ALL && !overviewIsDescendant(codeId, zoomId)) {
-    zoomId = ALL;
-    otherPage = 0;
-  }
+  if (zoomId !== ALL && !overviewIsDescendant(codeId, zoomId)) zoomId = ALL;
 }
 
 function redraw() {
@@ -190,10 +186,7 @@ export function renderCodebookMap(container, options) {
   for (const id of folded) {
     if (!model.kids.get(id)?.length) folded.delete(id);
   }
-  if (zoomId !== ALL && !model.kids.get(zoomId)?.length) {
-    zoomId = ALL;
-    otherPage = 0;
-  }
+  if (zoomId !== ALL && !model.kids.get(zoomId)?.length) zoomId = ALL;
   if (renaming && !state.overviewById.has(renaming.id)) renaming = null;
 
   container.append(COMPACT.matches ? compactHeader(model, oneRow(container)) : header(model));
@@ -374,7 +367,7 @@ function mapHelp(model) {
       h('ul', {},
         h('li', {}, 'Tap a code to read its passages.'),
         h('li', {}, 'Tap a tile marked › to open the codes inside it.'),
-        h('li', {}, 'The smallest codes are together under ', h('strong', {}, 'Other'), '.')));
+        h('li', {}, 'Scroll down for the smallest codes. They are drawn larger than their share, so their names fit.')));
   }
   return h('div', {id: 'codebook-map-help', class: 'map-help', hidden: !helpOpen},
     grid ? null : h('p', {},
@@ -1032,7 +1025,7 @@ function breadcrumb(model, handlers) {
   };
   [null, ...trail].forEach((node, index, all) => {
     const id = node ? node.id : ALL;
-    const current = index === all.length - 1 && otherPage === 0;
+    const current = index === all.length - 1;
     const crumb = h('button', {type: 'button', class: 'map-crumb', 'data-focus': `zoom:${id}`,
       'aria-current': current ? 'location' : false,
       title: current ? (node ? countTitle(model, id) : 'Drop a code here to make it a category')
@@ -1043,11 +1036,6 @@ function breadcrumb(model, handlers) {
     attachDrop(crumb, id, () => 'inside', handlers);
     add(crumb);
   });
-  for (let page = 1; page <= otherPage; page++) {
-    add(h('button', {type: 'button', class: 'map-crumb', 'data-focus': `other:${page}`,
-      'aria-current': page === otherPage ? 'location' : false,
-      onclick: () => { if (page !== otherPage) zoomTo(zoomId, page); }}, 'Other'));
-  }
   return nav;
 }
 
@@ -1184,17 +1172,23 @@ function directTile(tile) {
   return element;
 }
 
-function zoomTo(id, page = 0) {
+function zoomTo(id) {
+  const from = zoomId;
   zoomId = id;
-  otherPage = page;
-  if (PHONE.matches && last?.container.parentElement) last.container.parentElement.scrollTop = 0;
+  const phone = PHONE.matches && last;
+  if (phone && last.container.parentElement) last.container.parentElement.scrollTop = 0;
   redraw();
+  if (!phone || from === ALL) return;
+  // Zooming out on a phone goes back to the tile that was open, however far down.
+  const tile = [...last.container.querySelectorAll('.map-tile.map-item')]
+    .find(({dataset}) => dataset.codeId === from || overviewIsDescendant(from, dataset.codeId));
+  tile?.scrollIntoView({block: 'nearest'});
 }
 
 // --- the phone's treemap ---------------------------------------------------------
 // Tiles keep areas in proportion to one another, but lie in full-width rows,
-// broken where every name fits whole. When some are too small for that, the
-// smallest go under Other, which opens them at a scale of their own. The codes
+// broken where every name fits whole. The codes too small for that come after
+// the rest, further down the scroll, each just big enough for its name. The codes
 // inside a tile are drawn to show its make-up: a tap opens the tile they are in.
 
 // Break `entries`, in order, into rows filling the box so that every tile fits
@@ -1301,23 +1295,41 @@ function packAsDrawn(drawn, shown, width, height, fits) {
     || (after.length ? stack(extended(after), [], width, height) : null);
 }
 
-// `entries` come heaviest first. Show as many as fit, in the least height that
-// shows that many, and leave the rest to Other. Codes stay where `drawn` had
-// them, even if that takes more height.
-function layoutPhone(entries, width, room, fits, arrange, drawn) {
+// `entries` come heaviest first. The first screen or so shows as many as fit in
+// proportion, in the least height that shows that many, and the rest follow
+// below. Codes stay where `drawn` had them, even if that takes more height.
+function layoutPhone(entries, width, room, fits, leastArea, arrange, drawn) {
   for (let count = entries.length; count > 0; count--) {
-    if (count === entries.length - 1 && count > 1) continue;    // Other is for two or more
     const rest = entries.slice(count);
     const shown = arrange(entries.slice(0, count));
     for (const pack of [packAsDrawn.bind(null, drawn), packRows]) {
       for (const factor of PHONE_HEIGHTS) {
-        const height = Math.round(room * factor);
-        const cells = pack(shown, width, height - (rest.length ? PHONE_OTHER_HEIGHT : 0), fits);
-        if (cells) return {cells, rest, height};
+        const height = Math.round(room * factor) - (rest.length ? PHONE_PEEK : 0);
+        const cells = pack(shown, width, height, fits);
+        if (!cells) continue;
+        if (!rest.length) return {cells, height};
+        const scale = width * height / shown.reduce((sum, entry) => sum + entry.weight, 0);
+        const below = packSmallest(arrange(rest), width, scale, fits, leastArea);
+        return {cells: [...cells, ...below.cells.map(cell => ({...cell, y: cell.y + height}))],
+          height: height + below.height};
       }
     }
   }
-  return {cells: [], rest: [], height: room};
+  return {cells: [], height: room};
+}
+
+// The codes too small for the first screen, at its scale (px² per unit of
+// weight), but each with at least the room its name needs. The area grows until
+// they pack into rows, as they do at the latest with a row for each.
+function packSmallest(entries, width, scale, fits, leastArea) {
+  const sized = entries.map(entry => ({entry, weight: Math.max(entry.weight * scale, leastArea(entry))}));
+  const fitsSized = ({entry}, w, h) => fits(entry, w, h);
+  let height = sized.reduce((sum, {weight}) => sum + weight, 0) / width;
+  for (;;) {
+    const cells = packRows(sized, width, height, fitsSized);
+    if (cells) return {cells: cells.map(cell => ({...cell, entry: cell.entry.entry})), height: Math.ceil(height)};
+    height *= 1.05;
+  }
 }
 
 // Largest first, or by color and then largest first (the sort is stable). A
@@ -1475,56 +1487,31 @@ function drawPhoneTreemap(container, model, options, scrolled) {
     && type.tile(entry, w)?.height <= Math.floor(h);
   const bottom = parseFloat(getComputedStyle(pane).paddingBottom) || 0;
   let crumbs = null;
-  // The crumbs take some of the room, and whether they show depends on the page.
-  const layOut = remaining => {
-    crumbs?.remove();
-    crumbs = null;
-    if (zoomId !== ALL || otherPage) {
-      crumbs = breadcrumb(model, handlers);
-      if (zoomId !== ALL) {
-        crumbs.append(h('button', {type: 'button', class: 'map-read', 'data-focus': 'tool:read',
-          onclick: () => handlers.onToggleOverview(zoomId)}, 'Read passages'));
-      }
-      canvas.before(crumbs);
-    }
-    // A short screen has no room for both lines.
-    container.querySelector('.map-summary').hidden = Boolean(crumbs && container.querySelector('.map-bar.wide'));
-    // Open help or options push the map down rather than laying it out anew.
-    const panels = [...container.querySelectorAll('.map-help, .map-options')]
-      .reduce((sum, panel) => sum + panel.offsetHeight, 0);
-    const top = canvas.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - panels;
-    return layoutPhone(remaining, width, Math.max(360, Math.floor(pane.clientHeight - top - bottom)), fits, arrangePhone,
-      drawnInside.get(zoomId));
-  };
-
-  // Go through the pages of Other to the one that was open, or to a code being
-  // pointed out for the first time.
-  const wanted = reveal && !reveal.scrolled ? entries.find(({node}) => node
-    && (node.id === reveal.id || overviewIsDescendant(reveal.id, node.id))) : null;
-  const target = otherPage;
-  let remaining = entries;
-  otherPage = 0;
-  let layout = layOut(remaining);
-  while (layout.rest.length && (wanted ? layout.rest.includes(wanted) : otherPage < target)) {
-    otherPage++;
-    remaining = layout.rest;
-    layout = layOut(remaining);
+  if (zoomId !== ALL) {
+    crumbs = breadcrumb(model, handlers);
+    crumbs.append(h('button', {type: 'button', class: 'map-read', 'data-focus': 'tool:read',
+      onclick: () => handlers.onToggleOverview(zoomId)}, 'Read passages'));
+    canvas.before(crumbs);
   }
+  // A short screen has no room for both lines.
+  container.querySelector('.map-summary').hidden = Boolean(crumbs && container.querySelector('.map-bar.wide'));
+  // Open help or options push the map down rather than laying it out anew.
+  const panels = [...container.querySelectorAll('.map-help, .map-options')]
+    .reduce((sum, panel) => sum + panel.offsetHeight, 0);
+  const top = canvas.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - panels;
+  const room = Math.max(360, Math.floor(pane.clientHeight - top - bottom));
+  const leastArea = entry => {
+    let least = Infinity;
+    for (let w = PHONE_TILE_MIN; w <= width; w += 4) {
+      const label = type.tile(entry, w);
+      if (label) least = Math.min(least, w * Math.max(PHONE_TILE_MIN, label.height));
+    }
+    return Number.isFinite(least) ? least : width * PHONE_TILE_MIN;
+  };
+  const {cells, height} = layoutPhone(entries, width, room, fits, leastArea, arrangePhone, drawnInside.get(zoomId));
 
-  const {cells, rest, height} = layout;
   canvas.style.height = `${height}px`;
   for (const cell of cells) canvas.append(makePhoneTile(cell, {model, byCodes, type, visibleIds}, options));
-  if (rest.length) {
-    const nodes = rest.filter(entry => entry.node).map(entry => entry.node);
-    const other = h('button', {type: 'button', class: 'map-other', 'data-focus': 'other',
-      onclick: () => zoomTo(zoomId, otherPage + 1)},
-    h('span', {class: 'map-other-name'}, 'Other'),
-    h('span', {}, zoomId === ALL ? plural(nodes.length, 'smaller category', 'smaller categories')
-      : plural(nodes.length, 'smaller code')),
-    h('span', {class: 'map-other-count'}, `${rest.reduce((sum, entry) => sum + entry.count, 0)} ›`));
-    if (nodes.every(node => isDim(node.id, visibleIds))) other.classList.add('dim');
-    canvas.append(other);
-  }
   // Emptying the map let go of the reader's place in it.
   pane.scrollTop = scrolled;
 }

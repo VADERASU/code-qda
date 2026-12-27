@@ -2499,15 +2499,6 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
     font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums;
   }
   .map-tile.own .map-name { font-style: italic; font-weight: 400; }
-  .map-other {
-    position: absolute; inset: auto 2px 2px; height: 44px;
-    display: flex; align-items: center; gap: 8px; padding: 0 10px;
-    border: 0; border-radius: 4px; background: #e9ecf0; color: #4b5259;
-    font: inherit; cursor: pointer;
-  }
-  .map-other.dim { opacity: 0.3; }
-  .map-other-name { font-weight: 600; color: #222; }
-  .map-other-count { margin-left: auto; font-variant-numeric: tabular-nums; }
 }
 /* Tablets: the sidebar stays beside the transcript until the button hides it. */
 @media (min-width: 601px) and (any-pointer: coarse) {
