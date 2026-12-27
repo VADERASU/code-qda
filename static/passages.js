@@ -1,5 +1,6 @@
 // One row per exact source span. A passage can match several codes in the
 // selected branch. Overlapping spans have their own notes and navigation.
+import {layoutViewport} from './touch.js';
 import {h} from './dom.js';
 import {exportUrl} from './export.js';
 import {state, getOverviewEffectiveColor} from './state.js';
@@ -191,7 +192,7 @@ export function renderPassages(container, codeId, passages, actions, saved) {
         setMember(view.expanded, p.key, !expanded());
         renderExcerpt(excerpt, p, expanded());
         update();
-        if (context.getBoundingClientRect().top > main.clientHeight) {
+        if (context.getBoundingClientRect().top > Math.min(main.clientHeight, layoutViewport().height)) {
           excerpt.querySelector('.passage-highlight')?.scrollIntoView({block: 'center'});
         }
       }, {class: 'passage-context'});

@@ -2451,12 +2451,18 @@ body:has(#main[data-reading-theme="dark"] #file-bar:not([hidden])) .annotation-s
    layoutViewport()'s. */
 @media (max-width: 600px) {
   #main {
-    --under-toolbar: calc(100lvh - 100dvh);
-    height: var(--app-height, 100lvh);
+    --past-lvh: 0px;
+    --under-toolbar: calc(100lvh - 100dvh + var(--past-lvh));
+    height: var(--app-height, calc(100lvh + var(--past-lvh)));
     padding-bottom: calc(2.5rem + var(--under-toolbar));
     scroll-padding-bottom: var(--under-toolbar);
   }
   #main:has(#codebook-map:not([hidden])) { padding-bottom: calc(12px + var(--under-toolbar)); }
+  /* On iOS 100lvh stops at the collapsed toolbar, short of the screen's edge,
+     and cut the text off partway down the toolbar. Overshoot the edge. */
+  @supports (-webkit-touch-callout: none) {
+    #main { --past-lvh: 80px; }
+  }
 }
 /* The phone's treemap, either way up. */
 @media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {

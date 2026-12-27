@@ -1,3 +1,4 @@
+import {layoutViewport} from './touch.js';
 import {apiUrl} from './api.js';
 import {focusBarControl} from './file-actions.js';
 import {clearPlace, firstVisibleIndex, readingLine} from './place.js';
@@ -26,7 +27,7 @@ function measure(field, openingOffset) {
   let top = topAt(offset);
   // A reader may have scrolled away from the caret before pressing Save.
   if (openingOffset == null &&
-      (top < bar.getBoundingClientRect().bottom || top >= main.getBoundingClientRect().bottom)) {
+      (top < bar.getBoundingClientRect().bottom || top >= Math.min(main.getBoundingClientRect().bottom, layoutViewport().height))) {
     offset = firstVisibleIndex(node, readingLine(bar));
     top = topAt(Math.min(offset, node.length - 1));
   }
